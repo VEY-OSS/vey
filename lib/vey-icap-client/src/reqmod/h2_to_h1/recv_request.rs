@@ -6,29 +6,27 @@
 use anyhow::anyhow;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
-use vey_h2::{H2PreviewData, H2StreamToChunkedTransfer};
-use vey_http::server::HttpAdaptedRequest;
+use vey_h2::{H2PreviewData, H2StreamToChunkedTransfer, H2StreamToRawTransfer};
+use vey_http::server::{HttpAdaptedRequest, HttpConvertedRequest};
 use vey_http::{HttpBodyDecodeReader, HttpBodyReader};
 use vey_io_ext::{IdleCheck, StreamCopy, StreamCopyError};
 
 use super::{
-    H2ToH1ReqmodAdaptationError, H2ToH1RequestAdapter, HttpRequestForAdaptation,
-    HttpRequestUpstreamWriter, ReqmodAdaptationEndState, ReqmodAdaptationMidState,
-    ReqmodAdaptationRunState,
+    H2ToH1ReqmodAdaptationError, H2ToH1RequestAdapter, HttpRequestUpstreamWriter,
+    ReqmodAdaptationEndState, ReqmodAdaptationMidState, ReqmodAdaptationRunState,
 };
 use crate::reqmod::response::ReqmodResponse;
 
 impl<I: IdleCheck> H2ToH1RequestAdapter<I> {
-    pub(super) async fn handle_original_http_request_without_body<H, UW>(
+    pub(super) async fn handle_original_http_request_without_body<UW>(
         self,
         state: &mut ReqmodAdaptationRunState,
         icap_rsp: ReqmodResponse,
-        http_request: &H,
+        http_request: &HttpConvertedRequest,
         ups_writer: &mut UW,
-    ) -> Result<ReqmodAdaptationEndState<H>, H2ToH1ReqmodAdaptationError>
+    ) -> Result<ReqmodAdaptationEndState, H2ToH1ReqmodAdaptationError>
     where
-        H: HttpRequestForAdaptation,
-        UW: HttpRequestUpstreamWriter<H> + Unpin,
+        UW: HttpRequestUpstreamWriter<HttpConvertedRequest> + Unpin,
     {
         if icap_rsp.keep_alive {
             self.icap_client.save_connection(self.icap_connection);
@@ -47,15 +45,12 @@ impl<I: IdleCheck> H2ToH1RequestAdapter<I> {
         Ok(ReqmodAdaptationEndState::OriginalTransferred)
     }
 
-    pub(super) async fn recv_icap_http_request_without_body<H>(
+    pub(super) async fn recv_icap_http_request_without_body(
         mut self,
         icap_rsp: ReqmodResponse,
         http_header_size: usize,
-        orig_http_request: &H,
-    ) -> Result<ReqmodAdaptationMidState<H>, H2ToH1ReqmodAdaptationError>
-    where
-        H: HttpRequestForAdaptation,
-    {
+        orig_http_request: &HttpConvertedRequest,
+    ) -> Result<ReqmodAdaptationMidState, H2ToH1ReqmodAdaptationError> {
         let http_req = HttpAdaptedRequest::parse(
             &mut self.icap_connection.reader,
             http_header_size,
@@ -75,18 +70,17 @@ impl<I: IdleCheck> H2ToH1RequestAdapter<I> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) async fn handle_original_http_request_with_body<H, UW>(
+    pub(super) async fn handle_original_http_request_with_body<UW>(
         self,
         state: &mut ReqmodAdaptationRunState,
         icap_rsp: ReqmodResponse,
-        http_request: &H,
+        http_request: &HttpConvertedRequest,
         mut preview_data: H2PreviewData,
         clt_body: &mut h2::RecvStream,
         ups_writer: &mut UW,
-    ) -> Result<ReqmodAdaptationEndState<H>, H2ToH1ReqmodAdaptationError>
+    ) -> Result<ReqmodAdaptationEndState, H2ToH1ReqmodAdaptationError>
     where
-        H: HttpRequestForAdaptation,
-        UW: HttpRequestUpstreamWriter<H> + Unpin,
+        UW: HttpRequestUpstreamWriter<HttpConvertedRequest> + Unpin,
     {
         if icap_rsp.keep_alive {
             self.icap_client.save_connection(self.icap_connection);
@@ -99,24 +93,43 @@ impl<I: IdleCheck> H2ToH1RequestAdapter<I> {
         state.mark_ups_send_header();
 
         let preview_size = preview_data.preview_size() as u64;
-        preview_data
-            .write_as_chunk(ups_writer)
-            .await
-            .map_err(H2ToH1ReqmodAdaptationError::HttpUpstreamWriteFailed)?;
-
-        let mut body_transfer = if let Some(left) = preview_data.take_left() {
-            H2StreamToChunkedTransfer::with_chunk(
-                clt_body,
-                ups_writer,
-                self.copy_config.yield_size(),
-                left,
-            )
+        let yield_size = self.copy_config.yield_size();
+        if http_request.is_chunked() {
+            preview_data
+                .write_as_chunk(ups_writer)
+                .await
+                .map_err(H2ToH1ReqmodAdaptationError::HttpUpstreamWriteFailed)?;
+            let mut body_transfer = if let Some(left) = preview_data.take_left() {
+                H2StreamToChunkedTransfer::with_chunk(clt_body, ups_writer, yield_size, left)
+            } else {
+                H2StreamToChunkedTransfer::new(clt_body, ups_writer, yield_size)
+            };
+            body_transfer.add_copied(preview_size);
+            Self::drive_original_chunked_body(&self.idle_checker, state, body_transfer).await
         } else {
-            H2StreamToChunkedTransfer::new(clt_body, ups_writer, self.copy_config.yield_size())
-        };
-        body_transfer.add_copied(preview_size);
+            preview_data
+                .write_raw(ups_writer)
+                .await
+                .map_err(H2ToH1ReqmodAdaptationError::HttpUpstreamWriteFailed)?;
+            let mut body_transfer = if let Some(left) = preview_data.take_left() {
+                H2StreamToRawTransfer::with_prefix(clt_body, ups_writer, yield_size, left)
+            } else {
+                H2StreamToRawTransfer::new(clt_body, ups_writer, yield_size)
+            };
+            body_transfer.add_copied(preview_size);
+            Self::drive_original_raw_body(&self.idle_checker, state, body_transfer).await
+        }
+    }
 
-        let mut idle_interval = self.idle_checker.interval_timer();
+    async fn drive_original_raw_body<W>(
+        idle_checker: &I,
+        state: &mut ReqmodAdaptationRunState,
+        mut body_transfer: H2StreamToRawTransfer<'_, W>,
+    ) -> Result<ReqmodAdaptationEndState, H2ToH1ReqmodAdaptationError>
+    where
+        W: AsyncWrite + Unpin,
+    {
+        let mut idle_interval = idle_checker.interval_timer();
         let mut idle_count = 0;
         loop {
             tokio::select! {
@@ -140,7 +153,7 @@ impl<I: IdleCheck> H2ToH1RequestAdapter<I> {
                 n = idle_interval.tick() => {
                     if body_transfer.is_idle() {
                         idle_count += n;
-                        if self.idle_checker.check_quit(idle_count) {
+                        if idle_checker.check_quit(idle_count) {
                             state.clt_req_body_size = Some(body_transfer.received_size());
                             state.ups_req_body_size = Some(body_transfer.copied_size());
                             return if body_transfer.no_cached_data() {
@@ -153,7 +166,7 @@ impl<I: IdleCheck> H2ToH1RequestAdapter<I> {
                         idle_count = 0;
                         body_transfer.reset_active();
                     }
-                    if let Some(reason) = self.idle_checker.check_force_quit() {
+                    if let Some(reason) = idle_checker.check_force_quit() {
                         state.clt_req_body_size = Some(body_transfer.received_size());
                         state.ups_req_body_size = Some(body_transfer.copied_size());
                         return Err(H2ToH1ReqmodAdaptationError::IdleForceQuit(reason));
@@ -163,17 +176,71 @@ impl<I: IdleCheck> H2ToH1RequestAdapter<I> {
         }
     }
 
-    pub(super) async fn handle_icap_http_request_without_body<H, UW>(
+    async fn drive_original_chunked_body<W>(
+        idle_checker: &I,
+        state: &mut ReqmodAdaptationRunState,
+        mut body_transfer: H2StreamToChunkedTransfer<'_, W>,
+    ) -> Result<ReqmodAdaptationEndState, H2ToH1ReqmodAdaptationError>
+    where
+        W: AsyncWrite + Unpin,
+    {
+        let mut idle_interval = idle_checker.interval_timer();
+        let mut idle_count = 0;
+        loop {
+            tokio::select! {
+                biased;
+                r = &mut body_transfer => {
+                    return match r {
+                        Ok(_) => {
+                            state.mark_ups_send_all();
+                            let n = body_transfer.copied_size();
+                            state.clt_req_body_size = Some(n);
+                            state.ups_req_body_size = Some(n);
+                            Ok(ReqmodAdaptationEndState::OriginalTransferred)
+                        }
+                        Err(e) => {
+                            state.clt_req_body_size = Some(body_transfer.received_size());
+                            state.ups_req_body_size = Some(body_transfer.copied_size());
+                            Err(H2ToH1ReqmodAdaptationError::clt_to_upstream(e))
+                        }
+                    };
+                }
+                n = idle_interval.tick() => {
+                    if body_transfer.is_idle() {
+                        idle_count += n;
+                        if idle_checker.check_quit(idle_count) {
+                            state.clt_req_body_size = Some(body_transfer.received_size());
+                            state.ups_req_body_size = Some(body_transfer.copied_size());
+                            return if body_transfer.no_cached_data() {
+                                Err(H2ToH1ReqmodAdaptationError::HttpClientReadIdle)
+                            } else {
+                                Err(H2ToH1ReqmodAdaptationError::HttpUpstreamWriteIdle)
+                            };
+                        }
+                    } else {
+                        idle_count = 0;
+                        body_transfer.reset_active();
+                    }
+                    if let Some(reason) = idle_checker.check_force_quit() {
+                        state.clt_req_body_size = Some(body_transfer.received_size());
+                        state.ups_req_body_size = Some(body_transfer.copied_size());
+                        return Err(H2ToH1ReqmodAdaptationError::IdleForceQuit(reason));
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) async fn handle_icap_http_request_without_body<UW>(
         mut self,
         state: &mut ReqmodAdaptationRunState,
         icap_rsp: ReqmodResponse,
         http_header_size: usize,
-        orig_http_request: &H,
+        orig_http_request: &HttpConvertedRequest,
         ups_writer: &mut UW,
-    ) -> Result<ReqmodAdaptationEndState<H>, H2ToH1ReqmodAdaptationError>
+    ) -> Result<ReqmodAdaptationEndState, H2ToH1ReqmodAdaptationError>
     where
-        H: HttpRequestForAdaptation,
-        UW: HttpRequestUpstreamWriter<H> + Unpin,
+        UW: HttpRequestUpstreamWriter<HttpConvertedRequest> + Unpin,
     {
         let http_req = HttpAdaptedRequest::parse(
             &mut self.icap_connection.reader,
@@ -202,17 +269,16 @@ impl<I: IdleCheck> H2ToH1RequestAdapter<I> {
         Ok(ReqmodAdaptationEndState::AdaptedTransferred(final_req))
     }
 
-    pub(super) async fn handle_icap_http_request_with_body_after_transfer<H, UW>(
+    pub(super) async fn handle_icap_http_request_with_body_after_transfer<UW>(
         mut self,
         state: &mut ReqmodAdaptationRunState,
         icap_rsp: ReqmodResponse,
         http_header_size: usize,
-        orig_http_request: &H,
+        orig_http_request: &HttpConvertedRequest,
         ups_writer: &mut UW,
-    ) -> Result<ReqmodAdaptationEndState<H>, H2ToH1ReqmodAdaptationError>
+    ) -> Result<ReqmodAdaptationEndState, H2ToH1ReqmodAdaptationError>
     where
-        H: HttpRequestForAdaptation,
-        UW: HttpRequestUpstreamWriter<H> + Unpin,
+        UW: HttpRequestUpstreamWriter<HttpConvertedRequest> + Unpin,
     {
         let http_req = HttpAdaptedRequest::parse(
             &mut self.icap_connection.reader,

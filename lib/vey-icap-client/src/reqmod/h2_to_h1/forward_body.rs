@@ -9,12 +9,13 @@ use bytes::BufMut;
 use h2::RecvStream;
 
 use vey_h2::{H2PreviewData, H2StreamToChunkedTransfer};
+use vey_http::server::HttpConvertedRequest;
 use vey_io_ext::{IdleCheck, LimitedWriteExt};
 
 use super::{
     BidirectionalRecvHttpRequest, BidirectionalRecvIcapResponse, H2ToH1ReqmodAdaptationError,
-    H2ToH1RequestAdapter, HttpRequestForAdaptation, HttpRequestUpstreamWriter,
-    ReqmodAdaptationEndState, ReqmodAdaptationRunState,
+    H2ToH1RequestAdapter, HttpRequestUpstreamWriter, ReqmodAdaptationEndState,
+    ReqmodAdaptationRunState,
 };
 use crate::reason::IcapErrorReason;
 use crate::reqmod::IcapReqmodResponsePayload;
@@ -33,17 +34,16 @@ impl<I: IdleCheck> H2ToH1RequestAdapter<I> {
         header
     }
 
-    pub(super) async fn xfer_small_body<H, UW>(
+    pub(super) async fn xfer_small_body<UW>(
         mut self,
         state: &mut ReqmodAdaptationRunState,
-        http_request: &H,
+        http_request: &HttpConvertedRequest,
         preview_data: H2PreviewData,
         clt_body: &mut RecvStream,
         ups_writer: &mut UW,
-    ) -> Result<ReqmodAdaptationEndState<H>, H2ToH1ReqmodAdaptationError>
+    ) -> Result<ReqmodAdaptationEndState, H2ToH1ReqmodAdaptationError>
     where
-        H: HttpRequestForAdaptation,
-        UW: HttpRequestUpstreamWriter<H> + Unpin,
+        UW: HttpRequestUpstreamWriter<HttpConvertedRequest> + Unpin,
     {
         let http_header = http_request.serialize_for_adapter();
         let icap_header = self.build_forward_all_request(http_header.len());
@@ -105,15 +105,14 @@ impl<I: IdleCheck> H2ToH1RequestAdapter<I> {
         }
     }
 
-    pub(super) async fn handle_small_body_response<H, UW>(
+    pub(super) async fn handle_small_body_response<UW>(
         mut self,
         state: &mut ReqmodAdaptationRunState,
-        http_request: &H,
+        http_request: &HttpConvertedRequest,
         ups_writer: &mut UW,
-    ) -> Result<ReqmodAdaptationEndState<H>, H2ToH1ReqmodAdaptationError>
+    ) -> Result<ReqmodAdaptationEndState, H2ToH1ReqmodAdaptationError>
     where
-        H: HttpRequestForAdaptation,
-        UW: HttpRequestUpstreamWriter<H> + Unpin,
+        UW: HttpRequestUpstreamWriter<HttpConvertedRequest> + Unpin,
     {
         let mut rsp =
             ReqmodResponse::parse(&mut self.icap_connection.reader, &self.icap_client.config)
@@ -176,16 +175,15 @@ impl<I: IdleCheck> H2ToH1RequestAdapter<I> {
         }
     }
 
-    pub(super) async fn xfer_without_preview<H, UW>(
+    pub(super) async fn xfer_without_preview<UW>(
         mut self,
         state: &mut ReqmodAdaptationRunState,
-        http_request: &H,
+        http_request: &HttpConvertedRequest,
         clt_body: &mut RecvStream,
         ups_writer: &mut UW,
-    ) -> Result<ReqmodAdaptationEndState<H>, H2ToH1ReqmodAdaptationError>
+    ) -> Result<ReqmodAdaptationEndState, H2ToH1ReqmodAdaptationError>
     where
-        H: HttpRequestForAdaptation,
-        UW: HttpRequestUpstreamWriter<H> + Unpin,
+        UW: HttpRequestUpstreamWriter<HttpConvertedRequest> + Unpin,
     {
         let http_header = http_request.serialize_for_adapter();
         let icap_header = self.build_forward_all_request(http_header.len());

@@ -14,12 +14,11 @@ use http::HeaderMap;
 use tokio::time::Instant;
 
 use vey_h2::H2StreamToChunkedTransfer;
+use vey_http::server::HttpConvertedRequest;
 use vey_io_ext::{IdleCheck, StreamCopyConfig};
 
 use super::IcapReqmodClient;
-use crate::reqmod::h1::{
-    HttpAdapterErrorResponse, HttpRequestForAdaptation, HttpRequestUpstreamWriter,
-};
+use crate::reqmod::h1::{HttpAdapterErrorResponse, HttpRequestUpstreamWriter};
 use crate::reqmod::h2::ReqmodRecvHttpResponseBody;
 use crate::{IcapClientConnection, IcapClientWriter, IcapServiceClient, IcapServiceOptions};
 
@@ -166,16 +165,15 @@ impl<I: IdleCheck> H2ToH1RequestAdapter<I> {
         self.icap_options.preview_size.filter(|&n| n > 0)
     }
 
-    pub async fn xfer<H, UW>(
+    pub async fn xfer<UW>(
         self,
         state: &mut ReqmodAdaptationRunState,
-        http_request: &H,
+        http_request: &HttpConvertedRequest,
         clt_body: &mut RecvStream,
         ups_writer: &mut UW,
-    ) -> Result<ReqmodAdaptationEndState<H>, H2ToH1ReqmodAdaptationError>
+    ) -> Result<ReqmodAdaptationEndState, H2ToH1ReqmodAdaptationError>
     where
-        H: HttpRequestForAdaptation,
-        UW: HttpRequestUpstreamWriter<H> + Unpin,
+        UW: HttpRequestUpstreamWriter<HttpConvertedRequest> + Unpin,
     {
         debug_assert_eq!(
             http_request.body_type().is_some(),
@@ -195,14 +193,14 @@ impl<I: IdleCheck> H2ToH1RequestAdapter<I> {
     }
 }
 
-pub enum ReqmodAdaptationEndState<H: HttpRequestForAdaptation> {
+pub enum ReqmodAdaptationEndState {
     OriginalTransferred,
-    AdaptedTransferred(H),
+    AdaptedTransferred(HttpConvertedRequest),
     HttpErrResponse(HttpAdapterErrorResponse, Option<ReqmodRecvHttpResponseBody>),
 }
 
-pub enum ReqmodAdaptationMidState<H: HttpRequestForAdaptation> {
+pub enum ReqmodAdaptationMidState {
     OriginalRequest,
-    AdaptedRequest(H),
+    AdaptedRequest(HttpConvertedRequest),
     HttpErrResponse(HttpAdapterErrorResponse, Option<ReqmodRecvHttpResponseBody>),
 }

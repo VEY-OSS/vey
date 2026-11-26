@@ -10,12 +10,13 @@ use h2::RecvStream;
 use tokio::io::AsyncWriteExt;
 
 use vey_h2::{H2PreviewData, H2StreamToChunkedTransfer};
+use vey_http::server::HttpConvertedRequest;
 use vey_io_ext::{IdleCheck, LimitedWriteExt};
 
 use super::{
     BidirectionalRecvHttpRequest, BidirectionalRecvIcapResponse, H2ToH1ReqmodAdaptationError,
-    H2ToH1RequestAdapter, HttpRequestForAdaptation, HttpRequestUpstreamWriter,
-    ReqmodAdaptationEndState, ReqmodAdaptationRunState,
+    H2ToH1RequestAdapter, HttpRequestUpstreamWriter, ReqmodAdaptationEndState,
+    ReqmodAdaptationRunState,
 };
 use crate::reason::IcapErrorReason;
 use crate::reqmod::IcapReqmodResponsePayload;
@@ -35,17 +36,16 @@ impl<I: IdleCheck> H2ToH1RequestAdapter<I> {
         header
     }
 
-    pub(super) async fn xfer_with_preview<H, UW>(
+    pub(super) async fn xfer_with_preview<UW>(
         mut self,
         state: &mut ReqmodAdaptationRunState,
-        http_request: &H,
+        http_request: &HttpConvertedRequest,
         clt_body: &mut RecvStream,
         ups_writer: &mut UW,
         max_preview_size: usize,
-    ) -> Result<ReqmodAdaptationEndState<H>, H2ToH1ReqmodAdaptationError>
+    ) -> Result<ReqmodAdaptationEndState, H2ToH1ReqmodAdaptationError>
     where
-        H: HttpRequestForAdaptation,
-        UW: HttpRequestUpstreamWriter<H> + Unpin,
+        UW: HttpRequestUpstreamWriter<HttpConvertedRequest> + Unpin,
     {
         let mut preview_data = H2PreviewData::new(max_preview_size);
         preview_data.recv_all(clt_body, &self.idle_checker).await?;

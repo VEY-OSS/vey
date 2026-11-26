@@ -8,22 +8,24 @@ use std::io::{IoSlice, Write};
 use bytes::BufMut;
 use tokio::io::AsyncWriteExt;
 
+use vey_http::server::HttpConvertedRequest;
 use vey_io_ext::{IdleCheck, LimitedWriteExt};
 
 use super::{
-    H2ToH1ReqmodAdaptationError, H2ToH1RequestAdapter, HttpRequestForAdaptation,
-    HttpRequestUpstreamWriter, ReqmodAdaptationEndState, ReqmodAdaptationMidState,
-    ReqmodAdaptationRunState,
+    H2ToH1ReqmodAdaptationError, H2ToH1RequestAdapter, HttpRequestUpstreamWriter,
+    ReqmodAdaptationEndState, ReqmodAdaptationMidState, ReqmodAdaptationRunState,
 };
 use crate::reason::IcapErrorReason;
+use crate::reqmod::h1::HttpRequestForAdaptation;
 use crate::reqmod::response::ReqmodResponse;
 use crate::reqmod::{IcapReqmodParseError, IcapReqmodResponsePayload};
 
 impl<I: IdleCheck> H2ToH1RequestAdapter<I> {
-    fn build_header_only_request<H>(&self, http_request: &H, http_header_len: usize) -> Vec<u8>
-    where
-        H: HttpRequestForAdaptation,
-    {
+    fn build_header_only_request(
+        &self,
+        http_request: &HttpConvertedRequest,
+        http_header_len: usize,
+    ) -> Vec<u8> {
         let mut header = Vec::with_capacity(self.icap_client.partial_request_header.len() + 64);
         header.extend_from_slice(&self.icap_client.partial_request_header);
         self.push_extended_headers(&mut header);
@@ -39,15 +41,14 @@ impl<I: IdleCheck> H2ToH1RequestAdapter<I> {
         header
     }
 
-    pub(super) async fn xfer_without_body<H, UW>(
+    pub(super) async fn xfer_without_body<UW>(
         mut self,
         state: &mut ReqmodAdaptationRunState,
-        http_request: &H,
+        http_request: &HttpConvertedRequest,
         ups_writer: &mut UW,
-    ) -> Result<ReqmodAdaptationEndState<H>, H2ToH1ReqmodAdaptationError>
+    ) -> Result<ReqmodAdaptationEndState, H2ToH1ReqmodAdaptationError>
     where
-        H: HttpRequestForAdaptation,
-        UW: HttpRequestUpstreamWriter<H> + Unpin,
+        UW: HttpRequestUpstreamWriter<HttpConvertedRequest> + Unpin,
     {
         let http_header = http_request.serialize_for_adapter();
         let icap_header = self.build_header_only_request(http_request, http_header.len());
@@ -129,14 +130,11 @@ impl<I: IdleCheck> H2ToH1RequestAdapter<I> {
         }
     }
 
-    pub async fn xfer_connect<H>(
+    pub async fn xfer_connect(
         mut self,
         state: &mut ReqmodAdaptationRunState,
-        http_request: &H,
-    ) -> Result<ReqmodAdaptationMidState<H>, H2ToH1ReqmodAdaptationError>
-    where
-        H: HttpRequestForAdaptation,
-    {
+        http_request: &HttpConvertedRequest,
+    ) -> Result<ReqmodAdaptationMidState, H2ToH1ReqmodAdaptationError> {
         let http_header = http_request.serialize_for_adapter();
         let icap_header = self.build_header_only_request(http_request, http_header.len());
 
@@ -172,7 +170,7 @@ impl<I: IdleCheck> H2ToH1RequestAdapter<I> {
             n if (200..300).contains(&n) => match rsp.payload {
                 IcapReqmodResponsePayload::NoPayload => {
                     self.icap_connection.mark_reader_finished();
-                    let _ = self.handle_icap_ok_without_payload::<H>(rsp).await?;
+                    let _ = self.handle_icap_ok_without_payload(rsp).await?;
                     Ok(ReqmodAdaptationMidState::OriginalRequest)
                 }
                 IcapReqmodResponsePayload::HttpRequestWithoutBody(header_size) => {

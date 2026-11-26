@@ -9,13 +9,13 @@ use anyhow::anyhow;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use vey_h2::H2StreamToChunkedTransfer;
-use vey_http::server::HttpAdaptedRequest;
+use vey_http::server::{HttpAdaptedRequest, HttpConvertedRequest};
 use vey_http::{HttpBodyDecodeReader, HttpBodyReader};
 use vey_io_ext::{IdleCheck, LimitedBufReadExt, StreamCopy, StreamCopyConfig, StreamCopyError};
 
 use super::{
-    H2ToH1ReqmodAdaptationError, HttpRequestForAdaptation, HttpRequestUpstreamWriter,
-    ReqmodAdaptationEndState, ReqmodAdaptationRunState,
+    H2ToH1ReqmodAdaptationError, HttpRequestUpstreamWriter, ReqmodAdaptationEndState,
+    ReqmodAdaptationRunState,
 };
 use crate::reqmod::response::ReqmodResponse;
 use crate::{IcapClientReader, IcapClientWriter, IcapServiceClient};
@@ -107,17 +107,16 @@ pub(super) struct BidirectionalRecvHttpRequest<'a, I: IdleCheck> {
 }
 
 impl<I: IdleCheck> BidirectionalRecvHttpRequest<'_, I> {
-    pub(super) async fn transfer<H, UW>(
+    pub(super) async fn transfer<UW>(
         &mut self,
         state: &mut ReqmodAdaptationRunState,
         clt_body_transfer: &mut H2StreamToChunkedTransfer<'_, IcapClientWriter>,
-        orig_http_request: &H,
+        orig_http_request: &HttpConvertedRequest,
         icap_reader: &mut IcapClientReader,
         ups_writer: &mut UW,
-    ) -> Result<ReqmodAdaptationEndState<H>, H2ToH1ReqmodAdaptationError>
+    ) -> Result<ReqmodAdaptationEndState, H2ToH1ReqmodAdaptationError>
     where
-        H: HttpRequestForAdaptation,
-        UW: HttpRequestUpstreamWriter<H> + Unpin,
+        UW: HttpRequestUpstreamWriter<HttpConvertedRequest> + Unpin,
     {
         let http_req = HttpAdaptedRequest::parse(
             icap_reader,

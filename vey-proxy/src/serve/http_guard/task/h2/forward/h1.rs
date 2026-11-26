@@ -11,7 +11,10 @@ use h2::{RecvStream, SendStream};
 use http::{HeaderMap, Response};
 use tokio::io::AsyncWriteExt;
 
-use vey_h2::{H2BodyEncodeTransfer, H2StreamFromChunkedTransfer, H2StreamToChunkedTransfer};
+use vey_h2::{
+    H2BodyEncodeTransfer, H2StreamFromChunkedTransfer, H2StreamToChunkedTransfer,
+    H2StreamToRawTransfer,
+};
 use vey_http::client::HttpForwardRemoteResponse;
 use vey_http::server::HttpConvertedRequest;
 use vey_http::{HttpBodyDecodeReader, HttpBodyType};
@@ -27,7 +30,8 @@ use vey_io_ext::LimitedBufReadExt;
 use super::OriginH1Sender;
 use super::task::H2ForwardTask;
 use crate::module::http_forward::{
-    BoxHttpForwardConnection, BoxHttpForwardReader, HttpForwardWriterForAdaptation,
+    BoxHttpForwardConnection, BoxHttpForwardReader, BoxHttpForwardWriter,
+    HttpForwardWriterForAdaptation,
 };
 use crate::serve::{ServerIdleChecker, ServerTaskStage};
 use crate::serve::{ServerTaskError, ServerTaskResult};
@@ -317,9 +321,8 @@ impl H2ForwardTask {
         clt_body: &mut RecvStream,
         clt_send_rsp: &mut SendResponse<Bytes>,
     ) -> ServerTaskResult<bool> {
-        let mut rsp_header = None;
         self.http_notes.retry_new_connection = true;
-        let (clt_read_finished, ups_write_finished) = {
+        let (clt_read_finished, ups_write_finished, rsp_header) = {
             let ups_w = &mut origin.connection.0;
             let ups_r = &mut origin.connection.1;
             let mut ups_w_adaptation =
@@ -336,91 +339,18 @@ impl H2ForwardTask {
                     .await
                     .map_err(ServerTaskError::UpstreamWriteFailed)?;
                 self.http_notes.mark_req_no_body();
-                (true, true)
+                (true, true, None)
             } else {
                 self.http_notes.retry_new_connection = false;
-                let mut body_transfer = H2StreamToChunkedTransfer::new(
-                    clt_body,
-                    ups_w,
-                    self.ctx.server_config.tcp_copy.yield_size(),
-                );
-                let mut idle_interval = self.ctx.idle_wheel.register();
-                let mut idle_count = 0;
-                macro_rules! record_req_body {
-                    () => {
-                        self.http_notes.clt_req_body_size = Some(body_transfer.received_size());
-                        self.http_notes.ups_req_body_size = Some(body_transfer.copied_size());
-                    };
-                }
-                loop {
-                    tokio::select! {
-                        biased;
-                        r = ups_r.fill_wait_data() => {
-                            match r {
-                                Ok(true) => {
-                                    let hdr = self.recv_h1_response_header_in_time(ups_r).await?;
-                                    if let Some(final_hdr) =
-                                        self.check_out_h1_informational(hdr, clt_send_rsp)?
-                                    {
-                                        record_req_body!();
-                                        rsp_header = Some(final_hdr);
-                                        break (body_transfer.recv_finished(), body_transfer.finished());
-                                    }
-                                }
-                                Ok(false) => {
-                                    if body_transfer.received_size() == 0 {
-                                        self.http_notes.retry_new_connection = true;
-                                    }
-                                    record_req_body!();
-                                    return Err(ServerTaskError::ClosedByUpstream);
-                                }
-                                Err(e) => {
-                                    if body_transfer.received_size() == 0 {
-                                        self.http_notes.retry_new_connection = true;
-                                    }
-                                    record_req_body!();
-                                    return Err(ServerTaskError::UpstreamReadFailed(e));
-                                }
-                            }
-                        }
-                        r = &mut body_transfer => {
-                            match r {
-                                Ok(n) => {
-                                    self.http_notes.mark_req_send_all();
-                                    self.http_notes.clt_req_body_size = Some(n);
-                                    self.http_notes.ups_req_body_size = Some(n);
-                                    break (true, true);
-                                }
-                                Err(e) => {
-                                    record_req_body!();
-                                    return Err(ServerTaskError::request_h2_to_chunked_error(e));
-                                }
-                            }
-                        }
-                        n = idle_interval.tick() => {
-                            if body_transfer.is_idle() {
-                                idle_count += n;
-                                if idle_count
-                                    > self.task_notes.task_max_idle_count(
-                                        self.ctx.server_config.task_idle_max_count,
-                                    )
-                                {
-                                    record_req_body!();
-                                    return Err(ServerTaskError::Idle(
-                                        idle_interval.period(),
-                                        idle_count,
-                                    ));
-                                }
-                            } else {
-                                idle_count = 0;
-                                body_transfer.reset_active();
-                            }
-                            if self.ctx.server_quit_policy.force_quit() {
-                                record_req_body!();
-                                return Err(ServerTaskError::CanceledAsServerQuit);
-                            }
-                        }
-                    }
+                let yield_size = self.ctx.server_config.tcp_copy.yield_size();
+                if converted.is_chunked() {
+                    let body_transfer = H2StreamToChunkedTransfer::new(clt_body, ups_w, yield_size);
+                    self.relay_h2_chunked_request_body(ups_r, clt_send_rsp, body_transfer)
+                        .await?
+                } else {
+                    let body_transfer = H2StreamToRawTransfer::new(clt_body, ups_w, yield_size);
+                    self.relay_h2_raw_request_body(ups_r, clt_send_rsp, body_transfer)
+                        .await?
                 }
             }
         };
@@ -491,6 +421,178 @@ impl H2ForwardTask {
         self.http_notes.mark_rsp_recv_hdr();
         self.http_notes.origin_status = rsp.code;
         Ok(rsp)
+    }
+
+    async fn relay_h2_raw_request_body(
+        &mut self,
+        ups_r: &mut BoxHttpForwardReader,
+        clt_send_rsp: &mut SendResponse<Bytes>,
+        mut body_transfer: H2StreamToRawTransfer<'_, BoxHttpForwardWriter>,
+    ) -> ServerTaskResult<(bool, bool, Option<HttpForwardRemoteResponse>)> {
+        let mut idle_interval = self.ctx.idle_wheel.register();
+        let mut idle_count = 0;
+        macro_rules! record_req_body {
+            () => {
+                self.http_notes.clt_req_body_size = Some(body_transfer.received_size());
+                self.http_notes.ups_req_body_size = Some(body_transfer.copied_size());
+            };
+        }
+        loop {
+            tokio::select! {
+                biased;
+                r = ups_r.fill_wait_data() => {
+                    match r {
+                        Ok(true) => {
+                            let hdr = self.recv_h1_response_header_in_time(ups_r).await?;
+                            if let Some(final_hdr) =
+                                self.check_out_h1_informational(hdr, clt_send_rsp)?
+                            {
+                                record_req_body!();
+                                return Ok((
+                                    body_transfer.recv_finished(),
+                                    body_transfer.finished(),
+                                    Some(final_hdr),
+                                ));
+                            }
+                        }
+                        Ok(false) => {
+                            if body_transfer.received_size() == 0 {
+                                self.http_notes.retry_new_connection = true;
+                            }
+                            record_req_body!();
+                            return Err(ServerTaskError::ClosedByUpstream);
+                        }
+                        Err(e) => {
+                            if body_transfer.received_size() == 0 {
+                                self.http_notes.retry_new_connection = true;
+                            }
+                            record_req_body!();
+                            return Err(ServerTaskError::UpstreamReadFailed(e));
+                        }
+                    }
+                }
+                r = &mut body_transfer => {
+                    match r {
+                        Ok(n) => {
+                            self.http_notes.mark_req_send_all();
+                            self.http_notes.clt_req_body_size = Some(n);
+                            self.http_notes.ups_req_body_size = Some(n);
+                            return Ok((true, true, None));
+                        }
+                        Err(e) => {
+                            record_req_body!();
+                            return Err(ServerTaskError::request_h2_to_chunked_error(e));
+                        }
+                    }
+                }
+                n = idle_interval.tick() => {
+                    if body_transfer.is_idle() {
+                        idle_count += n;
+                        if idle_count
+                            > self.task_notes.task_max_idle_count(
+                                self.ctx.server_config.task_idle_max_count,
+                            )
+                        {
+                            record_req_body!();
+                            return Err(ServerTaskError::Idle(idle_interval.period(), idle_count));
+                        }
+                    } else {
+                        idle_count = 0;
+                        body_transfer.reset_active();
+                    }
+                    if self.ctx.server_quit_policy.force_quit() {
+                        record_req_body!();
+                        return Err(ServerTaskError::CanceledAsServerQuit);
+                    }
+                }
+            }
+        }
+    }
+
+    async fn relay_h2_chunked_request_body(
+        &mut self,
+        ups_r: &mut BoxHttpForwardReader,
+        clt_send_rsp: &mut SendResponse<Bytes>,
+        mut body_transfer: H2StreamToChunkedTransfer<'_, BoxHttpForwardWriter>,
+    ) -> ServerTaskResult<(bool, bool, Option<HttpForwardRemoteResponse>)> {
+        let mut idle_interval = self.ctx.idle_wheel.register();
+        let mut idle_count = 0;
+        macro_rules! record_req_body {
+            () => {
+                self.http_notes.clt_req_body_size = Some(body_transfer.received_size());
+                self.http_notes.ups_req_body_size = Some(body_transfer.copied_size());
+            };
+        }
+        loop {
+            tokio::select! {
+                biased;
+                r = ups_r.fill_wait_data() => {
+                    match r {
+                        Ok(true) => {
+                            let hdr = self.recv_h1_response_header_in_time(ups_r).await?;
+                            if let Some(final_hdr) =
+                                self.check_out_h1_informational(hdr, clt_send_rsp)?
+                            {
+                                record_req_body!();
+                                return Ok((
+                                    body_transfer.recv_finished(),
+                                    body_transfer.finished(),
+                                    Some(final_hdr),
+                                ));
+                            }
+                        }
+                        Ok(false) => {
+                            if body_transfer.received_size() == 0 {
+                                self.http_notes.retry_new_connection = true;
+                            }
+                            record_req_body!();
+                            return Err(ServerTaskError::ClosedByUpstream);
+                        }
+                        Err(e) => {
+                            if body_transfer.received_size() == 0 {
+                                self.http_notes.retry_new_connection = true;
+                            }
+                            record_req_body!();
+                            return Err(ServerTaskError::UpstreamReadFailed(e));
+                        }
+                    }
+                }
+                r = &mut body_transfer => {
+                    match r {
+                        Ok(n) => {
+                            self.http_notes.mark_req_send_all();
+                            self.http_notes.clt_req_body_size = Some(n);
+                            self.http_notes.ups_req_body_size = Some(n);
+                            return Ok((true, true, None));
+                        }
+                        Err(e) => {
+                            record_req_body!();
+                            return Err(ServerTaskError::request_h2_to_chunked_error(e));
+                        }
+                    }
+                }
+                n = idle_interval.tick() => {
+                    if body_transfer.is_idle() {
+                        idle_count += n;
+                        if idle_count
+                            > self.task_notes.task_max_idle_count(
+                                self.ctx.server_config.task_idle_max_count,
+                            )
+                        {
+                            record_req_body!();
+                            return Err(ServerTaskError::Idle(idle_interval.period(), idle_count));
+                        }
+                    } else {
+                        idle_count = 0;
+                        body_transfer.reset_active();
+                    }
+                    if self.ctx.server_quit_policy.force_quit() {
+                        record_req_body!();
+                        return Err(ServerTaskError::CanceledAsServerQuit);
+                    }
+                }
+            }
+        }
     }
 
     /// For headers that start arriving while the request body is still being

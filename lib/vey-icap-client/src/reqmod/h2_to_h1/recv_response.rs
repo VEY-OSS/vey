@@ -7,19 +7,16 @@ use vey_io_ext::IdleCheck;
 
 use super::{
     H2ToH1ReqmodAdaptationError, H2ToH1RequestAdapter, HttpAdapterErrorResponse,
-    HttpRequestForAdaptation, ReqmodAdaptationEndState, ReqmodRecvHttpResponseBody,
+    ReqmodAdaptationEndState, ReqmodRecvHttpResponseBody,
 };
 use crate::reason::IcapErrorReason;
 use crate::reqmod::response::ReqmodResponse;
 
 impl<I: IdleCheck> H2ToH1RequestAdapter<I> {
-    pub(super) async fn handle_icap_ok_without_payload<H>(
+    pub(super) async fn handle_icap_ok_without_payload(
         self,
         icap_rsp: ReqmodResponse,
-    ) -> Result<ReqmodAdaptationEndState<H>, H2ToH1ReqmodAdaptationError>
-    where
-        H: HttpRequestForAdaptation,
-    {
+    ) -> Result<ReqmodAdaptationEndState, H2ToH1ReqmodAdaptationError> {
         if icap_rsp.keep_alive {
             self.icap_client.save_connection(self.icap_connection);
         }
