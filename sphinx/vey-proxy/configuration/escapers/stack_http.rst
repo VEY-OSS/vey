@@ -10,11 +10,13 @@ connection to that proxy is opened by the ``next`` escaper. This escaper then
 speaks HTTP proxy on the returned stream.
 
 DNS resolution, source binding, and TCP socket options for that connection
-belong to ``next``. This escaper has no ``resolver`` key.
+belong to ``next``. This escaper has no ``resolver``, ``tcp_connect``,
+``tcp_keepalive``, ``tcp_misc_opts``, or ``pass_proxy_userid`` key.
 
 The following interfaces are supported:
 
 * tcp connect
+* udp connect (MASQUE CONNECT-UDP)
 * http(s) forward
 
 The following egress path selection value is supported:
@@ -27,7 +29,6 @@ The following common keys are supported:
 
 * :ref:`shared_logger <conf_escaper_common_shared_logger>`
 * :ref:`tcp_sock_speed_limit <conf_escaper_common_tcp_sock_speed_limit>`
-* :ref:`pass_proxy_userid <conf_escaper_common_pass_proxy_userid>`
 * :ref:`peer negotiation timeout <conf_escaper_common_peer_negotiation_timeout>`
 * :ref:`peer_health_check <conf_escaper_common_peer_health_check>`
 * :ref:`extra_metrics_tags <conf_escaper_common_extra_metrics_tags>`
@@ -70,10 +71,6 @@ proxy_username
 Set the proxy username. Basic authentication is used by default.
 
 **alias**: ``proxy_user``
-
-.. note::
-
-  This conflicts with :ref:`pass_proxy_userid <conf_escaper_common_pass_proxy_userid>`.
 
 proxy_password
 --------------

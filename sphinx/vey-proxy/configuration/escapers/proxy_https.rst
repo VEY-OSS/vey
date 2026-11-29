@@ -8,6 +8,7 @@ This escaper reaches the target through an upstream HTTPS proxy.
 The following interfaces are supported:
 
 * tcp connect
+* udp connect (MASQUE CONNECT-UDP)
 * http(s) forward
 
 The following egress path selection value is supported:

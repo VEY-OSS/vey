@@ -10,17 +10,13 @@ use std::time::Duration;
 
 use anyhow::{Context, anyhow};
 use ascii::AsciiString;
-use log::warn;
 use saphyr::Yaml;
 
 use vey_macros::DiffAction;
 use vey_types::auth::{Password, Username};
 use vey_types::collection::SelectivePickPolicy;
 use vey_types::metrics::{MetricTagMap, NodeName};
-use vey_types::net::{
-    HttpForwardCapability, ProxyProtocolVersion, TcpKeepAliveConfig, TcpMiscSockOpts,
-    WeightedUpstreamAddr,
-};
+use vey_types::net::{HttpForwardCapability, ProxyProtocolVersion, WeightedUpstreamAddr};
 use vey_yaml::YamlDocPosition;
 
 use super::{
@@ -49,10 +45,7 @@ pub(crate) struct StackHttpEscaperConfig {
     proxy_password: Password,
     pub(crate) general: GeneralEscaperConfig,
     pub(crate) http_forward_capability: HttpForwardCapability,
-    pub(crate) tcp_keepalive: TcpKeepAliveConfig,
-    pub(crate) tcp_misc_opts: TcpMiscSockOpts,
     pub(crate) http_connect_rsp_hdr_max_size: usize,
-    pub(crate) pass_proxy_userid: bool,
     pub(crate) use_proxy_protocol: Option<ProxyProtocolVersion>,
     pub(crate) peer_negotiation_timeout: Duration,
     pub(crate) peer_health_check: Option<PeerHealthCheckConfig>,
@@ -72,10 +65,7 @@ impl StackHttpEscaperConfig {
             proxy_password: Password::empty(),
             general: Default::default(),
             http_forward_capability: Default::default(),
-            tcp_keepalive: Default::default(),
-            tcp_misc_opts: Default::default(),
             http_connect_rsp_hdr_max_size: 4096,
-            pass_proxy_userid: false,
             use_proxy_protocol: None,
             peer_negotiation_timeout: Duration::from_secs(10),
             peer_health_check: None,
@@ -145,33 +135,14 @@ impl StackHttpEscaperConfig {
                     .context(format!("invalid tcp socket speed limit value for key {k}"))?;
                 Ok(())
             }
-            "tcp_conn_speed_limit" | "tcp_conn_limit" | "conn_limit" => {
-                warn!("deprecated config key '{k}', please use 'tcp_sock_speed_limit' instead");
-                self.set("tcp_sock_speed_limit", v)
-            }
             "http_forward_capability" => {
                 self.http_forward_capability = vey_yaml::value::as_http_forward_capability(v)
                     .context(format!("invalid http forward capability value for key {k}"))?;
                 Ok(())
             }
-            "tcp_keepalive" => {
-                self.tcp_keepalive = vey_yaml::value::as_tcp_keepalive_config(v)
-                    .context(format!("invalid tcp keepalive config value for key {k}"))?;
-                Ok(())
-            }
-            "tcp_misc_opts" => {
-                self.tcp_misc_opts = vey_yaml::value::as_tcp_misc_sock_opts(v)
-                    .context(format!("invalid tcp misc sock opts value for key {k}"))?;
-                Ok(())
-            }
             "http_connect_rsp_header_max_size" => {
                 self.http_connect_rsp_hdr_max_size = vey_yaml::humanize::as_usize(v)
                     .context(format!("invalid humanize usize value for key {k}"))?;
-                Ok(())
-            }
-            "pass_proxy_userid" => {
-                self.pass_proxy_userid = vey_yaml::value::as_bool(v)
-                    .context(format!("invalid bool value for key {k}"))?;
                 Ok(())
             }
             "use_proxy_protocol" => {
@@ -207,12 +178,6 @@ impl StackHttpEscaperConfig {
             return Err(anyhow!("proxy addr is not set"));
         }
         self.proxy_nodes.reverse(); // reverse as we push to the back
-
-        if !self.proxy_username.is_empty() && self.pass_proxy_userid {
-            return Err(anyhow!(
-                "auth is needed for next proxy, we can not pass userid to it"
-            ));
-        }
 
         Ok(())
     }
@@ -315,7 +280,6 @@ mod tests {
         assert_eq!(config.proxy_nodes[0].inner().port(), 3128);
         assert_eq!(config.proxy_pick_policy, SelectivePickPolicy::Random);
         assert!(config.proxy_http_headers().is_empty());
-        assert!(!config.pass_proxy_userid);
         assert!(config.use_proxy_protocol.is_none());
         assert_eq!(config.http_connect_rsp_hdr_max_size, 4096);
         assert_eq!(config.peer_negotiation_timeout, Duration::from_secs(10));
@@ -339,15 +303,10 @@ mod tests {
             proxy_addr_pick_policy: ketama
             proxy_user: user
             proxy_passwd: pass
-            conn_limit: 10MB
+            tcp_sock_speed_limit: 10MB
             http_forward_capability:
               forward_https: true
               forward_ftp: true
-            tcp_keepalive:
-              enable: true
-              idle_time: 30s
-            tcp_misc_opts:
-              no_delay: true
             http_connect_rsp_header_max_size: 8192
             use_proxy_protocol: 2
             peer_negotiation_timeout: 3s
@@ -379,9 +338,6 @@ mod tests {
         assert_eq!(config.general.tcp_sock_speed_limit.max_south, 10_000_000);
         assert!(config.http_forward_capability.forward_https());
         assert!(config.http_forward_capability.forward_ftp(&Method::GET));
-        assert!(config.tcp_keepalive.is_enabled());
-        assert_eq!(config.tcp_keepalive.idle_time(), Duration::from_secs(30));
-        assert_eq!(config.tcp_misc_opts.no_delay, Some(true));
         assert_eq!(config.http_connect_rsp_hdr_max_size, 8192);
         assert_eq!(config.use_proxy_protocol, Some(ProxyProtocolVersion::V2));
         assert_eq!(config.peer_negotiation_timeout, Duration::from_secs(3));
@@ -392,42 +348,6 @@ mod tests {
                 fail_timeout: Duration::from_secs(5),
             })
         );
-
-        let via_speed_limit = parse_ok(
-            r#"
-            name: stack-a
-            next: direct
-            proxy_addr: 127.0.0.1:8080
-            tcp_conn_speed_limit: 1MB
-            "#,
-        );
-        assert_eq!(
-            via_speed_limit.general.tcp_sock_speed_limit.max_north,
-            1_000_000
-        );
-        let via_conn_limit = parse_ok(
-            r#"
-            name: stack-a
-            next: direct
-            proxy_addr: 127.0.0.1:8080
-            tcp_conn_limit: 2MB
-            "#,
-        );
-        assert_eq!(
-            via_conn_limit.general.tcp_sock_speed_limit.max_north,
-            2_000_000
-        );
-
-        let pass_user = parse_ok(
-            r#"
-            name: stack-a
-            next: direct
-            proxy_addr: 127.0.0.1:8080
-            pass_proxy_userid: true
-            "#,
-        );
-        assert!(pass_user.pass_proxy_userid);
-        assert!(pass_user.proxy_http_headers().is_empty());
     }
 
     #[test]
@@ -465,12 +385,10 @@ mod tests {
             name: stack-a
             next: direct
             proxy_addr: 127.0.0.1:8080
-            proxy_username: user
-            proxy_password: pass
-            pass_proxy_userid: true
+            resolver: main
             "#
             )
-            .contains("can not pass userid")
+            .contains("invalid key")
         );
         assert!(
             parse_err(
@@ -478,11 +396,54 @@ mod tests {
             name: stack-a
             next: direct
             proxy_addr: 127.0.0.1:8080
-            resolver: main
+            tcp_connect:
+              max_retry: 1
             "#
             )
             .contains("invalid key")
         );
+        assert!(
+            parse_err(
+                r#"
+            name: stack-a
+            next: direct
+            proxy_addr: 127.0.0.1:8080
+            tcp_keepalive: true
+            "#
+            )
+            .contains("invalid key")
+        );
+        assert!(
+            parse_err(
+                r#"
+            name: stack-a
+            next: direct
+            proxy_addr: 127.0.0.1:8080
+            tcp_misc_opts:
+              no_delay: true
+            "#
+            )
+            .contains("invalid key")
+        );
+        for key in [
+            "tcp_conn_speed_limit",
+            "tcp_conn_limit",
+            "conn_limit",
+            "pass_proxy_userid",
+        ] {
+            assert!(
+                parse_err(&format!(
+                    r#"
+            name: stack-a
+            next: direct
+            proxy_addr: 127.0.0.1:8080
+            {key}: 1MB
+            "#
+                ))
+                .contains("invalid key"),
+                "{key}"
+            );
+        }
 
         assert!(
             parse_err(
@@ -494,16 +455,6 @@ mod tests {
             )
             .contains("upstream")
         );
-
-        let bad_bool = parse(
-            r#"
-            name: stack-a
-            next: direct
-            proxy_addr: 127.0.0.1:8080
-            pass_proxy_userid: nope
-            "#,
-        );
-        assert!(bad_bool.is_err());
     }
 
     #[test]

@@ -31,6 +31,7 @@ pin_project! {
         #[pin]
         inner: W,
         upstream: UpstreamAddr,
+        pass_proxy_userid: bool,
         pass_userid: Option<ArcStr>,
     }
 }
@@ -43,11 +44,13 @@ where
         ups_w: W,
         append_http_headers: Arc<[String]>,
         upstream: UpstreamAddr,
+        pass_proxy_userid: bool,
     ) -> Self {
         ProxyHttpsHttpForwardWriter {
             append_http_headers,
             inner: ups_w,
             upstream,
+            pass_proxy_userid,
             pass_userid: None,
         }
     }
@@ -84,7 +87,11 @@ where
 {
     fn prepare_new(&mut self, task_notes: &ServerTaskNotes, upstream: &UpstreamAddr) {
         self.upstream = upstream.clone();
-        self.pass_userid = task_notes.raw_user_name().cloned();
+        self.pass_userid = if self.pass_proxy_userid {
+            task_notes.raw_user_name().cloned()
+        } else {
+            None
+        };
     }
 
     fn update_stats(

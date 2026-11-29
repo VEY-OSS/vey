@@ -45,6 +45,9 @@ impl StackHttpEscaper {
             .next
             ._nested_tcp_connect(&task_conf, egress_notes, task_notes)
             .await?;
+        // `next` dials the proxy and records that peer as final_addr.
+        // The proxy address is not the chained target.
+        egress_notes.final_addr = Default::default();
 
         Ok((peer_proxy, stream))
     }

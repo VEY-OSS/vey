@@ -55,6 +55,7 @@ impl ProxyHttpEscaper {
             self.stats.clone(),
             self.proxy_http_headers.clone(),
             task_conf.upstream.clone(),
+            self.config.pass_proxy_userid,
         );
         let reader = ProxyHttpHttpResponseReader::new(ups_r);
         Ok((Box::new(writer), Box::new(reader)))

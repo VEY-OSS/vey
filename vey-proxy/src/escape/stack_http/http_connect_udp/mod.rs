@@ -44,14 +44,7 @@ impl StackHttpEscaper {
             .await?;
 
         egress_notes.socket_type = Some(EgressSocketType::Http);
-        let mut req = HttpUpgradeRequest::new(&peer, &self.proxy_http_headers);
-
-        if self.config.pass_proxy_userid
-            && let Some(name) = task_notes.raw_user_name()
-        {
-            let line = crate::module::http_header::proxy_authorization_basic_pass(name);
-            req.append_dyn_header(line);
-        }
+        let req = HttpUpgradeRequest::new(&peer, &self.proxy_http_headers);
 
         req.send_connect_udp(task_conf.upstream, &mut ups_w)
             .await
