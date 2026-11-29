@@ -19,7 +19,7 @@ use vey_types::net::{EgressInfo, Host, TcpSockSpeedLimitConfig, UpstreamAddr};
 
 use super::http::ProxyFloatHttpPeerSharedConfig;
 use super::{ArcNextProxyPeer, NextProxyPeer, NextProxyPeerInternal, ProxyFloatEscaper};
-use crate::escape::{ArcEscaper, EgressNotes, TlsHttpConnection};
+use crate::escape::{ArcEscaper, EgressNotes, EgressSocketType, TlsHttpConnection};
 use crate::module::http_forward::{ArcHttpForwardTaskRemoteStats, BoxHttpForwardConnection};
 use crate::module::tcp_connect::{
     NestedTcpConnectResult, TcpConnectError, TcpConnectResult, TcpConnectTaskConf,
@@ -137,6 +137,11 @@ impl NextProxyPeer for ProxyFloatHttpsPeer {
     #[inline]
     fn peer_addr(&self) -> SocketAddr {
         self.addr
+    }
+
+    #[inline]
+    fn egress_socket_type(&self) -> EgressSocketType {
+        EgressSocketType::Http
     }
 
     #[inline]

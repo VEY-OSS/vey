@@ -22,7 +22,7 @@ use vey_types::net::{ConnectError, Host, TcpConnectConfig, TcpKeepAliveConfig, T
 use super::DirectFixedEscaper;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use crate::config::escaper::direct_fixed::encode_foreign_port_hint;
-use crate::escape::{EgressNotes, EgressSocketType};
+use crate::escape::EgressNotes;
 use crate::log::escape::tcp_connect::EscapeLogForTcpConnect;
 use crate::module::tcp_connect::{
     NestedTcpConnectResult, TcpConnectRemoteWrapperStats, TcpConnectResult, TcpConnectTaskConf,
@@ -411,7 +411,7 @@ impl DirectFixedEscaper {
         egress_notes: &mut EgressNotes,
         task_notes: &ServerTaskNotes,
     ) -> Result<TcpStream, UnderlyingTcpConnectError> {
-        egress_notes.socket_type = Some(EgressSocketType::Direct);
+        egress_notes.set_direct_socket_type_if_unset();
 
         let mut config = DirectTcpConnectConfig {
             connect: self.config.general.tcp_connect,

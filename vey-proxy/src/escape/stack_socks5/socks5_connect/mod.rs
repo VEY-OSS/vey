@@ -17,7 +17,7 @@ use vey_openssl::{SslConnector, SslStream};
 use vey_socks::v5;
 
 use super::StackSocks5Escaper;
-use crate::escape::{EgressNotes, EgressSocketType};
+use crate::escape::EgressNotes;
 use crate::log::escape::tls_handshake::{EscapeLogForTlsHandshake, TlsApplication};
 use crate::module::tcp_connect::{
     NestedTcpConnectError, NestedTcpConnectResult, TcpConnectError, TcpConnectRemoteWrapperStats,
@@ -41,7 +41,6 @@ impl StackSocks5Escaper {
         let (ups_r, ups_w) = self
             .tcp_new_connection(task_conf, egress_notes, task_notes)
             .await?;
-        egress_notes.socket_type = Some(EgressSocketType::Socks5);
         let mut stream = tokio::io::join(ups_r, ups_w);
         let outgoing_addr =
             v5::client::socks5_connect_to(&mut stream, &self.config.auth_info, task_conf.upstream)

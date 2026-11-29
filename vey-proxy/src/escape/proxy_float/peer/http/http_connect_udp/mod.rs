@@ -16,7 +16,7 @@ use vey_io_ext::{
 use super::ProxyFloatHttpPeer;
 use crate::escape::proxy_float::ProxyFloatEscaper;
 use crate::escape::proxy_http::{ProxyHttpConnectUdpRecv, ProxyHttpConnectUdpSend};
-use crate::escape::{EgressNotes, EgressSocketType};
+use crate::escape::EgressNotes;
 use crate::module::tcp_connect::TcpConnectTaskConf;
 use crate::module::udp_connect::{
     UdpConnectError, UdpConnectRemoteWrapperStats, UdpConnectResult, UdpConnectTaskConf,
@@ -39,7 +39,6 @@ impl ProxyFloatHttpPeer {
             .tcp_new_connection(self, &tcp_task_conf, egress_notes, task_notes)
             .await?;
 
-        egress_notes.socket_type = Some(EgressSocketType::Http);
         let req = HttpUpgradeRequest::new(&self.http_host, &self.shared_config.append_http_headers);
         req.send_connect_udp(task_conf.upstream, &mut stream)
             .await

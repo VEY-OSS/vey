@@ -14,7 +14,7 @@ use vey_socket::BindAddr;
 use vey_types::net::ConnectError;
 
 use super::{NextProxyPeer, ProxyFloatEscaper};
-use crate::escape::{EgressNotes, EgressSocketType};
+use crate::escape::EgressNotes;
 use crate::log::escape::tcp_connect::EscapeLogForTcpConnect;
 use crate::module::tcp_connect::{TcpConnectTaskConf, UnderlyingTcpConnectError};
 use crate::serve::ServerTaskNotes;
@@ -50,7 +50,7 @@ impl ProxyFloatEscaper {
         egress_notes: &mut EgressNotes,
         task_notes: &ServerTaskNotes,
     ) -> Result<TcpStream, UnderlyingTcpConnectError> {
-        egress_notes.socket_type = Some(EgressSocketType::Direct);
+        egress_notes.socket_type = Some(peer.egress_socket_type());
         let peer_addr = peer.peer_addr();
         egress_notes.tcp.peer = Some(peer_addr);
         let bind_ip = match peer_addr {

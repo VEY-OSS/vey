@@ -23,7 +23,7 @@ impl StackHttpsEscaper {
         egress_notes: &mut EgressNotes,
         task_notes: &ServerTaskNotes,
     ) -> Result<(UpstreamAddr, TcpConnection), NestedTcpConnectError> {
-        egress_notes.socket_type = Some(EgressSocketType::Direct);
+        egress_notes.socket_type = Some(EgressSocketType::Http);
 
         let peer_proxy = match task_notes.egress_path_upstream(&self.config.name) {
             Some(ups) => {

@@ -22,7 +22,7 @@ use vey_types::net::{Host, TcpKeepAliveConfig, UpstreamAddr};
 
 use super::DirectFixedEscaper;
 use super::tcp_connect::DirectTcpConnectConfig;
-use crate::escape::{EgressNotes, EgressSocketType};
+use crate::escape::EgressNotes;
 use crate::module::ftp_over_http::{
     ArcFtpTaskRemoteControlStats, ArcFtpTaskRemoteTransferStats, BoxFtpRemoteConnection,
     FtpControlRemoteWrapperStats, FtpTransferRemoteWrapperStats,
@@ -39,7 +39,7 @@ impl DirectFixedEscaper {
         ctl_egress_notes: &EgressNotes,
         task_notes: &ServerTaskNotes,
     ) -> Result<TcpStream, UnderlyingTcpConnectError> {
-        egress_notes.socket_type = Some(EgressSocketType::Direct);
+        egress_notes.set_direct_socket_type_if_unset();
         egress_notes.bind = ctl_egress_notes.bind;
         #[cfg(any(
             target_os = "linux",

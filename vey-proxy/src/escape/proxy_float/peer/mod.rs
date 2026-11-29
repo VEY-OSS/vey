@@ -19,7 +19,7 @@ use vey_daemon::stat::remote::{ArcTcpConnectionTaskRemoteStats, ArcUdpConnectTas
 use vey_types::net::{EgressInfo, TcpSockSpeedLimitConfig};
 
 use super::{ProxyFloatEscaper, ProxyFloatEscaperConfig, ProxyFloatEscaperStats};
-use crate::escape::{ArcEscaper, EgressNotes, TlsHttpConnection};
+use crate::escape::{ArcEscaper, EgressNotes, EgressSocketType, TlsHttpConnection};
 use crate::module::http_forward::{ArcHttpForwardTaskRemoteStats, BoxHttpForwardConnection};
 use crate::module::tcp_connect::{
     NestedTcpConnectResult, TcpConnectError, TcpConnectResult, TcpConnectTaskConf,
@@ -67,6 +67,7 @@ pub(super) trait NextProxyPeerInternal {
 #[async_trait]
 pub(super) trait NextProxyPeer: NextProxyPeerInternal {
     fn peer_addr(&self) -> SocketAddr;
+    fn egress_socket_type(&self) -> EgressSocketType;
     fn tcp_sock_speed_limit(&self) -> &TcpSockSpeedLimitConfig;
     fn expire_datetime(&self) -> Option<Timestamp>;
     fn egress_info(&self) -> EgressInfo;

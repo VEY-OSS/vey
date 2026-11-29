@@ -21,7 +21,7 @@ use vey_types::net::{ConnectError, Host};
 
 use super::{DirectFloatBindIp, DirectFloatEscaper};
 use crate::escape::direct_fixed::tcp_connect::DirectTcpConnectConfig;
-use crate::escape::{EgressNotes, EgressSocketType};
+use crate::escape::EgressNotes;
 use crate::log::escape::tcp_connect::EscapeLogForTcpConnect;
 use crate::module::tcp_connect::{
     NestedTcpConnectResult, TcpConnectRemoteWrapperStats, TcpConnectResult, TcpConnectTaskConf,
@@ -371,7 +371,7 @@ impl DirectFloatEscaper {
         egress_notes: &mut EgressNotes,
         task_notes: &ServerTaskNotes,
     ) -> Result<(TcpStream, DirectFloatBindIp), UnderlyingTcpConnectError> {
-        egress_notes.socket_type = Some(EgressSocketType::Direct);
+        egress_notes.set_direct_socket_type_if_unset();
 
         let mut config = DirectTcpConnectConfig {
             connect: self.config.general.tcp_connect,

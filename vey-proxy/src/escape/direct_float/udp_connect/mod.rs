@@ -18,7 +18,7 @@ use super::DirectFloatEscaper;
 use crate::escape::direct_fixed::udp_connect::{
     DirectUdpConnectRemoteRecv, DirectUdpConnectRemoteSend,
 };
-use crate::escape::{EgressNotes, EgressSocketType};
+use crate::escape::EgressNotes;
 use crate::module::udp_connect::{
     UdpConnectError, UdpConnectRemoteWrapperStats, UdpConnectResult, UdpConnectTaskConf,
 };
@@ -59,7 +59,7 @@ impl DirectFloatEscaper {
         egress_notes: &mut EgressNotes,
         task_notes: &ServerTaskNotes,
     ) -> Result<UdpSocket, UdpConnectError> {
-        egress_notes.socket_type = Some(EgressSocketType::Direct);
+        egress_notes.set_direct_socket_type_if_unset();
 
         let peer_addr = self
             .select_upstream_addr(

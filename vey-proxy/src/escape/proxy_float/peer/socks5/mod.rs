@@ -23,7 +23,7 @@ use super::{
     ArcNextProxyPeer, NextProxyPeer, NextProxyPeerInternal, ProxyFloatEscaper,
     ProxyFloatEscaperStats,
 };
-use crate::escape::{ArcEscaper, EgressNotes, TlsHttpConnection};
+use crate::escape::{ArcEscaper, EgressNotes, EgressSocketType, TlsHttpConnection};
 use crate::module::http_forward::{ArcHttpForwardTaskRemoteStats, BoxHttpForwardConnection};
 use crate::module::tcp_connect::{
     NestedTcpConnectResult, TcpConnectError, TcpConnectResult, TcpConnectTaskConf,
@@ -183,6 +183,11 @@ impl NextProxyPeer for ProxyFloatSocks5Peer {
     #[inline]
     fn peer_addr(&self) -> SocketAddr {
         self.addr
+    }
+
+    #[inline]
+    fn egress_socket_type(&self) -> EgressSocketType {
+        EgressSocketType::Socks5
     }
 
     #[inline]

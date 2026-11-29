@@ -21,7 +21,7 @@ use vey_socks::v5;
 use vey_types::net::{SocketBufferConfig, UpstreamAddr};
 
 use super::ProxySocks5Escaper;
-use crate::escape::{EgressNotes, EgressSocketType};
+use crate::escape::EgressNotes;
 use crate::log::escape::tls_handshake::{EscapeLogForTlsHandshake, TlsApplication};
 use crate::module::tcp_connect::{
     NestedTcpConnectError, NestedTcpConnectResult, TcpConnectError, TcpConnectRemoteWrapperStats,
@@ -40,7 +40,6 @@ impl ProxySocks5Escaper {
         let mut stream = self
             .tcp_new_connection(task_conf, egress_notes, task_notes)
             .await?;
-        egress_notes.socket_type = Some(EgressSocketType::Socks5);
         let outgoing_addr =
             v5::client::socks5_connect_to(&mut stream, &self.config.auth_info, task_conf.upstream)
                 .await?;
@@ -81,8 +80,6 @@ impl ProxySocks5Escaper {
             .await?;
         let local_tcp_addr = egress_notes.tcp.local.unwrap();
         let peer_tcp_addr = egress_notes.tcp.peer.unwrap();
-
-        egress_notes.socket_type = Some(EgressSocketType::Socks5);
 
         // bind early and send listen_addr if configured ?
         let send_udp_ip = match local_tcp_addr.ip() {

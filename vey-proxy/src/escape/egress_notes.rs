@@ -80,6 +80,12 @@ impl EgressNotes {
             .and_then(AlpnProtocol::from_selected);
     }
 
+    pub(crate) fn set_direct_socket_type_if_unset(&mut self) {
+        if self.socket_type.is_none() {
+            self.socket_type = Some(EgressSocketType::Direct);
+        }
+    }
+
     pub(crate) fn tcp_connect_peer_addr(&self) -> Option<SocketAddr> {
         let socket_type = self.socket_type?;
         match socket_type {

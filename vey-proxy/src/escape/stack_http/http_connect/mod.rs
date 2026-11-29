@@ -17,7 +17,7 @@ use vey_io_ext::{AsyncStream, FlexBufReader, LimitedReader, LimitedWriter, OnceB
 use vey_openssl::{SslConnector, SslStream};
 
 use super::StackHttpEscaper;
-use crate::escape::{EgressNotes, EgressSocketType};
+use crate::escape::EgressNotes;
 use crate::log::escape::tls_handshake::{EscapeLogForTlsHandshake, TlsApplication};
 use crate::module::tcp_connect::{
     NestedTcpConnectError, NestedTcpConnectResult, TcpConnectError, TcpConnectRemoteWrapperStats,
@@ -42,7 +42,6 @@ impl StackHttpEscaper {
             .tcp_new_connection(task_conf, egress_notes, task_notes)
             .await?;
 
-        egress_notes.socket_type = Some(EgressSocketType::Http);
         let req = HttpConnectRequest::new(&self.proxy_http_headers);
 
         req.send(task_conf.upstream, &mut ups_w)

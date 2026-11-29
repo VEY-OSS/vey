@@ -21,7 +21,7 @@ impl StackSocks5Escaper {
         egress_notes: &mut EgressNotes,
         task_notes: &ServerTaskNotes,
     ) -> Result<TcpConnection, NestedTcpConnectError> {
-        egress_notes.socket_type = Some(EgressSocketType::Direct);
+        egress_notes.socket_type = Some(EgressSocketType::Socks5);
 
         if let Some(ups) = task_notes.egress_path_upstream(&self.config.name)
             && let Some(addr) = &ups.addr
