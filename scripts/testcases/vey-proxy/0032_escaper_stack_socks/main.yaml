@@ -1,0 +1,105 @@
+---
+
+log: journal
+
+stat:
+  target:
+    unix: /tmp/vey-statsd.sock
+
+resolver:
+  - name: cares1
+    type: c-ares
+  - name: cares2
+    type: c-ares
+    server: 127.0.0.53
+  - name: main
+    type: fail_over
+    primary: cares1
+    standby: cares2
+  - name: hickory
+    type: hickory
+    server: 127.0.0.53
+
+escaper:
+  - name: default
+    type: direct_fixed
+    resolver: main
+    egress_net_filter:
+      default: allow
+      allow: 127.0.0.0/8
+  - name: chained_socks5
+    type: stack_socks5
+    next: default
+    proxy_addr: 127.0.0.1:6080
+  - name: chained_socks5s
+    type: stack_socks5s
+    next: default
+    proxy_addr: 127.0.0.1:6443
+    tls_client:
+      ca-certificate: ../rootCA.pem
+    tls_name: vey-proxy.local
+
+site_group:
+  - name: httpbin
+    static_sites:
+      - id: httpbin
+        exact_match: httpbin.local
+        upstream: 127.0.0.1:80
+        tls_server:
+          cert_pairs:
+            certificate: ../httpbin.local.pem
+            private-key: ../httpbin.local-key.pem
+
+server:
+  - name: rss
+    type: http_expose
+    listen: 127.0.0.1:9443
+    escaper: default
+    enable_tls_server: true
+    global_tls_server:
+      cert_pairs:
+        certificate: ../httpbin.local.pem
+        private-key: ../httpbin.local-key.pem
+    site_group: httpbin
+  - name: chained_socks
+    type: socks_proxy
+    listen: 127.0.0.1:6080
+    escaper: default
+  - name: chained_socks5s_port
+    type: plain_tls_port
+    listen: 127.0.0.1:6443
+    server: chained_socks
+    tls_server:
+      cert_pairs:
+        certificate: ../vey-proxy.local.pem
+        private-key: ../vey-proxy.local-key.pem
+  - name: socks1
+    type: socks_proxy
+    listen: 127.0.0.1:1080
+    escaper: chained_socks5
+  - name: socks2
+    type: socks_proxy
+    listen: 127.0.0.1:1081
+    escaper: chained_socks5s
+  - name: http
+    type: http_proxy
+    listen: 127.0.0.1:8080
+    escaper: chained_socks5
+    tls_client:
+      ca_certificate: ../rootCA.pem
+  - name: http_tls
+    type: http_proxy
+    listen: 127.0.0.1:8081
+    escaper: chained_socks5s
+    tls_client:
+      ca_certificate: ../rootCA.pem
+  - name: https
+    type: http_proxy
+    listen: 127.0.0.1:8443
+    escaper: chained_socks5s
+    tls_server:
+      cert_pairs:
+        certificate: ../vey-proxy.local.pem
+        private-key: ../vey-proxy.local-key.pem
+    tls_client:
+      ca_certificate: ../rootCA.pem
