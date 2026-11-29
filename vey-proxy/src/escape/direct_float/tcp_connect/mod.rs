@@ -20,8 +20,8 @@ use vey_types::acl::AclAction;
 use vey_types::net::{ConnectError, Host};
 
 use super::{DirectFloatBindIp, DirectFloatEscaper};
-use crate::escape::direct_fixed::tcp_connect::DirectTcpConnectConfig;
 use crate::escape::EgressNotes;
+use crate::escape::direct_fixed::tcp_connect::DirectTcpConnectConfig;
 use crate::log::escape::tcp_connect::EscapeLogForTcpConnect;
 use crate::module::tcp_connect::{
     NestedTcpConnectResult, TcpConnectRemoteWrapperStats, TcpConnectResult, TcpConnectTaskConf,

@@ -22,8 +22,8 @@ use vey_types::net::{Host, TcpKeepAliveConfig, UpstreamAddr};
 
 use super::DirectFloatEscaper;
 use crate::config::escaper::direct_float::DirectFloatBindIp;
-use crate::escape::direct_fixed::tcp_connect::DirectTcpConnectConfig;
 use crate::escape::EgressNotes;
+use crate::escape::direct_fixed::tcp_connect::DirectTcpConnectConfig;
 use crate::module::ftp_over_http::{
     ArcFtpTaskRemoteControlStats, ArcFtpTaskRemoteTransferStats, BoxFtpRemoteConnection,
     FtpControlRemoteWrapperStats, FtpTransferRemoteWrapperStats,

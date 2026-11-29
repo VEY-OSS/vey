@@ -47,7 +47,7 @@ use crate::resolve::{ArcIntegratedResolverHandle, HappyEyeballsResolveJob};
 use crate::serve::ServerTaskNotes;
 
 mod stats;
-use stats::ProxySocks5sEscaperStats;
+pub(crate) use stats::ProxySocks5sEscaperStats;
 
 mod http_forward;
 mod socks5_connect;

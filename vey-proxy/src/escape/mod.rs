@@ -74,6 +74,7 @@ mod route_upstream;
 mod stack_http;
 mod stack_https;
 mod stack_socks5;
+mod stack_socks5s;
 mod trick_float;
 
 mod ops;

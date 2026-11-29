@@ -15,10 +15,10 @@ use vey_socket::util::AddressFamily;
 use vey_types::acl::AclAction;
 
 use super::DirectFloatEscaper;
+use crate::escape::EgressNotes;
 use crate::escape::direct_fixed::udp_connect::{
     DirectUdpConnectRemoteRecv, DirectUdpConnectRemoteSend,
 };
-use crate::escape::EgressNotes;
 use crate::module::udp_connect::{
     UdpConnectError, UdpConnectRemoteWrapperStats, UdpConnectResult, UdpConnectTaskConf,
 };

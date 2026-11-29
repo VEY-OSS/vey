@@ -15,8 +15,8 @@ use vey_socket::BindAddr;
 use vey_socket::util::AddressFamily;
 
 use super::DirectFloatEscaper;
-use crate::escape::direct_fixed::udp_relay::{DirectUdpRelayRemoteRecv, DirectUdpRelayRemoteSend};
 use crate::escape::EgressNotes;
+use crate::escape::direct_fixed::udp_relay::{DirectUdpRelayRemoteRecv, DirectUdpRelayRemoteSend};
 use crate::module::udp_connect::UdpConnectError;
 use crate::module::udp_relay::{
     ArcUdpRelayTaskRemoteStats, UdpRelayRemoteWrapperStats, UdpRelaySetupResult, UdpRelayTaskConf,

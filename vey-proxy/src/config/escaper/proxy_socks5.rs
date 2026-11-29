@@ -33,7 +33,10 @@ use vey_types::net::{
 use vey_types::resolve::{QueryStrategy, ResolveStrategy};
 use vey_yaml::YamlDocPosition;
 
-use super::{AnyEscaperConfig, EscaperConfig, EscaperConfigDiffAction, GeneralEscaperConfig};
+use super::{
+    AnyEscaperConfig, EscaperConfig, EscaperConfigDiffAction, GeneralEscaperConfig,
+    PeerHealthCheckConfig,
+};
 
 const ESCAPER_CONFIG_TYPE: &str = "ProxySocks5";
 
@@ -77,7 +80,7 @@ pub(crate) struct ProxySocks5EscaperConfig {
     pub(crate) peer_negotiation_timeout: Duration,
     transmute_udp_peer_ip: Option<FxHashMap<IpAddr, IpAddr>>,
     pub(crate) end_on_control_closed: bool,
-    pub(crate) peer_health_check: Option<super::PeerHealthCheckConfig>,
+    pub(crate) peer_health_check: Option<PeerHealthCheckConfig>,
     pub(crate) extra_metrics_tags: Option<Arc<MetricTagMap>>,
 }
 

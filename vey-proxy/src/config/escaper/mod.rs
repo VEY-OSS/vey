@@ -40,6 +40,7 @@ pub(crate) mod route_upstream;
 pub(crate) mod stack_http;
 pub(crate) mod stack_https;
 pub(crate) mod stack_socks5;
+pub(crate) mod stack_socks5s;
 pub(crate) mod trick_float;
 
 pub(crate) use comply_context::EgressUpstream;
@@ -119,6 +120,7 @@ pub(crate) enum AnyEscaperConfig {
     StackHttp(stack_http::StackHttpEscaperConfig),
     StackHttps(stack_https::StackHttpsEscaperConfig),
     StackSocks5(stack_socks5::StackSocks5EscaperConfig),
+    StackSocks5s(stack_socks5s::StackSocks5sEscaperConfig),
     TrickFloat(trick_float::TrickFloatEscaperConfig),
 }
 
@@ -255,6 +257,10 @@ fn load_escaper(
             let config = stack_socks5::StackSocks5EscaperConfig::parse(map, position)?;
             Ok(AnyEscaperConfig::StackSocks5(config))
         }
+        "stack_socks5s" | "stacksocks5s" => {
+            let config = stack_socks5s::StackSocks5sEscaperConfig::parse(map, position)?;
+            Ok(AnyEscaperConfig::StackSocks5s(config))
+        }
         "trick_float" | "trickfloat" => {
             let config = trick_float::TrickFloatEscaperConfig::parse(map, position)?;
             Ok(AnyEscaperConfig::TrickFloat(config))
@@ -310,6 +316,7 @@ mod stack_escaper_tests {
             AnyEscaperConfig::StackHttp(config) => config.r#type(),
             AnyEscaperConfig::StackHttps(config) => config.r#type(),
             AnyEscaperConfig::StackSocks5(config) => config.r#type(),
+            AnyEscaperConfig::StackSocks5s(config) => config.r#type(),
             _ => panic!("unexpected escaper config"),
         }
     }
@@ -412,6 +419,38 @@ mod stack_escaper_tests {
         );
         assert!(matches!(
             socks5.diff_action(&socks5_alias),
+            EscaperConfigDiffAction::NoAction
+        ));
+
+        let socks5s = load(
+            r#"
+            type: stack_socks5s
+            name: stack-socks-tls
+            next: direct
+            proxy_addr: 127.0.0.1:1080
+            tls_name: socks.local
+            "#,
+        );
+        assert_eq!(type_name(&socks5s), "StackSocks5s");
+        assert!(socks5s.resolver().is_empty());
+        let next = socks5s.dependent_escaper().unwrap();
+        assert_eq!(next.iter().next().unwrap().as_str(), "direct");
+        assert!(matches!(
+            socks5.diff_action(&socks5s),
+            EscaperConfigDiffAction::SpawnNew
+        ));
+
+        let socks5s_alias = load(
+            r#"
+            type: stacksocks5s
+            name: stack-socks-tls
+            next: direct
+            proxy_addr: 127.0.0.1:1080
+            tls_name: socks.local
+            "#,
+        );
+        assert!(matches!(
+            socks5s.diff_action(&socks5s_alias),
             EscaperConfigDiffAction::NoAction
         ));
     }
