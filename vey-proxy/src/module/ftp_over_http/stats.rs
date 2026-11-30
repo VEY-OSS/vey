@@ -54,14 +54,15 @@ pub(crate) struct FtpControlRemoteWrapperStats {
 }
 
 impl FtpControlRemoteWrapperStats {
-    pub(crate) fn new(
-        escaper: ArcFtpTaskRemoteControlStats,
-        task: ArcFtpTaskRemoteControlStats,
-    ) -> Self {
+    pub(crate) fn new(task: ArcFtpTaskRemoteControlStats) -> Self {
         let mut all = SmallVec::new();
         all.push(task);
-        all.push(escaper);
         FtpControlRemoteWrapperStats { all }
+    }
+
+    pub(crate) fn with_escaper(mut self, escaper: ArcFtpTaskRemoteControlStats) -> Self {
+        self.all.push(escaper);
+        self
     }
 
     pub(crate) fn push_user_io_stats(&mut self, all: UserUpstreamTrafficStatsList) {
@@ -93,14 +94,15 @@ pub(crate) struct FtpTransferRemoteWrapperStats {
 }
 
 impl FtpTransferRemoteWrapperStats {
-    pub(crate) fn new(
-        escaper: ArcFtpTaskRemoteTransferStats,
-        task: ArcFtpTaskRemoteTransferStats,
-    ) -> Self {
+    pub(crate) fn new(task: ArcFtpTaskRemoteTransferStats) -> Self {
         let mut all = SmallVec::new();
         all.push(task);
-        all.push(escaper);
         FtpTransferRemoteWrapperStats { all }
+    }
+
+    pub(crate) fn with_escaper(mut self, escaper: ArcFtpTaskRemoteTransferStats) -> Self {
+        self.all.push(escaper);
+        self
     }
 
     pub(crate) fn push_user_io_stats(&mut self, all: UserUpstreamTrafficStatsList) {

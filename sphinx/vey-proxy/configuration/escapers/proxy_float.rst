@@ -19,6 +19,7 @@ The following interfaces are supported:
 * udp relay (SOCKS5 peers only)
 * udp connect (SOCKS5 peers only)
 * http(s) forward
+* ftp over http
 
 This escaper supports the Cap'n Proto RPC ``publish`` command. The published data must be either a single
 :ref:`peer <config_escaper_dynamic_peer>` or an array of peers.

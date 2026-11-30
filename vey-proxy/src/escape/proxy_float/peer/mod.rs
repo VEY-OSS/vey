@@ -153,16 +153,6 @@ pub(super) trait NextProxyPeer: NextProxyPeerInternal {
 
 pub(super) type ArcNextProxyPeer = Arc<dyn NextProxyPeer + Send + Sync>;
 
-pub(super) fn as_proxy_float_escaper(
-    escaper: &ArcEscaper,
-) -> Result<Arc<ProxyFloatEscaper>, TcpConnectError> {
-    escaper
-        .downcast::<ProxyFloatEscaper>()
-        .ok_or(TcpConnectError::InternalServerError(
-            "proxy float escaper type mismatch",
-        ))
-}
-
 pub(super) fn parse_peer(
     escaper_config: &ProxyFloatEscaperConfig,
     record: &Value,

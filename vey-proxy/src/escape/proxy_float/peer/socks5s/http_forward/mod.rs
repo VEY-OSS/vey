@@ -10,7 +10,6 @@ use vey_daemon::stat::remote::TcpConnectionTaskRemoteStatsWrapper;
 use vey_io_ext::{AsyncStream, LimitedBufReader, LimitedReader, LimitedWriter, NilLimitedStats};
 use vey_types::net::AlpnProtocol;
 
-use super::super::as_proxy_float_escaper;
 use super::{ProxyFloatEscaper, ProxyFloatSocks5PeerSharedConfig, ProxyFloatSocks5sPeer};
 use crate::escape::direct_fixed::http_forward::DirectHttpForwardReader;
 use crate::escape::{ArcEscaper, EgressNotes, TlsHttpConnection};
@@ -99,7 +98,12 @@ impl ProxyFloatSocks5sPeer {
         egress_notes: &mut EgressNotes,
         task_notes: &ServerTaskNotes,
     ) -> Result<TlsHttpConnection, TcpConnectError> {
-        let float_escaper = as_proxy_float_escaper(&escaper)?;
+        let float_escaper =
+            escaper
+                .downcast::<ProxyFloatEscaper>()
+                .ok_or(TcpConnectError::InternalServerError(
+                    "proxy float escaper type mismatch",
+                ))?;
         let tls_stream = self
             .socks5_connect_tls_connect_to(
                 &float_escaper,

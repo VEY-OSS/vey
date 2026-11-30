@@ -343,6 +343,7 @@ Common capabilities include:
 
 - ProxyFloat
     - Dynamic proxy selection across HTTP Proxy / HTTPS Proxy / SOCKS5(S) Proxy
+    - FTP over HTTP
     - JSON-based egress path selection
 
 #### Routing Escapers

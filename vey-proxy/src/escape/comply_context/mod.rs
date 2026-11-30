@@ -182,14 +182,14 @@ impl Escaper for ComplyContextEscaper {
 
     async fn new_ftp_connect_context(
         &self,
-        escaper: ArcEscaper,
+        _escaper: ArcEscaper,
         task_conf: &TcpConnectTaskConf<'_>,
         task_notes: &ServerTaskNotes,
     ) -> BoxFtpConnectContext {
         self._update_egress_path(task_notes);
         self.stats.add_request_passed();
         self.next
-            .new_ftp_connect_context(Arc::clone(&escaper), task_conf, task_notes)
+            .new_ftp_connect_context(Arc::clone(&self.next), task_conf, task_notes)
             .await
     }
 }

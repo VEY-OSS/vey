@@ -10,7 +10,6 @@ use vey_daemon::stat::remote::TcpConnectionTaskRemoteStatsWrapper;
 use vey_io_ext::{AsyncStream, LimitedBufReader, LimitedReader, LimitedWriter, NilLimitedStats};
 use vey_types::net::AlpnProtocol;
 
-use super::super::as_proxy_float_escaper;
 use super::{
     ProxyFloatEscaper, ProxyFloatEscaperStats, ProxyFloatHttpPeer, ProxyFloatHttpPeerSharedConfig,
 };
@@ -107,7 +106,12 @@ impl ProxyFloatHttpPeer {
         egress_notes: &mut EgressNotes,
         task_notes: &ServerTaskNotes,
     ) -> Result<TlsHttpConnection, TcpConnectError> {
-        let float_escaper = as_proxy_float_escaper(&escaper)?;
+        let float_escaper =
+            escaper
+                .downcast::<ProxyFloatEscaper>()
+                .ok_or(TcpConnectError::InternalServerError(
+                    "proxy float escaper type mismatch",
+                ))?;
         let tls_stream = self
             .http_connect_tls_connect_to(
                 &float_escaper,

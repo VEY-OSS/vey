@@ -49,6 +49,9 @@ use peer::{ArcNextProxyPeer, NextProxyPeer, PeerSet};
 
 mod source;
 
+mod ftp_connect;
+use ftp_connect::ProxyFloatFtpConnectContext;
+
 mod tcp_connect;
 mod tls_connect;
 mod tls_handshake;
@@ -263,11 +266,28 @@ impl Escaper for ProxyFloatEscaper {
 
     async fn new_ftp_connect_context(
         &self,
-        _escaper: ArcEscaper,
+        escaper: ArcEscaper,
         _task_conf: &TcpConnectTaskConf<'_>,
-        _task_notes: &ServerTaskNotes,
+        task_notes: &ServerTaskNotes,
     ) -> BoxFtpConnectContext {
-        Box::new(DenyFtpConnectContext::new(self.name(), None))
+        let Some(escaper) = escaper.downcast::<ProxyFloatEscaper>() else {
+            return Box::new(DenyFtpConnectContext::new(
+                self.name(),
+                Some(TcpConnectError::InternalServerError(
+                    "proxy float escaper type mismatch",
+                )),
+            ));
+        };
+        let peer = match self.select_peer(task_notes) {
+            Ok(peer) => peer,
+            Err(e) => {
+                return Box::new(DenyFtpConnectContext::new(
+                    self.name(),
+                    Some(TcpConnectError::EscaperNotUsable(e)),
+                ));
+            }
+        };
+        Box::new(ProxyFloatFtpConnectContext::new(escaper, peer))
     }
 }
 

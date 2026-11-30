@@ -6,6 +6,7 @@ vey_proxy_ctl escaper float_passive publish '{"type":"http","addr":"127.0.0.1:70
 
 HTTP_PROXY="http://127.0.0.1:8080"
 test_http_proxy_http_forward
+test_http_proxy_ftp_over_http
 
 
 for port in 1080 1081
@@ -28,6 +29,7 @@ vey_proxy_ctl escaper float_passive publish '{"type":"https","addr":"127.0.0.1:7
 
 HTTP_PROXY="http://127.0.0.1:8080"
 test_http_proxy_http_forward
+test_http_proxy_ftp_over_http
 
 
 for port in 1080 1081
@@ -50,6 +52,7 @@ vey_proxy_ctl escaper float_passive publish '{"type":"socks5","addr":"127.0.0.1:
 
 HTTP_PROXY="http://127.0.0.1:8080"
 test_http_proxy_http_forward
+test_http_proxy_ftp_over_http
 
 
 for port in 1080 1081
@@ -69,6 +72,7 @@ vey_proxy_ctl escaper float_passive publish '{"type":"socks5s","addr":"127.0.0.1
 
 HTTP_PROXY="http://127.0.0.1:8080"
 test_http_proxy_http_forward
+test_http_proxy_ftp_over_http
 
 
 for port in 1080 1081

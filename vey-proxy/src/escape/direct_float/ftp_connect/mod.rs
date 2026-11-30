@@ -113,7 +113,8 @@ impl DirectFloatEscaper {
             .tcp_connect_to(task_conf, egress_notes, task_notes)
             .await?;
 
-        let mut wrapper_stats = FtpControlRemoteWrapperStats::new(self.stats.clone(), task_stats);
+        let mut wrapper_stats =
+            FtpControlRemoteWrapperStats::new(task_stats).with_escaper(self.stats.clone());
         wrapper_stats.push_user_io_stats(self.fetch_user_upstream_io_stats(task_notes));
         let wrapper_stats = Arc::new(wrapper_stats);
 
@@ -148,7 +149,8 @@ impl DirectFloatEscaper {
             )
             .await?;
 
-        let mut wrapper_stats = FtpTransferRemoteWrapperStats::new(self.stats.clone(), task_stats);
+        let mut wrapper_stats =
+            FtpTransferRemoteWrapperStats::new(task_stats).with_escaper(self.stats.clone());
         wrapper_stats.push_user_io_stats(self.fetch_user_upstream_io_stats(task_notes));
         let wrapper_stats = Arc::new(wrapper_stats);
 
