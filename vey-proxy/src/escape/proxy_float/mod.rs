@@ -222,7 +222,7 @@ impl Escaper for ProxyFloatEscaper {
         let peer = self
             .select_peer(task_notes)
             .map_err(TcpConnectError::EscaperNotUsable)?;
-        peer.open_tls_http_connection(self, escaper, task_conf, egress_notes, task_notes)
+        peer.open_tls_http_connection(escaper, task_conf, egress_notes, task_notes)
             .await
     }
 

@@ -4,6 +4,7 @@
  * SPDX-FileCopyrightText: 2026 VEY-OSS Developers.
  */
 
+use std::any::Any;
 use std::net::IpAddr;
 use std::sync::Arc;
 
@@ -173,8 +174,25 @@ pub(crate) trait EscaperInternal {
     }
 }
 
+/// Recovers a concrete `Arc<T>` from [`ArcEscaper`].
+///
+/// The blanket impl covers sized values only, so a call on `Arc<dyn Escaper>`
+/// goes through the concrete vtable and `Arc::downcast` sees the real type.
+pub(crate) trait EscaperAny: Any + Send + Sync {
+    fn into_arc_any(self: Arc<Self>) -> Arc<dyn Any + Send + Sync>;
+}
+
+impl<T> EscaperAny for T
+where
+    T: Any + Send + Sync,
+{
+    fn into_arc_any(self: Arc<Self>) -> Arc<dyn Any + Send + Sync> {
+        self
+    }
+}
+
 #[async_trait]
-pub(crate) trait Escaper: EscaperInternal {
+pub(crate) trait Escaper: EscaperInternal + EscaperAny {
     fn name(&self) -> &NodeName;
     fn get_escape_stats(&self) -> Option<ArcEscaperStats> {
         None
@@ -271,6 +289,18 @@ pub(crate) trait Escaper: EscaperInternal {
 
 pub(crate) type ArcEscaper = Arc<dyn Escaper + Send + Sync>;
 
+impl dyn Escaper + Send + Sync {
+    /// Downcast to `Arc<T>` when the concrete escaper is `T`.
+    ///
+    /// The returned arc shares this allocation. A type mismatch yields `None`.
+    pub(crate) fn downcast<T>(self: &Arc<Self>) -> Option<Arc<T>>
+    where
+        T: Escaper,
+    {
+        Arc::clone(self).into_arc_any().downcast().ok()
+    }
+}
+
 /// HTTP connection produced by [`Escaper::tls_setup_http_connection`].
 pub(crate) enum TlsHttpConnection {
     /// HTTP/2 over the negotiated TLS session. Interface count is `tcp_connect`.
@@ -330,4 +360,22 @@ pub(crate) trait EscaperExt: Escaper {
             }
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn arc_escaper_downcast_to_concrete_arc() {
+    let escaper = dummy_deny::DummyDenyEscaper::prepare_default(&NodeName::new_static("dummy"));
+
+    let concrete = escaper
+        .downcast::<dummy_deny::DummyDenyEscaper>()
+        .expect("concrete escaper");
+    let restored: ArcEscaper = Arc::<dummy_deny::DummyDenyEscaper>::clone(&concrete);
+    assert!(Arc::ptr_eq(&escaper, &restored));
+    assert_eq!(
+        concrete.get_escape_stats().unwrap().name().as_str(),
+        "dummy"
+    );
+
+    assert!(escaper.downcast::<proxy_http::ProxyHttpEscaper>().is_none());
 }

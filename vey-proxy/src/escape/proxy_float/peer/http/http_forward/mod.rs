@@ -10,6 +10,7 @@ use vey_daemon::stat::remote::TcpConnectionTaskRemoteStatsWrapper;
 use vey_io_ext::{AsyncStream, LimitedBufReader, LimitedReader, LimitedWriter, NilLimitedStats};
 use vey_types::net::AlpnProtocol;
 
+use super::super::as_proxy_float_escaper;
 use super::{
     ProxyFloatEscaper, ProxyFloatEscaperStats, ProxyFloatHttpPeer, ProxyFloatHttpPeerSharedConfig,
 };
@@ -101,15 +102,15 @@ impl ProxyFloatHttpPeer {
 
     pub(super) async fn open_tls_http_connection(
         &self,
-        escaper: &ProxyFloatEscaper,
-        escaper_arc: ArcEscaper,
+        escaper: ArcEscaper,
         task_conf: &TlsConnectTaskConf<'_>,
         egress_notes: &mut EgressNotes,
         task_notes: &ServerTaskNotes,
     ) -> Result<TlsHttpConnection, TcpConnectError> {
+        let float_escaper = as_proxy_float_escaper(&escaper)?;
         let tls_stream = self
             .http_connect_tls_connect_to(
-                escaper,
+                &float_escaper,
                 task_conf,
                 egress_notes,
                 task_notes,
@@ -120,7 +121,7 @@ impl ProxyFloatHttpPeer {
         let (ups_r, ups_w) = tls_stream.into_split();
         if egress_notes.selected_alpn == Some(AlpnProtocol::Http2) {
             let mut wrapper_stats = TcpConnectionTaskRemoteStatsWrapper::default();
-            wrapper_stats.push_other_stats(escaper.fetch_user_upstream_io_stats(task_notes));
+            wrapper_stats.push_other_stats(float_escaper.fetch_user_upstream_io_stats(task_notes));
             let wrapper_stats = Arc::new(wrapper_stats);
             Ok(TlsHttpConnection::H2((
                 Box::new(LimitedReader::new(ups_r, wrapper_stats.clone())),
@@ -128,7 +129,8 @@ impl ProxyFloatHttpPeer {
             )))
         } else {
             let mut wrapper_stats = HttpForwardTaskRemoteWrapperStats::default();
-            wrapper_stats.push_user_io_stats(escaper.fetch_user_upstream_io_stats(task_notes));
+            wrapper_stats
+                .push_user_io_stats(float_escaper.fetch_user_upstream_io_stats(task_notes));
             let wrapper_stats = Arc::new(wrapper_stats);
             let ups_r = LimitedBufReader::new_unlimited(
                 ups_r,
@@ -145,7 +147,7 @@ impl ProxyFloatHttpPeer {
                     )),
                     Box::new(HttpPeerHttpForwardReader::new(ups_r)),
                 ),
-                escaper_arc,
+                escaper,
             ))
         }
     }

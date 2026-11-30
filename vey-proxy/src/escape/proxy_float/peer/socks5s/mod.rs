@@ -223,13 +223,12 @@ impl NextProxyPeer for ProxyFloatSocks5sPeer {
 
     async fn open_tls_http_connection(
         &self,
-        escaper: &ProxyFloatEscaper,
-        escaper_arc: ArcEscaper,
+        escaper: ArcEscaper,
         task_conf: &TlsConnectTaskConf<'_>,
         egress_notes: &mut EgressNotes,
         task_notes: &ServerTaskNotes,
     ) -> Result<TlsHttpConnection, TcpConnectError> {
-        self.open_tls_http_connection(escaper, escaper_arc, task_conf, egress_notes, task_notes)
+        self.open_tls_http_connection(escaper, task_conf, egress_notes, task_notes)
             .await
     }
 

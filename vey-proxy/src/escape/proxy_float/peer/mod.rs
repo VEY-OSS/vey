@@ -100,8 +100,7 @@ pub(super) trait NextProxyPeer: NextProxyPeerInternal {
 
     async fn open_tls_http_connection(
         &self,
-        escaper: &ProxyFloatEscaper,
-        escaper_arc: ArcEscaper,
+        escaper: ArcEscaper,
         task_conf: &TlsConnectTaskConf<'_>,
         egress_notes: &mut EgressNotes,
         task_notes: &ServerTaskNotes,
@@ -153,6 +152,16 @@ pub(super) trait NextProxyPeer: NextProxyPeerInternal {
 }
 
 pub(super) type ArcNextProxyPeer = Arc<dyn NextProxyPeer + Send + Sync>;
+
+pub(super) fn as_proxy_float_escaper(
+    escaper: &ArcEscaper,
+) -> Result<Arc<ProxyFloatEscaper>, TcpConnectError> {
+    escaper
+        .downcast::<ProxyFloatEscaper>()
+        .ok_or(TcpConnectError::InternalServerError(
+            "proxy float escaper type mismatch",
+        ))
+}
 
 pub(super) fn parse_peer(
     escaper_config: &ProxyFloatEscaperConfig,
