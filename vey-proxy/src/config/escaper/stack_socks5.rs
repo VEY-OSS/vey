@@ -44,7 +44,6 @@ pub(crate) struct StackSocks5EscaperConfig {
     proxy_username: Username,
     proxy_password: Password,
     pub(crate) general: GeneralEscaperConfig,
-    pub(crate) auth_info: SocksAuth,
     pub(crate) peer_negotiation_timeout: Duration,
     pub(crate) peer_health_check: Option<PeerHealthCheckConfig>,
     pub(crate) extra_metrics_tags: Option<Arc<MetricTagMap>>,
@@ -62,7 +61,6 @@ impl StackSocks5EscaperConfig {
             proxy_username: Username::empty(),
             proxy_password: Password::empty(),
             general: Default::default(),
-            auth_info: SocksAuth::None,
             peer_negotiation_timeout: Duration::from_secs(10),
             peer_health_check: None,
             extra_metrics_tags: None,
@@ -159,12 +157,15 @@ impl StackSocks5EscaperConfig {
         }
         self.proxy_nodes.reverse(); // reverse as we push to the back
 
-        if !self.proxy_username.is_empty() {
-            self.auth_info =
-                SocksAuth::User(self.proxy_username.clone(), self.proxy_password.clone());
-        }
-
         Ok(())
+    }
+
+    pub(crate) fn auth_info(&self) -> SocksAuth {
+        if self.proxy_username.is_empty() || self.proxy_password.is_empty() {
+            SocksAuth::None
+        } else {
+            SocksAuth::User(self.proxy_username.clone(), self.proxy_password.clone())
+        }
     }
 }
 
@@ -238,7 +239,7 @@ mod tests {
         assert_eq!(next.iter().next().unwrap().as_str(), "direct");
         assert_eq!(config.proxy_nodes[0].inner().port(), 1080);
         assert_eq!(config.proxy_pick_policy, SelectivePickPolicy::Random);
-        assert!(matches!(config.auth_info, SocksAuth::None));
+        assert!(matches!(config.auth_info(), SocksAuth::None));
         assert_eq!(config.peer_negotiation_timeout, Duration::from_secs(10));
         assert!(config.peer_health_check.is_none());
     }
@@ -254,7 +255,7 @@ mod tests {
             proxy_passwd: secret
             "#,
         );
-        assert!(matches!(config.auth_info, SocksAuth::User(_, _)));
+        assert!(matches!(config.auth_info(), SocksAuth::User(_, _)));
     }
 
     #[test]

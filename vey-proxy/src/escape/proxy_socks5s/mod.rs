@@ -16,7 +16,7 @@ use vey_resolver::ResolveError;
 use vey_types::collection::{SelectiveVec, SelectiveVecBuilder};
 use vey_types::metrics::NodeName;
 use vey_types::net::{
-    DomainName, Host, HttpForwardCapability, OpensslClientConfig, UpstreamAddr,
+    DomainName, Host, HttpForwardCapability, OpensslClientConfig, SocksAuth, UpstreamAddr,
     WeightedUpstreamAddr,
 };
 use vey_types::resolve::ResolveStrategy;
@@ -61,6 +61,7 @@ pub(super) struct ProxySocks5sEscaper {
     stats: Arc<ProxySocks5sEscaperStats>,
     peer_health_table: Arc<PeerHealthTable>,
     proxy_nodes: SelectiveVec<WeightedUpstreamAddr>,
+    auth_info: SocksAuth,
     tls_config: OpensslClientConfig,
     resolver_handle: Option<ArcIntegratedResolverHandle>,
     escape_logger: Option<Logger>,
@@ -79,6 +80,7 @@ impl ProxySocks5sEscaper {
         let proxy_nodes = nodes_builder
             .build()
             .ok_or_else(|| anyhow!("no next proxy node set"))?;
+        let auth_info = config.auth_info();
 
         let tls_config = config
             .tls_config
@@ -101,6 +103,7 @@ impl ProxySocks5sEscaper {
             stats,
             peer_health_table,
             proxy_nodes,
+            auth_info,
             tls_config,
             resolver_handle,
             escape_logger,

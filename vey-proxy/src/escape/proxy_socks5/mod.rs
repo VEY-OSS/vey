@@ -15,7 +15,9 @@ use vey_daemon::stat::remote::{ArcTcpConnectionTaskRemoteStats, ArcUdpConnectTas
 use vey_resolver::ResolveError;
 use vey_types::collection::{SelectiveVec, SelectiveVecBuilder};
 use vey_types::metrics::NodeName;
-use vey_types::net::{DomainName, Host, HttpForwardCapability, UpstreamAddr, WeightedUpstreamAddr};
+use vey_types::net::{
+    DomainName, Host, HttpForwardCapability, SocksAuth, UpstreamAddr, WeightedUpstreamAddr,
+};
 use vey_types::resolve::ResolveStrategy;
 
 use super::{
@@ -57,6 +59,7 @@ pub(super) struct ProxySocks5Escaper {
     stats: Arc<ProxySocks5EscaperStats>,
     peer_health_table: Arc<PeerHealthTable>,
     proxy_nodes: SelectiveVec<WeightedUpstreamAddr>,
+    auth_info: SocksAuth,
     resolver_handle: Option<ArcIntegratedResolverHandle>,
     escape_logger: Option<Logger>,
 }
@@ -74,6 +77,7 @@ impl ProxySocks5Escaper {
         let proxy_nodes = nodes_builder
             .build()
             .ok_or_else(|| anyhow!("no next proxy node set"))?;
+        let auth_info = config.auth_info();
 
         let escape_logger = config.get_escape_logger();
 
@@ -91,6 +95,7 @@ impl ProxySocks5Escaper {
             stats,
             peer_health_table,
             proxy_nodes,
+            auth_info,
             resolver_handle,
             escape_logger,
         };

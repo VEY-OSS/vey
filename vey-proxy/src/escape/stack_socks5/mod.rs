@@ -13,7 +13,7 @@ use slog::Logger;
 use vey_daemon::stat::remote::{ArcTcpConnectionTaskRemoteStats, ArcUdpConnectTaskRemoteStats};
 use vey_types::collection::{SelectiveVec, SelectiveVecBuilder};
 use vey_types::metrics::NodeName;
-use vey_types::net::{Host, HttpForwardCapability, UpstreamAddr, WeightedUpstreamAddr};
+use vey_types::net::{Host, HttpForwardCapability, SocksAuth, UpstreamAddr, WeightedUpstreamAddr};
 
 use super::{
     ArcEscaper, ArcEscaperStats, EgressNotes, Escaper, EscaperExt, EscaperInternal,
@@ -49,6 +49,7 @@ pub(super) struct StackSocks5Escaper {
     stats: Arc<ProxySocks5EscaperStats>,
     next: ArcEscaper,
     proxy_nodes: SelectiveVec<WeightedUpstreamAddr>,
+    auth_info: SocksAuth,
     escape_logger: Option<Logger>,
 }
 
@@ -69,6 +70,7 @@ impl StackSocks5Escaper {
         let proxy_nodes = nodes_builder
             .build()
             .ok_or_else(|| anyhow!("no next proxy node set"))?;
+        let auth_info = config.auth_info();
 
         let escape_logger = config.get_escape_logger();
 
@@ -79,6 +81,7 @@ impl StackSocks5Escaper {
             stats,
             next,
             proxy_nodes,
+            auth_info,
             escape_logger,
         };
 

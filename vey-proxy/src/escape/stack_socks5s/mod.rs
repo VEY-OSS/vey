@@ -14,7 +14,7 @@ use vey_daemon::stat::remote::{ArcTcpConnectionTaskRemoteStats, ArcUdpConnectTas
 use vey_types::collection::{SelectiveVec, SelectiveVecBuilder};
 use vey_types::metrics::NodeName;
 use vey_types::net::{
-    Host, HttpForwardCapability, OpensslClientConfig, UpstreamAddr, WeightedUpstreamAddr,
+    Host, HttpForwardCapability, OpensslClientConfig, SocksAuth, UpstreamAddr, WeightedUpstreamAddr,
 };
 
 use super::{
@@ -52,6 +52,7 @@ pub(super) struct StackSocks5sEscaper {
     stats: Arc<ProxySocks5sEscaperStats>,
     next: ArcEscaper,
     proxy_nodes: SelectiveVec<WeightedUpstreamAddr>,
+    auth_info: SocksAuth,
     tls_config: OpensslClientConfig,
     escape_logger: Option<Logger>,
 }
@@ -73,6 +74,7 @@ impl StackSocks5sEscaper {
         let proxy_nodes = nodes_builder
             .build()
             .ok_or_else(|| anyhow!("no next proxy node set"))?;
+        let auth_info = config.auth_info();
 
         let tls_config = config
             .tls_config
@@ -88,6 +90,7 @@ impl StackSocks5sEscaper {
             stats,
             next,
             proxy_nodes,
+            auth_info,
             tls_config,
             escape_logger,
         };

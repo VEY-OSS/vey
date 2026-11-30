@@ -43,8 +43,7 @@ impl StackSocks5Escaper {
             .await?;
         let mut stream = tokio::io::join(ups_r, ups_w);
         let outgoing_addr =
-            v5::client::socks5_connect_to(&mut stream, &self.config.auth_info, task_conf.upstream)
-                .await?;
+            v5::client::socks5_connect_to(&mut stream, &self.auth_info, task_conf.upstream).await?;
         egress_notes.final_addr.outgoing_addr = Some(outgoing_addr);
         // we can not determine the real upstream addr that the proxy choose to connect to
 

@@ -41,8 +41,7 @@ impl ProxySocks5Escaper {
             .tcp_new_connection(task_conf, egress_notes, task_notes)
             .await?;
         let outgoing_addr =
-            v5::client::socks5_connect_to(&mut stream, &self.config.auth_info, task_conf.upstream)
-                .await?;
+            v5::client::socks5_connect_to(&mut stream, &self.auth_info, task_conf.upstream).await?;
         egress_notes.final_addr.outgoing_addr = Some(outgoing_addr);
         // we can not determine the real upstream addr that the proxy choose to connect to
 
@@ -89,12 +88,9 @@ impl ProxySocks5Escaper {
         let send_udp_addr = SocketAddr::new(send_udp_ip, 0);
         egress_notes.udp.local = Some(send_udp_addr);
 
-        let peer_udp_addr = v5::client::socks5_udp_associate(
-            &mut ctl_stream,
-            &self.config.auth_info,
-            send_udp_addr,
-        )
-        .await?;
+        let peer_udp_addr =
+            v5::client::socks5_udp_associate(&mut ctl_stream, &self.auth_info, send_udp_addr)
+                .await?;
         let peer_udp_addr = self
             .config
             .transmute_udp_peer_addr(peer_udp_addr, peer_tcp_addr.ip());

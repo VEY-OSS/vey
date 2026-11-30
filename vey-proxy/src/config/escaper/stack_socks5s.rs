@@ -46,7 +46,6 @@ pub(crate) struct StackSocks5sEscaperConfig {
     pub(crate) tls_config: OpensslClientConfigBuilder,
     pub(crate) tls_name: Option<Host>,
     pub(crate) general: GeneralEscaperConfig,
-    pub(crate) auth_info: SocksAuth,
     pub(crate) peer_negotiation_timeout: Duration,
     pub(crate) peer_health_check: Option<PeerHealthCheckConfig>,
     pub(crate) extra_metrics_tags: Option<Arc<MetricTagMap>>,
@@ -66,7 +65,6 @@ impl StackSocks5sEscaperConfig {
             tls_config: OpensslClientConfigBuilder::with_cache_for_many_sites(),
             tls_name: None,
             general: Default::default(),
-            auth_info: SocksAuth::None,
             peer_negotiation_timeout: Duration::from_secs(10),
             peer_health_check: None,
             extra_metrics_tags: None,
@@ -180,12 +178,15 @@ impl StackSocks5sEscaperConfig {
         }
         self.proxy_nodes.reverse(); // reverse as we push to the back
 
-        if !self.proxy_username.is_empty() {
-            self.auth_info =
-                SocksAuth::User(self.proxy_username.clone(), self.proxy_password.clone());
-        }
-
         Ok(())
+    }
+
+    pub(crate) fn auth_info(&self) -> SocksAuth {
+        if self.proxy_username.is_empty() || self.proxy_password.is_empty() {
+            SocksAuth::None
+        } else {
+            SocksAuth::User(self.proxy_username.clone(), self.proxy_password.clone())
+        }
     }
 }
 
@@ -259,7 +260,7 @@ mod tests {
         assert_eq!(next.iter().next().unwrap().as_str(), "direct");
         assert_eq!(config.proxy_nodes[0].inner().port(), 1080);
         assert_eq!(config.proxy_pick_policy, SelectivePickPolicy::Random);
-        assert!(matches!(config.auth_info, SocksAuth::None));
+        assert!(matches!(config.auth_info(), SocksAuth::None));
         assert!(config.tls_name.is_none());
         assert_eq!(config.peer_negotiation_timeout, Duration::from_secs(10));
         assert!(config.peer_health_check.is_none());
@@ -277,7 +278,7 @@ mod tests {
             tls_name: socks.example.net
             "#,
         );
-        assert!(matches!(config.auth_info, SocksAuth::User(_, _)));
+        assert!(matches!(config.auth_info(), SocksAuth::User(_, _)));
         assert_eq!(
             config.tls_name.as_ref().unwrap().to_string(),
             "socks.example.net"

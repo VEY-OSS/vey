@@ -76,7 +76,6 @@ pub(crate) struct ProxySocks5EscaperConfig {
     pub(crate) tcp_misc_opts: TcpMiscSockOpts,
     pub(crate) udp_misc_opts: UdpMiscSockOpts,
     pub(crate) udp_socket_buffer: SocketBufferConfig,
-    pub(crate) auth_info: SocksAuth,
     pub(crate) peer_negotiation_timeout: Duration,
     transmute_udp_peer_ip: Option<FxHashMap<IpAddr, IpAddr>>,
     pub(crate) end_on_control_closed: bool,
@@ -114,7 +113,6 @@ impl ProxySocks5EscaperConfig {
             tcp_misc_opts: Default::default(),
             udp_misc_opts: Default::default(),
             udp_socket_buffer: SocketBufferConfig::default(),
-            auth_info: SocksAuth::None,
             peer_negotiation_timeout: Duration::from_secs(10),
             transmute_udp_peer_ip: None,
             end_on_control_closed: false,
@@ -357,12 +355,15 @@ impl ProxySocks5EscaperConfig {
             }
         }
 
-        if !self.proxy_username.is_empty() {
-            self.auth_info =
-                SocksAuth::User(self.proxy_username.clone(), self.proxy_password.clone());
-        }
-
         Ok(())
+    }
+
+    pub(crate) fn auth_info(&self) -> SocksAuth {
+        if self.proxy_username.is_empty() || self.proxy_password.is_empty() {
+            SocksAuth::None
+        } else {
+            SocksAuth::User(self.proxy_username.clone(), self.proxy_password.clone())
+        }
     }
 
     pub(crate) fn transmute_udp_peer_addr(
