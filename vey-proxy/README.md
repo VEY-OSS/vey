@@ -322,18 +322,35 @@ Common capabilities include:
 
 - Stack HTTP
     - Reach an upstream HTTP proxy through another escaper
-    - TCP CONNECT / TLS CONNECT / HTTP(S) forward
+    - TCP CONNECT / TLS CONNECT / HTTP(S) forward / MASQUE CONNECT-UDP
     - PROXY Protocol
     - Load balancing: RR / Random / Rendezvous / Jump Hash
     - Basic user authentication
+    - Passive peer health for the proxy address
 
 - Stack HTTPS
     - Reach an upstream HTTPS proxy through another escaper
-    - TCP CONNECT / TLS CONNECT / HTTP(S) forward
+    - TCP CONNECT / TLS CONNECT / HTTP(S) forward / MASQUE CONNECT-UDP
     - PROXY Protocol
     - Load balancing: RR / Random / Rendezvous / Jump Hash
     - Basic user authentication
     - mTLS
+    - Passive peer health for the proxy address
+
+- Stack SOCKS5
+    - Reach an upstream SOCKS5 proxy through another escaper
+    - TCP CONNECT / TLS CONNECT / HTTP(S) forward
+    - Load balancing: RR / Random / Rendezvous / Jump Hash
+    - Username/password authentication
+    - Passive peer health for the proxy address
+
+- Stack SOCKS5S
+    - Reach an upstream SOCKS5-over-TLS proxy through another escaper
+    - TCP CONNECT / TLS CONNECT / HTTP(S) forward
+    - Load balancing: RR / Random / Rendezvous / Jump Hash
+    - Username/password authentication
+    - mTLS
+    - Passive peer health for the proxy address
 
 - SOCKS5(S) Proxy
     - TCP CONNECT / TLS CONNECT / HTTP(S) forward / UDP ASSOCIATE

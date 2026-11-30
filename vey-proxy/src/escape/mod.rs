@@ -120,7 +120,6 @@ pub(crate) trait EscaperInternal {
     fn _update_audit_context(&self, _audit_ctx: &mut AuditContext) {}
     fn _update_egress_path(&self, _task_notes: &ServerTaskNotes) {}
 
-    #[allow(unused)]
     async fn _nested_tcp_connect(
         &self,
         task_conf: &TcpConnectTaskConf<'_>,
