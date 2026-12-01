@@ -20,6 +20,7 @@ use tokio::io::AsyncWrite;
 ))]
 use vey_io_ext::UdpCopyPacket;
 use vey_io_ext::{UdpCopyRemoteError, UdpCopyRemoteSend};
+use vey_io_sys::udp::SendMsgHdr;
 
 use crate::module::http_connect_udp::{HttpConnectUdpSendBuffer, PacketTooLarge};
 
@@ -55,10 +56,9 @@ where
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<Result<usize, UdpCopyRemoteError>> {
-        self.buffer.queue_packet(buf).map_err(|PacketTooLarge| {
+        self.buffer.queue_packet(buf).map_err(|PacketTooLarge(n)| {
             UdpCopyRemoteError::InvalidPacket(format!(
-                "UDP packet length {} exceeds max {}",
-                buf.len(),
+                "UDP packet length {n} exceeds max {}",
                 self.buffer.max_packet_size()
             ))
         })?;
@@ -68,6 +68,28 @@ where
                 .map_err(UdpCopyRemoteError::SendFailed)
         )?;
         Poll::Ready(Ok(buf.len()))
+    }
+
+    fn poll_send_iov<const C: usize>(
+        &mut self,
+        cx: &mut Context<'_>,
+        hdr: &SendMsgHdr<'_, C>,
+    ) -> Poll<Result<usize, UdpCopyRemoteError>> {
+        let packet_len = self
+            .buffer
+            .queue_iov(&hdr.iov)
+            .map_err(|PacketTooLarge(n)| {
+                UdpCopyRemoteError::InvalidPacket(format!(
+                    "UDP packet length {n} exceeds max {}",
+                    self.buffer.max_packet_size()
+                ))
+            })?;
+        ready!(
+            self.buffer
+                .poll_write(cx, Pin::new(&mut self.writer))
+                .map_err(UdpCopyRemoteError::SendFailed)
+        )?;
+        Poll::Ready(Ok(packet_len))
     }
 
     #[cfg(any(
@@ -87,9 +109,9 @@ where
         let count = self
             .buffer
             .queue_packets(packets)
-            .map_err(|PacketTooLarge| {
+            .map_err(|PacketTooLarge(n)| {
                 UdpCopyRemoteError::InvalidPacket(format!(
-                    "UDP packet exceeds max {}",
+                    "UDP packet length {n} exceeds max {}",
                     self.buffer.max_packet_size()
                 ))
             })?;
@@ -118,9 +140,9 @@ where
         let count = self
             .buffer
             .queue_many_bytes(packets)
-            .map_err(|PacketTooLarge| {
+            .map_err(|PacketTooLarge(n)| {
                 UdpCopyRemoteError::InvalidPacket(format!(
-                    "UDP packet exceeds max {}",
+                    "UDP packet length {n} exceeds max {}",
                     self.buffer.max_packet_size()
                 ))
             })?;

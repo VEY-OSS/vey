@@ -4,6 +4,7 @@
  */
 
 use std::io;
+use std::io::IoSlice;
 use std::pin::Pin;
 use std::task::{Context, Poll, ready};
 
@@ -13,7 +14,7 @@ use vey_codec::quic::VarIntEncoder;
 use vey_io_ext::UdpCopyPacket;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct PacketTooLarge;
+pub(crate) struct PacketTooLarge(pub(crate) usize);
 
 pub(crate) struct HttpConnectUdpSendBuffer {
     max_packet_size: u16,
@@ -41,7 +42,7 @@ impl HttpConnectUdpSendBuffer {
 
     fn push_packet(&mut self, packet: &[u8]) -> Result<(), PacketTooLarge> {
         if packet.len() > self.max_packet_size as usize {
-            return Err(PacketTooLarge);
+            return Err(PacketTooLarge(packet.len()));
         }
         self.queued_count += 1;
         self.buffer.reserve(packet.len() + 2 + 4);
@@ -51,6 +52,23 @@ impl HttpConnectUdpSendBuffer {
         self.buffer.push(0); // Context ID
         self.buffer.extend_from_slice(packet);
         Ok(())
+    }
+
+    fn push_iov(&mut self, iov: &[IoSlice]) -> Result<usize, PacketTooLarge> {
+        let packet_len = iov.iter().map(|b| b.len()).sum::<usize>();
+        if packet_len > self.max_packet_size as usize {
+            return Err(PacketTooLarge(packet_len));
+        }
+        self.queued_count += 1;
+        self.buffer.reserve(packet_len + 2 + 4);
+        self.buffer.push(0); // Capsule Type: Datagram
+        self.buffer
+            .extend_from_slice(self.len_encoder.encode_u16(packet_len as u16 + 1));
+        self.buffer.push(0); // Context ID
+        for b in iov {
+            self.buffer.extend_from_slice(b);
+        }
+        Ok(packet_len)
     }
 
     /// The packets left by a poll_write that returned Pending are always at the head of
@@ -90,6 +108,17 @@ impl HttpConnectUdpSendBuffer {
             self.push_packet(packet)?;
         }
         Ok(())
+    }
+
+    /// Queue the packet, which is skipped if it has been queued by a poll_write that
+    /// returned Pending
+    pub(crate) fn queue_iov(&mut self, iov: &[IoSlice]) -> Result<usize, PacketTooLarge> {
+        debug_assert!(self.queued_count <= 1);
+        if self.queued_count == 0 {
+            self.push_iov(iov)
+        } else {
+            Ok(0)
+        }
     }
 
     pub(crate) fn poll_write<W>(
@@ -187,7 +216,7 @@ mod tests {
     #[test]
     fn test_send_buffer_oversized_packet_rejected() {
         let mut send_buf = HttpConnectUdpSendBuffer::new(4);
-        assert_eq!(send_buf.push_packet(b"oversized"), Err(PacketTooLarge));
+        assert_eq!(send_buf.push_packet(b"oversized"), Err(PacketTooLarge(9)));
         assert!(send_buf.buffer.is_empty());
         assert_eq!(send_buf.queued_count, 0);
     }

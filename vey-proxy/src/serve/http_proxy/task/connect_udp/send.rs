@@ -48,10 +48,9 @@ where
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<Result<usize, UdpCopyClientError>> {
-        self.buffer.queue_packet(buf).map_err(|PacketTooLarge| {
+        self.buffer.queue_packet(buf).map_err(|PacketTooLarge(n)| {
             UdpCopyClientError::InvalidPacket(format!(
-                "UDP packet length {} exceeds max {}",
-                buf.len(),
+                "UDP packet length {n} exceeds max {}",
                 self.buffer.max_packet_size()
             ))
         })?;
@@ -80,9 +79,9 @@ where
         let count = self
             .buffer
             .queue_packets(packets)
-            .map_err(|PacketTooLarge| {
+            .map_err(|PacketTooLarge(n)| {
                 UdpCopyClientError::InvalidPacket(format!(
-                    "UDP packet exceeds max {}",
+                    "UDP packet length {n} exceeds max {}",
                     self.buffer.max_packet_size()
                 ))
             })?;

@@ -136,6 +136,26 @@ where
         }
     }
 
+    fn poll_send_iov<const C: usize>(
+        &mut self,
+        cx: &mut Context<'_>,
+        hdr: &SendMsgHdr<'_, C>,
+    ) -> Poll<Result<usize, UdpCopyRemoteError>> {
+        let mut new_iov = [IoSlice::new(&self.socks5_header); C + 1];
+        new_iov[1..].copy_from_slice(&hdr.iov);
+        let new_hdr = SendMsgHdr::new(new_iov, None);
+        let nw = ready!(self.inner.poll_sendmsg(cx, &new_hdr))
+            .map_err(UdpCopyRemoteError::SendFailed)?;
+        if nw == 0 {
+            Poll::Ready(Err(UdpCopyRemoteError::SendFailed(io::Error::new(
+                io::ErrorKind::WriteZero,
+                "write zero byte into sender",
+            ))))
+        } else {
+            Poll::Ready(Ok(nw))
+        }
+    }
+
     #[cfg(any(
         target_os = "linux",
         target_os = "android",

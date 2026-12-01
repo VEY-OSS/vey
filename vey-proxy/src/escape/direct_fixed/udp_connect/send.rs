@@ -19,6 +19,7 @@ use slog::Logger;
 ))]
 use vey_io_ext::{AsUdpPayload, UdpCopyPacket};
 use vey_io_ext::{AsyncUdpSend, UdpCopyRemoteError, UdpCopyRemoteSend};
+use vey_io_sys::udp::SendMsgHdr;
 
 pub(crate) struct DirectUdpConnectRemoteSend<T> {
     inner: T,
@@ -109,6 +110,23 @@ where
         buf: &[u8],
     ) -> Poll<Result<usize, UdpCopyRemoteError>> {
         let nw = ready!(self.inner.poll_send(cx, buf)).map_err(UdpCopyRemoteError::SendFailed)?;
+        if nw == 0 {
+            Poll::Ready(Err(UdpCopyRemoteError::SendFailed(io::Error::new(
+                io::ErrorKind::WriteZero,
+                "write zero byte into sender",
+            ))))
+        } else {
+            Poll::Ready(Ok(nw))
+        }
+    }
+
+    fn poll_send_iov<const C: usize>(
+        &mut self,
+        cx: &mut Context<'_>,
+        hdr: &SendMsgHdr<'_, C>,
+    ) -> Poll<Result<usize, UdpCopyRemoteError>> {
+        let nw =
+            ready!(self.inner.poll_sendmsg(cx, hdr)).map_err(UdpCopyRemoteError::SendFailed)?;
         if nw == 0 {
             Poll::Ready(Err(UdpCopyRemoteError::SendFailed(io::Error::new(
                 io::ErrorKind::WriteZero,
