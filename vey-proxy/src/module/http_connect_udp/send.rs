@@ -13,7 +13,7 @@ use vey_codec::quic::VarIntEncoder;
 use vey_io_ext::UdpCopyPacket;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct PacketTooLarge;
+pub(crate) struct PacketTooLarge(pub(crate) usize);
 
 pub(crate) struct HttpConnectUdpSendBuffer {
     max_packet_size: u16,
@@ -41,7 +41,7 @@ impl HttpConnectUdpSendBuffer {
 
     fn push_packet(&mut self, packet: &[u8]) -> Result<(), PacketTooLarge> {
         if packet.len() > self.max_packet_size as usize {
-            return Err(PacketTooLarge);
+            return Err(PacketTooLarge(packet.len()));
         }
         self.queued_count += 1;
         self.buffer.reserve(packet.len() + 2 + 4);
@@ -187,7 +187,7 @@ mod tests {
     #[test]
     fn test_send_buffer_oversized_packet_rejected() {
         let mut send_buf = HttpConnectUdpSendBuffer::new(4);
-        assert_eq!(send_buf.push_packet(b"oversized"), Err(PacketTooLarge));
+        assert_eq!(send_buf.push_packet(b"oversized"), Err(PacketTooLarge(9)));
         assert!(send_buf.buffer.is_empty());
         assert_eq!(send_buf.queued_count, 0);
     }
