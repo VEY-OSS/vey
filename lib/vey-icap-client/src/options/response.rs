@@ -61,6 +61,12 @@ impl IcapServiceOptions {
         }
     }
 
+    pub(crate) fn limit_preview_size(&mut self, max_preview_size: usize) {
+        if let Some(size) = self.preview_size.take() {
+            self.preview_size = Some(size.min(max_preview_size));
+        }
+    }
+
     pub(crate) fn expired(&self) -> bool {
         if let Some(expire) = self.expire {
             Instant::now() >= expire
@@ -295,6 +301,19 @@ mod tests {
     }
 
     #[test]
+    fn limit_preview_size_caps_advertised_value() {
+        let mut options = IcapServiceOptions::new(IcapMethod::Reqmod);
+        let huge = format!("Preview: {}\r\n", usize::MAX);
+        options.parse_header_line(huge.as_bytes()).unwrap();
+        options.limit_preview_size(1024);
+        assert_eq!(options.preview_size, Some(1024));
+
+        options.parse_header_line(b"Preview: 100\r\n").unwrap();
+        options.limit_preview_size(1024);
+        assert_eq!(options.preview_size, Some(100));
+    }
+
+    #[test]
     fn parse_header_methods_must_match() {
         let mut options = IcapServiceOptions::new(IcapMethod::Reqmod);
         assert!(matches!(
@@ -496,5 +515,22 @@ Opt-body-type: text/html\r\n\
         let mut leftover = Vec::new();
         reader.read_to_end(&mut leftover).await.unwrap();
         assert_eq!(leftover, b"NEXT");
+    }
+
+    #[tokio::test]
+    async fn parse_full_options_caps_preview() {
+        use std::io::Cursor;
+
+        let data = format!(
+            "ICAP/1.0 200 OK\r\nISTag: \"tag-1\"\r\nPreview: {}\r\n\r\n",
+            usize::MAX
+        );
+        let mut reader = Cursor::new(data.as_bytes());
+        let mut options = IcapServiceOptions::parse(&mut reader, IcapMethod::Reqmod, 8192)
+            .await
+            .unwrap();
+        assert_eq!(options.preview_size, Some(usize::MAX));
+        options.limit_preview_size(4096);
+        assert_eq!(options.preview_size, Some(4096));
     }
 }

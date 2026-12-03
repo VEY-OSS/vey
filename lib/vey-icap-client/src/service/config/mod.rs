@@ -40,6 +40,9 @@ pub struct IcapServiceConfig {
     pub(crate) use_unix_socket: Option<PathBuf>,
     pub(crate) icap_206_enable: bool,
     pub(crate) icap_max_header_size: usize,
+    /// Largest preview body this client will buffer. An OPTIONS `Preview`
+    /// larger than this is reduced to it.
+    pub(crate) max_preview_size: usize,
     pub(crate) disable_preview: bool,
     pub(crate) preview_data_read_timeout: Duration,
     pub(crate) respond_shared_names: BTreeSet<String>,
@@ -86,6 +89,7 @@ impl IcapServiceConfig {
             use_unix_socket: None,
             icap_206_enable: false,
             icap_max_header_size: 8192,
+            max_preview_size: 64 * 1024,
             disable_preview: false,
             preview_data_read_timeout: Duration::from_secs(4),
             respond_shared_names: BTreeSet::new(),
@@ -111,6 +115,10 @@ impl IcapServiceConfig {
 
     pub fn set_icap_max_header_size(&mut self, max_size: usize) {
         self.icap_max_header_size = max_size;
+    }
+
+    pub fn set_max_preview_size(&mut self, max_size: usize) {
+        self.max_preview_size = max_size;
     }
 
     pub fn set_preview_data_read_timeout(&mut self, time: Duration) {

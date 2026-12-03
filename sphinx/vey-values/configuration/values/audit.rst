@@ -142,6 +142,20 @@ Example:
 
      - ``vey-proxy``: available since ``1.11.6``
 
+* max_preview_size
+
+  **optional**, **type**: :ref:`humanize usize <conf_value_humanize_usize>`
+
+  Maximum preview body this client will buffer. An ICAP ``OPTIONS`` ``Preview``
+  larger than this value is reduced to it. The advertised size is otherwise
+  used as-is. ``Preview: 0`` still means the server does not want a preview.
+
+  **default**: 64KiB
+
+  .. availability::
+
+     - ``vey-proxy``: available since ``1.14.5``
+
 * preview_data_read_timeout
 
   **optional**, **type**: :ref:`humanize duration <conf_value_humanize_duration>`
