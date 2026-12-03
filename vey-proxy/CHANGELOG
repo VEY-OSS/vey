@@ -13,6 +13,7 @@ v1.15.3:
  - BUG FIX: a rejected IMAP literal is discarded before the next command
  - BUG FIX: an HTTP forward through ``proxy_http`` or ``proxy_https`` sends the proxy user id when ``pass_proxy_userid`` is set
  - BUG FIX: an HTTP upstream pool is rebuilt when its TLS configuration changes
+ - BUG FIX: an ICAP OPTIONS ``Preview`` larger than ``max_preview_size`` (default 64KiB) is reduced to that limit instead of being allocated up front
  - BUG FIX: an SMTP interception reads a BDAT chunk after the command line
  - BUG FIX: an SNI proxy HTTP header line that arrives in pieces is parsed instead of panicking
  - BUG FIX: reloading a UDP server applies the new configuration, including a relaxed ACL

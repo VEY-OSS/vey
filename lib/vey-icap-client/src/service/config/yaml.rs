@@ -71,6 +71,12 @@ impl IcapServiceConfig {
                 config.set_icap_max_header_size(size);
                 Ok(())
             }
+            "max_preview_size" => {
+                let size = vey_yaml::humanize::as_usize(v)
+                    .context(format!("invalid humanize usize value for key {k}"))?;
+                config.set_max_preview_size(size);
+                Ok(())
+            }
             "disable_preview" | "no_preview" => {
                 config.disable_preview = vey_yaml::value::as_bool(v)?;
                 Ok(())
@@ -253,6 +259,7 @@ mod tests {
             std::time::Duration::from_secs(30)
         );
         assert!(config.disable_preview);
+        assert_eq!(config.max_preview_size, 64 * 1024);
         assert_eq!(config.respond_shared_names.len(), 2);
         assert!(config.respond_shared_names.contains("x-header-1"));
         assert!(config.respond_shared_names.contains("x-header-2"));
@@ -289,6 +296,7 @@ mod tests {
                   check_interval: 15s
                   min_idle_count: 5
                 icap_max_header_size: "8KB"
+                max_preview_size: "256KiB"
                 no_preview: false
                 preview_data_read_timeout: "1s"
                 respond_shared_names: "X-Single-Header"
@@ -314,6 +322,7 @@ mod tests {
         );
         assert_eq!(config.connection_pool.min_idle_count(), 5);
         assert_eq!(config.icap_max_header_size, 8 * 1000);
+        assert_eq!(config.max_preview_size, 256 * 1024);
         assert!(!config.disable_preview);
         assert_eq!(
             config.preview_data_read_timeout,
@@ -375,6 +384,13 @@ mod tests {
         let yaml = yaml_doc!(
             r#"
                 icap_max_header_size: "16XB"
+            "#
+        );
+        assert!(IcapServiceConfig::parse_reqmod_service_yaml(&yaml, None).is_err());
+
+        let yaml = yaml_doc!(
+            r#"
+                max_preview_size: "16XB"
             "#
         );
         assert!(IcapServiceConfig::parse_reqmod_service_yaml(&yaml, None).is_err());
