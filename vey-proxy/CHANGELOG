@@ -2,6 +2,9 @@ CHANGELOG
 
 Release notes for `vey-proxy`, ordered from newest to oldest.
 
+v1.15.3:
+ - BUG FIX: an SNI proxy HTTP header line that arrives in pieces is parsed instead of panicking
+
 v1.15.2:
  - BUG FIX: a buffered stream copy or vectored write stops when the writer returns no bytes
  - BUG FIX: a cache lookup returns an error if the query runtime has quit, instead of panicking
