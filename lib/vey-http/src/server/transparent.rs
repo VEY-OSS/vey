@@ -550,6 +550,9 @@ impl HttpTransparentRequestAcceptor {
                 }
                 Some(HttpTransparentRequestAcceptState::RecvHeaderLine(mut req)) => {
                     let Some(p) = memchr::memchr(b'\n', &buf[offset..]) else {
+                        // Incomplete line stays in the caller buffer. Keep the request
+                        // or the next read observes `state == None` and panics.
+                        self.state = Some(HttpTransparentRequestAcceptState::RecvHeaderLine(req));
                         return Ok(offset);
                     };
 
@@ -690,5 +693,48 @@ mod tests {
         let origin = std::str::from_utf8(&origin).unwrap();
         assert!(origin.to_ascii_lowercase().contains("transfer-encoding"));
         assert!(!origin.to_ascii_lowercase().contains("content-length"));
+    }
+
+    fn read_request(chunks: &[&[u8]]) -> HttpTransparentRequest {
+        let mut acceptor = HttpTransparentRequestAcceptor::default();
+        let mut buf = Vec::new();
+        for chunk in chunks {
+            buf.extend_from_slice(chunk);
+            let n = acceptor.read_http(&buf).unwrap();
+            buf.drain(..n);
+            if let Some(req) = acceptor.accept() {
+                assert!(buf.is_empty());
+                return req;
+            }
+        }
+        panic!("request incomplete, {} bytes left", buf.len());
+    }
+
+    #[test]
+    fn read_http_one_buffer() {
+        let req = read_request(&[b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"]);
+        assert_eq!(req.method, Method::GET);
+        assert_eq!(req.host.unwrap().host_str(), "example.com");
+    }
+
+    #[test]
+    fn read_http_split_host_header() {
+        // sni_proxy keeps the unconsumed tail and appends the next read.
+        // The first call consumes only the method line; the host line is split
+        // across the two writes: "Host: exam" | "ple.com\r\n\r\n".
+        let req = read_request(&[b"GET / HTTP/1.1\r\nHost: exam", b"ple.com\r\n\r\n"]);
+        assert_eq!(req.method, Method::GET);
+        assert_eq!(req.version, Version::HTTP_11);
+        assert_eq!(req.host.unwrap().host_str(), "example.com");
+        assert_eq!(req.uri, "/");
+    }
+
+    #[test]
+    fn read_http_byte_at_a_time() {
+        let raw = b"GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n";
+        let chunks: Vec<&[u8]> = raw.chunks(1).collect();
+        let req = read_request(&chunks);
+        assert_eq!(req.method, Method::GET);
+        assert_eq!(req.host.unwrap().host_str(), "example.com");
     }
 }
