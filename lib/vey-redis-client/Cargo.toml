@@ -22,4 +22,4 @@ default = []
 yaml = ["dep:vey-yaml", "dep:saphyr"]
 
 [dev-dependencies]
-rustls = { workspace = true, features = ["ring"] }
+vey-rustls-provider = { workspace = true, features = ["rustls-ring"] }

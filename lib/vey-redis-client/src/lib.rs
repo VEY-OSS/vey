@@ -253,9 +253,8 @@ mod tests {
     fn init_test_rustls_provider() {
         static INIT: Once = Once::new();
         INIT.call_once(|| {
-            rustls::crypto::ring::default_provider()
-                .install_default()
-                .expect("test rustls ring provider should install once");
+            vey_rustls_provider::install_default()
+                .expect("test rustls provider should install once");
         });
     }
 

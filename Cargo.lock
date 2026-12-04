@@ -3670,11 +3670,11 @@ version = "0.3.0"
 dependencies = [
  "anyhow",
  "redis",
- "rustls",
  "rustls-pki-types",
  "saphyr",
  "tokio",
  "tokio-rustls",
+ "vey-rustls-provider",
  "vey-socket",
  "vey-types",
  "vey-yaml",
