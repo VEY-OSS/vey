@@ -204,7 +204,7 @@ capnpc = "0.28"
 #
 libc = "0.2.182"
 rustix = { version = "1.1", default-features = false }
-windows-sys = "0.61"
+windows-sys = "0.101"
 socket2 = { version = "0.6.4", features = ["all"] }
 snmalloc = { package = "snmalloc-rs", version = "0.7.5" }
 #
