@@ -72,12 +72,8 @@ impl<I: IdleCheck> ImapMessageAdapter<I> {
             .map_err(ImapAdaptationError::IcapServerWriteFailed)?;
         self.icap_connection.mark_writer_finished();
 
-        let rsp = ReqmodResponse::parse(
-            &mut self.icap_connection.reader,
-            self.icap_client.config.icap_max_header_size,
-            &self.icap_client.config.respond_shared_names,
-        )
-        .await?;
+        let rsp = ReqmodResponse::parse(&mut self.icap_connection.reader, &self.icap_client.config)
+            .await?;
 
         match rsp.code {
             204 => {

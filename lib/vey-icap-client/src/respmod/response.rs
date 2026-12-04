@@ -9,6 +9,7 @@ use tokio::io::AsyncBufRead;
 use vey_io_ext::LimitedBufReadExt;
 
 use super::{IcapRespmodParseError, IcapRespmodResponsePayload};
+use crate::IcapServiceConfig;
 use crate::parse::{HeaderLine, StatusLine, encapsulated};
 
 pub(crate) struct RespmodResponse {
@@ -31,6 +32,24 @@ impl RespmodResponse {
     }
 
     pub(crate) async fn parse<R>(
+        reader: &mut R,
+        config: &IcapServiceConfig,
+    ) -> Result<RespmodResponse, IcapRespmodParseError>
+    where
+        R: AsyncBufRead + Unpin,
+    {
+        match tokio::time::timeout(
+            config.response_header_timeout,
+            Self::read(reader, config.icap_max_header_size),
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(_) => Err(IcapRespmodParseError::TimedOut),
+        }
+    }
+
+    async fn read<R>(
         reader: &mut R,
         max_header_size: usize,
     ) -> Result<RespmodResponse, IcapRespmodParseError>
@@ -148,6 +167,22 @@ impl RespmodResponse {
 mod tests {
     use super::*;
     use std::io::Cursor;
+    use std::time::Duration;
+
+    use crate::IcapMethod;
+
+    const HEADER_TIMEOUT: Duration = Duration::from_secs(5);
+
+    fn config(max_header_size: usize, timeout: Duration) -> IcapServiceConfig {
+        let mut config = IcapServiceConfig::new(
+            IcapMethod::Respmod,
+            url::Url::parse("icap://icap.example/respmod").unwrap(),
+        )
+        .unwrap();
+        config.set_icap_max_header_size(max_header_size);
+        config.set_response_header_timeout(timeout);
+        config
+    }
 
     #[tokio::test]
     async fn parse_null_body_response() {
@@ -155,7 +190,9 @@ mod tests {
 Encapsulated: null-body=0\r\n\
 \r\n";
         let mut reader = Cursor::new(&data[..]);
-        let rsp = RespmodResponse::parse(&mut reader, 8192).await.unwrap();
+        let rsp = RespmodResponse::parse(&mut reader, &config(8192, HEADER_TIMEOUT))
+            .await
+            .unwrap();
         assert_eq!(rsp.code, 204);
         assert_eq!(rsp.reason, "No Modifications");
         assert!(rsp.keep_alive);
@@ -169,7 +206,9 @@ Connection: Keep-Alive, close\r\n\
 Encapsulated: res-hdr=0, res-body=100\r\n\
 \r\n";
         let mut reader = Cursor::new(&data[..]);
-        let rsp = RespmodResponse::parse(&mut reader, 8192).await.unwrap();
+        let rsp = RespmodResponse::parse(&mut reader, &config(8192, HEADER_TIMEOUT))
+            .await
+            .unwrap();
         assert_eq!(rsp.code, 200);
         assert!(!rsp.keep_alive);
         assert_eq!(
@@ -186,7 +225,9 @@ Encapsulated: req-hdr=0, res-hdr=18, res-body=37\r\n\
 GET / HTTP/1.1\r\n\r\n\
 HTTP/1.1 200 OK\r\n\r\n";
         let mut reader = Cursor::new(&data[..]);
-        let rsp = RespmodResponse::parse(&mut reader, 8192).await.unwrap();
+        let rsp = RespmodResponse::parse(&mut reader, &config(8192, HEADER_TIMEOUT))
+            .await
+            .unwrap();
         assert_eq!(
             rsp.payload,
             IcapRespmodResponsePayload::HttpResponseWithBody(19)
@@ -199,7 +240,7 @@ HTTP/1.1 200 OK\r\n\r\n";
     async fn parse_rejects_too_large_encapsulated_header() {
         let data = b"ICAP/1.0 200 OK\r\nEncapsulated: res-hdr=0, res-body=100000\r\n\r\n";
         let mut reader = Cursor::new(&data[..]);
-        match RespmodResponse::parse(&mut reader, 8192).await {
+        match RespmodResponse::parse(&mut reader, &config(8192, HEADER_TIMEOUT)).await {
             Err(IcapRespmodParseError::TooLargeHeader(8192)) => {}
             Err(e) => panic!("unexpected error: {e}"),
             Ok(_) => panic!("expected TooLargeHeader"),
@@ -210,7 +251,7 @@ HTTP/1.1 200 OK\r\n\r\n";
     async fn parse_rejects_too_large_header() {
         let data = b"ICAP/1.0 200 OK\r\nEncapsulated: null-body=0\r\n\r\n";
         let mut reader = Cursor::new(&data[..]);
-        match RespmodResponse::parse(&mut reader, 8).await {
+        match RespmodResponse::parse(&mut reader, &config(8, HEADER_TIMEOUT)).await {
             Err(IcapRespmodParseError::TooLargeHeader(8)) => {}
             Err(e) => panic!("unexpected error: {e}"),
             Ok(_) => panic!("expected TooLargeHeader"),
@@ -221,10 +262,43 @@ HTTP/1.1 200 OK\r\n\r\n";
     async fn parse_rejects_remote_closed() {
         let data = b"";
         let mut reader = Cursor::new(&data[..]);
-        match RespmodResponse::parse(&mut reader, 8192).await {
+        match RespmodResponse::parse(&mut reader, &config(8192, HEADER_TIMEOUT)).await {
             Err(IcapRespmodParseError::RemoteClosed) => {}
             Err(e) => panic!("unexpected error: {e}"),
             Ok(_) => panic!("expected RemoteClosed"),
         }
+    }
+
+    #[tokio::test]
+    async fn parse_times_out_when_the_server_stays_silent() {
+        let mut reader = PendingReader;
+        match RespmodResponse::parse(&mut reader, &config(8192, Duration::from_millis(20))).await {
+            Err(IcapRespmodParseError::TimedOut) => {}
+            Err(e) => panic!("unexpected error: {e}"),
+            Ok(_) => panic!("expected TimedOut"),
+        }
+    }
+
+    struct PendingReader;
+
+    impl tokio::io::AsyncRead for PendingReader {
+        fn poll_read(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+            _buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Pending
+        }
+    }
+
+    impl tokio::io::AsyncBufRead for PendingReader {
+        fn poll_fill_buf(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<&[u8]>> {
+            std::task::Poll::Pending
+        }
+
+        fn consume(self: std::pin::Pin<&mut Self>, _amt: usize) {}
     }
 }

@@ -166,6 +166,19 @@ Example:
 
   **default**: 4s
 
+* response_header_timeout
+
+  **optional**, **type**: :ref:`humanize duration <conf_value_humanize_duration>`
+
+  Maximum time to wait for a full REQMOD or RESPMOD response header after the
+  request is sent to the ICAP server.
+
+  **default**: 15s
+
+  .. availability::
+
+    - ``vey-proxy``: available since ``1.14.5``
+
 * respond_shared_names
 
   **optional**, **type**: :ref:`http header name <conf_value_http_header_name>` or seq of this

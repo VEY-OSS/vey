@@ -44,6 +44,8 @@ pub struct IcapServiceConfig {
     /// larger than this is reduced to it.
     pub(crate) max_preview_size: usize,
     pub(crate) disable_preview: bool,
+    /// Maximum time to wait for a REQMOD or RESPMOD response header.
+    pub(crate) response_header_timeout: Duration,
     pub(crate) preview_data_read_timeout: Duration,
     pub(crate) respond_shared_names: BTreeSet<String>,
     pub(crate) bypass: bool,
@@ -91,6 +93,7 @@ impl IcapServiceConfig {
             icap_max_header_size: 8192,
             max_preview_size: 64 * 1024,
             disable_preview: false,
+            response_header_timeout: Duration::from_secs(15),
             preview_data_read_timeout: Duration::from_secs(4),
             respond_shared_names: BTreeSet::new(),
             bypass: false,
@@ -119,6 +122,10 @@ impl IcapServiceConfig {
 
     pub fn set_max_preview_size(&mut self, max_size: usize) {
         self.max_preview_size = max_size;
+    }
+
+    pub fn set_response_header_timeout(&mut self, time: Duration) {
+        self.response_header_timeout = time;
     }
 
     pub fn set_preview_data_read_timeout(&mut self, time: Duration) {

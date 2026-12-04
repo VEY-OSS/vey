@@ -14,6 +14,7 @@ use vey_io_ext::LimitedBufReadExt;
 use vey_types::net::{HttpHeaderMap, HttpHeaderValue};
 
 use super::{IcapReqmodParseError, IcapReqmodResponsePayload};
+use crate::IcapServiceConfig;
 use crate::parse::{HeaderLine, IcapLineParseError, StatusLine};
 
 pub(crate) struct ReqmodResponse {
@@ -40,6 +41,28 @@ impl ReqmodResponse {
     }
 
     pub(crate) async fn parse<R>(
+        reader: &mut R,
+        config: &IcapServiceConfig,
+    ) -> Result<ReqmodResponse, IcapReqmodParseError>
+    where
+        R: AsyncBufRead + Unpin,
+    {
+        match tokio::time::timeout(
+            config.response_header_timeout,
+            Self::read(
+                reader,
+                config.icap_max_header_size,
+                &config.respond_shared_names,
+            ),
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(_) => Err(IcapReqmodParseError::TimedOut),
+        }
+    }
+
+    async fn read<R>(
         reader: &mut R,
         max_header_size: usize,
         shared_names: &BTreeSet<String>,
@@ -172,6 +195,22 @@ impl ReqmodResponse {
 mod tests {
     use super::*;
     use std::io::Cursor;
+    use std::time::Duration;
+
+    use crate::IcapMethod;
+
+    const HEADER_TIMEOUT: Duration = Duration::from_secs(5);
+
+    fn config(max_header_size: usize, timeout: Duration) -> IcapServiceConfig {
+        let mut config = IcapServiceConfig::new(
+            IcapMethod::Reqmod,
+            url::Url::parse("icap://icap.example/reqmod").unwrap(),
+        )
+        .unwrap();
+        config.set_icap_max_header_size(max_header_size);
+        config.set_response_header_timeout(timeout);
+        config
+    }
 
     #[tokio::test]
     async fn parse_null_body_response() {
@@ -179,7 +218,7 @@ mod tests {
 Encapsulated: null-body=0\r\n\
 \r\n";
         let mut reader = Cursor::new(&data[..]);
-        let rsp = ReqmodResponse::parse(&mut reader, 8192, &BTreeSet::new())
+        let rsp = ReqmodResponse::parse(&mut reader, &config(8192, HEADER_TIMEOUT))
             .await
             .unwrap();
         assert_eq!(rsp.code, 204);
@@ -195,7 +234,7 @@ Connection: close\r\n\
 Encapsulated: req-hdr=0, req-body=42\r\n\
 \r\n";
         let mut reader = Cursor::new(&data[..]);
-        let rsp = ReqmodResponse::parse(&mut reader, 8192, &BTreeSet::new())
+        let rsp = ReqmodResponse::parse(&mut reader, &config(8192, HEADER_TIMEOUT))
             .await
             .unwrap();
         assert_eq!(rsp.code, 200);
@@ -208,17 +247,15 @@ Encapsulated: req-hdr=0, req-body=42\r\n\
 
     #[tokio::test]
     async fn parse_collects_shared_headers() {
-        let mut shared = BTreeSet::new();
-        shared.insert("x-virus-id".to_string());
+        let mut config = config(8192, HEADER_TIMEOUT);
+        config.add_respond_shared_name(HeaderName::from_static("x-virus-id"));
         let data = b"ICAP/1.0 200 OK\r\n\
 X-Virus-ID: clamav\r\n\
 X-Ignored: skip\r\n\
 Encapsulated: null-body=0\r\n\
 \r\n";
         let mut reader = Cursor::new(&data[..]);
-        let mut rsp = ReqmodResponse::parse(&mut reader, 8192, &shared)
-            .await
-            .unwrap();
+        let mut rsp = ReqmodResponse::parse(&mut reader, &config).await.unwrap();
         let headers = rsp.take_shared_headers();
         assert!(headers.contains_key(HeaderName::from_static("x-virus-id")));
         assert!(!headers.contains_key(HeaderName::from_static("x-ignored")));
@@ -228,7 +265,7 @@ Encapsulated: null-body=0\r\n\
     async fn parse_rejects_too_large_header() {
         let data = b"ICAP/1.0 200 OK\r\nEncapsulated: null-body=0\r\n\r\n";
         let mut reader = Cursor::new(&data[..]);
-        match ReqmodResponse::parse(&mut reader, 8, &BTreeSet::new()).await {
+        match ReqmodResponse::parse(&mut reader, &config(8, HEADER_TIMEOUT)).await {
             Err(IcapReqmodParseError::TooLargeHeader(8)) => {}
             Err(e) => panic!("unexpected error: {e}"),
             Ok(_) => panic!("expected TooLargeHeader"),
@@ -239,10 +276,43 @@ Encapsulated: null-body=0\r\n\
     async fn parse_rejects_remote_closed() {
         let data = b"";
         let mut reader = Cursor::new(&data[..]);
-        match ReqmodResponse::parse(&mut reader, 8192, &BTreeSet::new()).await {
+        match ReqmodResponse::parse(&mut reader, &config(8192, HEADER_TIMEOUT)).await {
             Err(IcapReqmodParseError::RemoteClosed) => {}
             Err(e) => panic!("unexpected error: {e}"),
             Ok(_) => panic!("expected RemoteClosed"),
         }
+    }
+
+    #[tokio::test]
+    async fn parse_times_out_when_the_server_stays_silent() {
+        let mut reader = PendingReader;
+        match ReqmodResponse::parse(&mut reader, &config(8192, Duration::from_millis(20))).await {
+            Err(IcapReqmodParseError::TimedOut) => {}
+            Err(e) => panic!("unexpected error: {e}"),
+            Ok(_) => panic!("expected TimedOut"),
+        }
+    }
+
+    struct PendingReader;
+
+    impl tokio::io::AsyncRead for PendingReader {
+        fn poll_read(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+            _buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Pending
+        }
+    }
+
+    impl tokio::io::AsyncBufRead for PendingReader {
+        fn poll_fill_buf(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<&[u8]>> {
+            std::task::Poll::Pending
+        }
+
+        fn consume(self: std::pin::Pin<&mut Self>, _amt: usize) {}
     }
 }

@@ -81,12 +81,7 @@ impl<I: IdleCheck> BidirectionalRecvIcapResponse<'_, I> {
     }
 
     async fn recv_icap_response(self) -> Result<ReqmodResponse, H1ReqmodAdaptationError> {
-        let rsp = ReqmodResponse::parse(
-            self.icap_reader,
-            self.icap_client.config.icap_max_header_size,
-            &self.icap_client.config.respond_shared_names,
-        )
-        .await?;
+        let rsp = ReqmodResponse::parse(self.icap_reader, &self.icap_client.config).await?;
         Ok(rsp)
     }
 }
