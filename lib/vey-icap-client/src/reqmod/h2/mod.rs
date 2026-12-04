@@ -27,6 +27,15 @@ use crate::{IcapClientConnection, IcapClientReader, IcapServiceClient, IcapServi
 
 pub use crate::reqmod::h1::HttpAdapterErrorResponse;
 
+/// HTTP limits for [`IcapReqmodClient::h2_adapter`].
+#[derive(Clone, Copy, Debug)]
+pub struct H2ReqAdaptConfig {
+    pub body_line_max_size: usize,
+    pub trailer_max_size: usize,
+    pub rsp_head_recv_timeout: Duration,
+    pub req_add_no_via_header: bool,
+}
+
 mod error;
 pub use error::H2ReqmodAdaptationError;
 
@@ -46,10 +55,7 @@ impl IcapReqmodClient {
         &self,
         worker_id: Option<usize>,
         copy_config: StreamCopyConfig,
-        http_body_line_max_size: usize,
-        http_trailer_max_size: usize,
-        http_rsp_head_recv_timeout: Duration,
-        http_req_add_no_via_header: bool,
+        http: H2ReqAdaptConfig,
         idle_checker: I,
     ) -> anyhow::Result<H2RequestAdapter<I>> {
         let icap_client = self.inner.clone();
@@ -59,10 +65,7 @@ impl IcapReqmodClient {
             icap_connection,
             icap_options,
             copy_config,
-            http_body_line_max_size,
-            http_trailer_max_size,
-            http_rsp_head_recv_timeout,
-            http_req_add_no_via_header,
+            http,
             idle_checker,
             client_addr: None,
             client_username: None,
@@ -77,10 +80,7 @@ pub struct H2RequestAdapter<I: IdleCheck> {
     icap_connection: IcapClientConnection,
     icap_options: Arc<IcapServiceOptions>,
     copy_config: StreamCopyConfig,
-    http_body_line_max_size: usize,
-    http_trailer_max_size: usize,
-    http_rsp_head_recv_timeout: Duration,
-    http_req_add_no_via_header: bool,
+    http: H2ReqAdaptConfig,
     idle_checker: I,
     client_addr: Option<SocketAddr>,
     client_username: Option<ArcStr>,

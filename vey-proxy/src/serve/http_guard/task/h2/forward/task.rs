@@ -14,8 +14,8 @@ use tokio::time::Instant;
 
 use vey_h2::{H2BodyTransfer, H2ResponseHeaderReceiver, RequestExt};
 use vey_icap_client::reqmod::h2::{
-    H2RequestAdapter, HttpAdapterErrorResponse, ReqmodAdaptationEndState, ReqmodAdaptationRunState,
-    ReqmodRecvHttpResponseBody,
+    H2ReqAdaptConfig, H2RequestAdapter, HttpAdapterErrorResponse, ReqmodAdaptationEndState,
+    ReqmodAdaptationRunState, ReqmodRecvHttpResponseBody,
 };
 use vey_icap_client::respmod::h2::{RespmodAdaptationEndState, RespmodAdaptationRunState};
 use vey_types::net::{HeaderMapExt, Host, UpstreamAddr};
@@ -244,14 +244,17 @@ impl H2ForwardTask {
             && let Some(audit_handle) = self.ctx.audit_handle.as_ref()
             && let Some(reqmod) = audit_handle.icap_reqmod_client()
         {
+            let http_config = H2ReqAdaptConfig {
+                body_line_max_size: self.ctx.server_config.h1.body_line_max_len,
+                trailer_max_size: self.ctx.server_config.h2.max_header_list_size as usize,
+                rsp_head_recv_timeout: self.ctx.rsp_hdr_timeout(),
+                req_add_no_via_header: true,
+            };
             match reqmod
                 .h2_adapter(
                     self.task_notes.worker_id(),
                     self.ctx.server_config.tcp_copy,
-                    self.ctx.server_config.h1.body_line_max_len,
-                    self.ctx.server_config.h2.max_header_list_size as usize,
-                    self.ctx.rsp_hdr_timeout(),
-                    true,
+                    http_config,
                     self.ctx.idle_checker(&self.task_notes),
                 )
                 .await

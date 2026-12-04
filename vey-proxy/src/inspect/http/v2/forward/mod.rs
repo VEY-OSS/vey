@@ -20,8 +20,8 @@ use vey_h2::{
     RequestExt,
 };
 use vey_icap_client::reqmod::h2::{
-    H2RequestAdapter, HttpAdapterErrorResponse, ReqmodAdaptationEndState, ReqmodAdaptationRunState,
-    ReqmodRecvHttpResponseBody,
+    H2ReqAdaptConfig, H2RequestAdapter, HttpAdapterErrorResponse, ReqmodAdaptationEndState,
+    ReqmodAdaptationRunState, ReqmodRecvHttpResponseBody,
 };
 use vey_icap_client::respmod::h2::{
     H2ResponseAdapter, RespmodAdaptationEndState, RespmodAdaptationRunState,
@@ -234,14 +234,17 @@ where
         let ups_req = Request::from_parts(parts, ());
 
         if let Some(reqmod) = self.ctx.audit_handle.icap_reqmod_client() {
+            let http_config = H2ReqAdaptConfig {
+                body_line_max_size: self.ctx.h1_interception().body_line_max_len,
+                trailer_max_size: self.ctx.h2_interception().max_header_list_size as usize,
+                rsp_head_recv_timeout: self.ctx.h2_rsp_hdr_recv_timeout(),
+                req_add_no_via_header: true,
+            };
             match reqmod
                 .h2_adapter(
                     self.ctx.worker_id(),
                     self.ctx.server_config.limited_copy_config(),
-                    self.ctx.h1_interception().body_line_max_len,
-                    self.ctx.h2_interception().max_header_list_size as usize,
-                    self.ctx.h2_rsp_hdr_recv_timeout(),
-                    true,
+                    http_config,
                     self.ctx.idle_checker(),
                 )
                 .await

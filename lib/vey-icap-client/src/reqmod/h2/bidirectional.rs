@@ -5,7 +5,6 @@
  */
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use bytes::Bytes;
 use h2::client::SendRequest;
@@ -20,7 +19,9 @@ use vey_http::server::HttpAdaptedRequest;
 use vey_io_ext::{IdleCheck, LimitedBufReadExt, StreamCopyConfig};
 
 use super::recv_request::{check_out_final_response, recv_ups_response_head_after_transfer};
-use super::{H2ReqmodAdaptationError, ReqmodAdaptationEndState, ReqmodAdaptationRunState};
+use super::{
+    H2ReqAdaptConfig, H2ReqmodAdaptationError, ReqmodAdaptationEndState, ReqmodAdaptationRunState,
+};
 use crate::reqmod::response::ReqmodResponse;
 use crate::{IcapClientReader, IcapClientWriter, IcapServiceClient};
 
@@ -118,10 +119,7 @@ impl<I: IdleCheck> BidirectionalRecvIcapResponse<'_, I> {
 pub(super) struct BidirectionalRecvHttpRequest<'a, I: IdleCheck> {
     pub(super) icap_reader: &'a mut IcapClientReader,
     pub(super) copy_config: StreamCopyConfig,
-    pub(super) http_body_line_max_size: usize,
-    pub(super) http_trailer_max_size: usize,
-    pub(super) http_rsp_head_recv_timeout: Duration,
-    pub(super) http_req_add_no_via_header: bool,
+    pub(super) http: H2ReqAdaptConfig,
     pub(super) idle_checker: &'a I,
     pub(super) http_header_size: usize,
     pub(super) icap_read_finished: bool,
@@ -140,7 +138,7 @@ impl<I: IdleCheck> BidirectionalRecvHttpRequest<'_, I> {
         let http_req = HttpAdaptedRequest::parse(
             self.icap_reader,
             self.http_header_size,
-            self.http_req_add_no_via_header,
+            self.http.req_add_no_via_header,
         )
         .await?;
         http_req.require_header_section_finished()?;
@@ -155,8 +153,8 @@ impl<I: IdleCheck> BidirectionalRecvHttpRequest<'_, I> {
             &mut self.icap_reader,
             &mut ups_send_stream,
             &self.copy_config,
-            self.http_body_line_max_size,
-            self.http_trailer_max_size,
+            self.http.body_line_max_size,
+            self.http.trailer_max_size,
         );
 
         let mut ups_recv_rsp = H2ResponseHeaderReceiver::new(rsp_fut);
@@ -225,7 +223,7 @@ impl<I: IdleCheck> BidirectionalRecvHttpRequest<'_, I> {
                                 state.clt_req_body_size = Some(clt_body_transfer.copied_size());
                             }
                             self.icap_read_finished = true;
-                            let ups_rsp = recv_ups_response_head_after_transfer(&mut ups_recv_rsp, clt_send_rsp, allow_continue, self.http_rsp_head_recv_timeout).await?;
+                            let ups_rsp = recv_ups_response_head_after_transfer(&mut ups_recv_rsp, clt_send_rsp, allow_continue, self.http.rsp_head_recv_timeout).await?;
                             Ok(ReqmodAdaptationEndState::AdaptedTransferred(http_req, ups_rsp))
                         }
                         Err(e) => {

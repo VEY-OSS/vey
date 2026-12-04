@@ -44,8 +44,8 @@ impl<I: IdleCheck> H2RequestAdapter<I> {
             icap_keepalive: icap_rsp.keep_alive,
             icap_connection: self.icap_connection,
             copy_config: self.copy_config,
-            http_body_line_max_size: self.http_body_line_max_size,
-            http_trailer_max_size: self.http_trailer_max_size,
+            http_body_line_max_size: self.http.body_line_max_size,
+            http_trailer_max_size: self.http.trailer_max_size,
         };
         Ok((http_rsp, recv_body))
     }

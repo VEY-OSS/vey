@@ -49,7 +49,7 @@ impl<I: IdleCheck> H2RequestAdapter<I> {
             &mut ups_recv_rsp,
             clt_send_rsp,
             self.allow_continue,
-            self.http_rsp_head_recv_timeout,
+            self.http.rsp_head_recv_timeout,
         )
         .await?;
         state.mark_ups_recv_header();
@@ -189,7 +189,7 @@ impl<I: IdleCheck> H2RequestAdapter<I> {
             &mut ups_recv_rsp,
             clt_send_rsp,
             self.allow_continue,
-            self.http_rsp_head_recv_timeout,
+            self.http.rsp_head_recv_timeout,
         )
         .await?;
         state.mark_ups_recv_header();
@@ -206,7 +206,7 @@ impl<I: IdleCheck> H2RequestAdapter<I> {
         let http_req = HttpAdaptedRequest::parse(
             &mut self.icap_connection.reader,
             http_header_size,
-            self.http_req_add_no_via_header,
+            self.http.req_add_no_via_header,
         )
         .await?;
         if http_req.header_section_finished() {
@@ -234,7 +234,7 @@ impl<I: IdleCheck> H2RequestAdapter<I> {
         let http_req = HttpAdaptedRequest::parse(
             &mut self.icap_connection.reader,
             http_header_size,
-            self.http_req_add_no_via_header,
+            self.http.req_add_no_via_header,
         )
         .await?;
         if http_req.header_section_finished() {
@@ -257,7 +257,7 @@ impl<I: IdleCheck> H2RequestAdapter<I> {
             &mut ups_recv_rsp,
             clt_send_rsp,
             self.allow_continue,
-            self.http_rsp_head_recv_timeout,
+            self.http.rsp_head_recv_timeout,
         )
         .await?;
         state.mark_ups_recv_header();
@@ -279,7 +279,7 @@ impl<I: IdleCheck> H2RequestAdapter<I> {
         let http_req = HttpAdaptedRequest::parse(
             &mut self.icap_connection.reader,
             http_header_size,
-            self.http_req_add_no_via_header,
+            self.http.req_add_no_via_header,
         )
         .await?;
         http_req.require_header_section_finished()?;
@@ -294,8 +294,8 @@ impl<I: IdleCheck> H2RequestAdapter<I> {
             &mut self.icap_connection.reader,
             &mut ups_send_stream,
             &self.copy_config,
-            self.http_body_line_max_size,
-            self.http_trailer_max_size,
+            self.http.body_line_max_size,
+            self.http.trailer_max_size,
         );
 
         let mut ups_recv_rsp = H2ResponseHeaderReceiver::new(rsp_fut);
@@ -395,7 +395,7 @@ impl<I: IdleCheck> H2RequestAdapter<I> {
             &mut ups_recv_rsp,
             clt_send_rsp,
             self.allow_continue,
-            self.http_rsp_head_recv_timeout,
+            self.http.rsp_head_recv_timeout,
         )
         .await?;
         state.mark_ups_recv_header();
