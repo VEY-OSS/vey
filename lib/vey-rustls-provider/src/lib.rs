@@ -15,7 +15,11 @@ pub fn install_default() -> anyhow::Result<()> {
                 .map_err(|e| anyhow!("failed to install aws-lc provider: {e:?}"))
         }
         feature = "rustls-ring" => {
-            rustls::crypto::ring::default_provider()
+            // ring has no post-quantum key exchange, so rustls deprecates this
+            // provider. It is still the one selected by the rustls-ring feature.
+            #[expect(deprecated)]
+            let provider = rustls::crypto::ring::default_provider();
+            provider
                 .install_default()
                 .map_err(|e| anyhow!("failed to install ring provider: {e:?}"))
         }
