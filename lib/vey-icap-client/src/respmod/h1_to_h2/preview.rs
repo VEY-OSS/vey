@@ -209,11 +209,9 @@ impl<I: IdleCheck> H1ToH2ResponseAdapter<I> {
         self.send_preview_data(http_request, &http_response, &preview_buf)
             .await?;
 
-        let rsp = RespmodResponse::parse(
-            &mut self.icap_connection.reader,
-            self.icap_client.config.icap_max_header_size,
-        )
-        .await?;
+        let rsp =
+            RespmodResponse::parse(&mut self.icap_connection.reader, &self.icap_client.config)
+                .await?;
 
         match rsp.code {
             100 => {

@@ -72,11 +72,9 @@ impl<I: IdleCheck> HttpResponseAdapter<I> {
             .map_err(H1RespmodAdaptationError::IcapServerWriteFailed)?;
         self.icap_connection.mark_writer_finished();
 
-        let rsp = RespmodResponse::parse(
-            &mut self.icap_connection.reader,
-            self.icap_client.config.icap_max_header_size,
-        )
-        .await?;
+        let rsp =
+            RespmodResponse::parse(&mut self.icap_connection.reader, &self.icap_client.config)
+                .await?;
 
         match rsp.code {
             204 => {

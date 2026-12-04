@@ -79,11 +79,9 @@ impl<I: IdleCheck> H2ResponseAdapter<I> {
         self.icap_connection.mark_writer_finished();
         state.mark_ups_recv_all();
 
-        let rsp = RespmodResponse::parse(
-            &mut self.icap_connection.reader,
-            self.icap_client.config.icap_max_header_size,
-        )
-        .await?;
+        let rsp =
+            RespmodResponse::parse(&mut self.icap_connection.reader, &self.icap_client.config)
+                .await?;
 
         match rsp.code {
             204 | 206 => {

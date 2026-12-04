@@ -29,4 +29,6 @@ pub enum IcapReqmodParseError {
     InvalidHeaderValue(&'static str),
     #[error("io failed: {0:?}")]
     IoFailed(#[from] io::Error),
+    #[error("timed out reading the response header")]
+    TimedOut,
 }

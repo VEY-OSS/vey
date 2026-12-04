@@ -87,6 +87,12 @@ impl IcapServiceConfig {
                 config.set_options_read_timeout(time);
                 Ok(())
             }
+            "response_header_timeout" => {
+                let time = vey_yaml::humanize::as_duration(v)
+                    .context(format!("invalid humanize duration value for key {k}"))?;
+                config.set_response_header_timeout(time);
+                Ok(())
+            }
             "preview_data_read_timeout" => {
                 let time = vey_yaml::humanize::as_duration(v)
                     .context(format!("invalid humanize duration value for key {k}"))?;
@@ -260,6 +266,10 @@ mod tests {
         );
         assert!(config.disable_preview);
         assert_eq!(config.max_preview_size, 64 * 1024);
+        assert_eq!(
+            config.response_header_timeout,
+            std::time::Duration::from_secs(15)
+        );
         assert_eq!(config.respond_shared_names.len(), 2);
         assert!(config.respond_shared_names.contains("x-header-1"));
         assert!(config.respond_shared_names.contains("x-header-2"));
@@ -299,6 +309,7 @@ mod tests {
                 max_preview_size: "256KiB"
                 no_preview: false
                 preview_data_read_timeout: "1s"
+                response_header_timeout: "30s"
                 respond_shared_names: "X-Single-Header"
                 bypass: true
             "#
@@ -327,6 +338,10 @@ mod tests {
         assert_eq!(
             config.preview_data_read_timeout,
             std::time::Duration::from_secs(1)
+        );
+        assert_eq!(
+            config.response_header_timeout,
+            std::time::Duration::from_secs(30)
         );
         assert!(config.respond_shared_names.contains("x-single-header"));
         assert!(config.bypass);
@@ -412,6 +427,13 @@ mod tests {
         let yaml = yaml_doc!(
             r#"
                 preview_data_read_timeout: "-1s"
+            "#
+        );
+        assert!(IcapServiceConfig::parse_respmod_service_yaml(&yaml, None).is_err());
+
+        let yaml = yaml_doc!(
+            r#"
+                response_header_timeout: "-1s"
             "#
         );
         assert!(IcapServiceConfig::parse_respmod_service_yaml(&yaml, None).is_err());

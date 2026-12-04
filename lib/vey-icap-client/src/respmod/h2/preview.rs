@@ -112,11 +112,9 @@ impl<I: IdleCheck> H2ResponseAdapter<I> {
             .await
             .map_err(H2RespmodAdaptationError::IcapServerWriteFailed)?;
 
-        let rsp = RespmodResponse::parse(
-            &mut self.icap_connection.reader,
-            self.icap_client.config.icap_max_header_size,
-        )
-        .await?;
+        let rsp =
+            RespmodResponse::parse(&mut self.icap_connection.reader, &self.icap_client.config)
+                .await?;
 
         match rsp.code {
             100 => {

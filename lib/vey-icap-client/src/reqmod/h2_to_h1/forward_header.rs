@@ -63,12 +63,9 @@ impl<I: IdleCheck> H2ToH1RequestAdapter<I> {
             .map_err(H2ToH1ReqmodAdaptationError::IcapServerWriteFailed)?;
         self.icap_connection.mark_writer_finished();
 
-        let mut rsp = ReqmodResponse::parse(
-            &mut self.icap_connection.reader,
-            self.icap_client.config.icap_max_header_size,
-            &self.icap_client.config.respond_shared_names,
-        )
-        .await?;
+        let mut rsp =
+            ReqmodResponse::parse(&mut self.icap_connection.reader, &self.icap_client.config)
+                .await?;
         let shared_headers = rsp.take_shared_headers();
         if !shared_headers.is_empty() {
             state.respond_shared_headers = Some(shared_headers);
@@ -154,12 +151,9 @@ impl<I: IdleCheck> H2ToH1RequestAdapter<I> {
             .map_err(H2ToH1ReqmodAdaptationError::IcapServerWriteFailed)?;
         self.icap_connection.mark_writer_finished();
 
-        let mut rsp = ReqmodResponse::parse(
-            &mut self.icap_connection.reader,
-            self.icap_client.config.icap_max_header_size,
-            &self.icap_client.config.respond_shared_names,
-        )
-        .await?;
+        let mut rsp =
+            ReqmodResponse::parse(&mut self.icap_connection.reader, &self.icap_client.config)
+                .await?;
         let shared_headers = rsp.take_shared_headers();
         if !shared_headers.is_empty() {
             state.respond_shared_headers = Some(shared_headers);
