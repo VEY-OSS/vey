@@ -199,7 +199,9 @@ If the value is a map, the following keys are supported:
   **optional**, **type**: bool
 
   Controls whether processing should fall back to bypass mode if the ICAP
-  server cannot be reached.
+  server cannot be reached. A REQMOD or RESPMOD response header that cannot
+  be read is handled as ``204`` when this is set. The connection is not
+  reused.
 
   **default**: false
 

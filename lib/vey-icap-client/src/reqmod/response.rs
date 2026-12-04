@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use std::str::FromStr;
 
 use http::{HeaderMap, HeaderName, HeaderValue};
+use log::warn;
 use tokio::io::AsyncBufRead;
 
 use vey_io_ext::LimitedBufReadExt;
@@ -46,7 +47,7 @@ impl ReqmodResponse {
     where
         R: AsyncBufRead + Unpin,
     {
-        match tokio::time::timeout(
+        let result = match tokio::time::timeout(
             config.response_header_timeout,
             Self::read(
                 reader,
@@ -58,6 +59,24 @@ impl ReqmodResponse {
         {
             Ok(result) => result,
             Err(_) => Err(IcapReqmodParseError::TimedOut),
+        };
+        match result {
+            Ok(rsp) => Ok(rsp),
+            Err(e) if config.bypass => {
+                warn!("ICAP REQMOD response read failed, bypass as 204: {e}");
+                Ok(Self::bypassed())
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    fn bypassed() -> Self {
+        ReqmodResponse {
+            code: 204,
+            reason: "No Modifications".to_string(),
+            keep_alive: false,
+            payload: IcapReqmodResponsePayload::NoPayload,
+            shared_headers: HeaderMap::new(),
         }
     }
 
@@ -290,6 +309,40 @@ Encapsulated: null-body=0\r\n\
             Err(e) => panic!("unexpected error: {e}"),
             Ok(_) => panic!("expected TimedOut"),
         }
+    }
+
+    #[tokio::test]
+    async fn parse_bypass_turns_a_silent_server_into_204() {
+        let mut service = config(8192, Duration::from_millis(20));
+        service.set_bypass(true);
+        let mut reader = PendingReader;
+        let rsp = ReqmodResponse::parse(&mut reader, &service).await.unwrap();
+        assert_eq!(rsp.code, 204);
+        assert_eq!(rsp.reason, "No Modifications");
+        assert!(!rsp.keep_alive);
+        assert_eq!(rsp.payload, IcapReqmodResponsePayload::NoPayload);
+        assert!(rsp.shared_headers.is_empty());
+    }
+
+    #[tokio::test]
+    async fn parse_bypass_turns_a_closed_connection_into_204() {
+        let mut service = config(8192, HEADER_TIMEOUT);
+        service.set_bypass(true);
+        let mut reader = Cursor::new(b"");
+        let rsp = ReqmodResponse::parse(&mut reader, &service).await.unwrap();
+        assert_eq!(rsp.code, 204);
+        assert!(!rsp.keep_alive);
+    }
+
+    #[tokio::test]
+    async fn parse_bypass_keeps_a_successful_response() {
+        let mut service = config(8192, HEADER_TIMEOUT);
+        service.set_bypass(true);
+        let data = b"ICAP/1.0 200 OK\r\nEncapsulated: null-body=0\r\n\r\n";
+        let mut reader = Cursor::new(&data[..]);
+        let rsp = ReqmodResponse::parse(&mut reader, &service).await.unwrap();
+        assert_eq!(rsp.code, 200);
+        assert!(rsp.keep_alive);
     }
 
     struct PendingReader;

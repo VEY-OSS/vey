@@ -4,6 +4,7 @@
  * SPDX-FileCopyrightText: 2026 VEY-OSS Developers.
  */
 
+use log::warn;
 use tokio::io::AsyncBufRead;
 
 use vey_io_ext::LimitedBufReadExt;
@@ -38,7 +39,7 @@ impl RespmodResponse {
     where
         R: AsyncBufRead + Unpin,
     {
-        match tokio::time::timeout(
+        let result = match tokio::time::timeout(
             config.response_header_timeout,
             Self::read(reader, config.icap_max_header_size),
         )
@@ -46,6 +47,24 @@ impl RespmodResponse {
         {
             Ok(result) => result,
             Err(_) => Err(IcapRespmodParseError::TimedOut),
+        };
+        match result {
+            Ok(rsp) => Ok(rsp),
+            Err(e) if config.bypass => {
+                warn!("ICAP RESPMOD response read failed, bypass as 204: {e}");
+                Ok(Self::bypassed())
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    fn bypassed() -> Self {
+        RespmodResponse {
+            code: 204,
+            reason: "No Modifications".to_string(),
+            keep_alive: false,
+            payload: IcapRespmodResponsePayload::NoPayload,
+            http_req_hdr_len: 0,
         }
     }
 
@@ -277,6 +296,28 @@ HTTP/1.1 200 OK\r\n\r\n";
             Err(e) => panic!("unexpected error: {e}"),
             Ok(_) => panic!("expected TimedOut"),
         }
+    }
+
+    #[tokio::test]
+    async fn parse_bypass_turns_a_silent_server_into_204() {
+        let mut service = config(8192, Duration::from_millis(20));
+        service.set_bypass(true);
+        let mut reader = PendingReader;
+        let rsp = RespmodResponse::parse(&mut reader, &service).await.unwrap();
+        assert_eq!(rsp.code, 204);
+        assert_eq!(rsp.reason, "No Modifications");
+        assert!(!rsp.keep_alive);
+        assert_eq!(rsp.payload, IcapRespmodResponsePayload::NoPayload);
+    }
+
+    #[tokio::test]
+    async fn parse_bypass_turns_a_closed_connection_into_204() {
+        let mut service = config(8192, HEADER_TIMEOUT);
+        service.set_bypass(true);
+        let mut reader = Cursor::new(b"");
+        let rsp = RespmodResponse::parse(&mut reader, &service).await.unwrap();
+        assert_eq!(rsp.code, 204);
+        assert!(!rsp.keep_alive);
     }
 
     struct PendingReader;

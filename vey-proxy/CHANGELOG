@@ -20,6 +20,7 @@ v1.15.3:
  - BUG FIX: reloading a UDP server applies the new configuration, including a relaxed ACL
  - Feature: a certificate generator request for a site includes the site id, and the response echoes it
  - Feature: a ``proxy_float`` escaper forwards FTP-over-HTTP
+ - Feature: an ICAP REQMOD or RESPMOD response header that cannot be read is handled as 204 when ``bypass`` is set, and that ICAP connection is not reused
  - Feature: sites and user sites can set ``peer_health_check`` for weighted upstreams and for direct connects to the request target. ``proxy``, ``divert_tcp``, and stack escapers set their own check for the proxy address and ignore the site. Direct escapers keep the records, drop expired domains, and cap the table with ``peer_health_max_domains``. ``vey-proxy-ctl site-group list-upstream-health`` lists the weighted addresses
  - Feature: ``stack_http``, ``stack_https``, ``stack_socks5``, and ``stack_socks5s`` reach the target through an upstream proxy whose TCP connection is opened by ``next``. DNS, source binding, and TCP socket options stay on ``next``
  - Compatibility: an upgrade ``Connection`` header is written as ``upgrade`` and does not add ``keep-alive`` or ``close``
