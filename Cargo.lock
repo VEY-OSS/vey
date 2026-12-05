@@ -4,9 +4,9 @@ version = 4
 
 [[package]]
 name = "ahash"
-version = "0.8.15"
+version = "0.8.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3019c0b8d883a8a17df3129e417ef463c087807d245e8881a31d583dee1c0519"
+checksum = "df3ca8d1551af9c10613a1d38022524dc2ea76206f87b36e9d273bbe8e3e8d05"
 dependencies = [
  "cfg-if",
  "getrandom 0.4.3",
@@ -411,9 +411,9 @@ dependencies = [
 
 [[package]]
 name = "capnp"
-version = "0.28.3"
+version = "0.28.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7d9952f6bc2f7bd6b3d8b09240ec4cb3bd4702e170768d94b621e0ab89c78499"
+checksum = "0afdbf49974e88c2f8f07c9f5e45117f79771bc9e7870c9963b22ec7ad709262"
 dependencies = [
  "embedded-io",
 ]
@@ -440,9 +440,9 @@ dependencies = [
 
 [[package]]
 name = "capnp-rpc"
-version = "0.28.2"
+version = "0.28.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ff10001d839238705ddf98759ee3eb3c7c324f362ca20d7da2315f2f106e52ef"
+checksum = "645ab28988ef2131b2bd62e57dec0c2a686c76f6b702fc011f68f8cda8a25892"
 dependencies = [
  "capnp",
  "capnp-futures",
@@ -2011,9 +2011,9 @@ dependencies = [
 
 [[package]]
 name = "rustc-hash"
-version = "2.1.3"
+version = "2.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b1e7f9a428571be2dc5bc0505c13fb6bf936822b894ec87abf8a08a4e51742d"
+checksum = "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
 
 [[package]]
 name = "rustc_version"
@@ -2225,9 +2225,9 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "signal-hook-registry"
-version = "1.4.8"
+version = "1.4.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c4db69cba1110affc0e9f7bcd48bbf87b3f4fc7c61fc9155afd4c469eb3d6c1b"
+checksum = "e8688983a5d291cd2220e0f2823aa7b29a2c221ae7066b5815408ea3a3808a34"
 dependencies = [
  "errno",
  "libc",
@@ -2611,9 +2611,9 @@ dependencies = [
 
 [[package]]
 name = "variant-ssl"
-version = "0.18.4"
+version = "0.18.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d0c440e51345becede3113f7ef296d0b9aa5d57037d28ea334201222401a07e"
+checksum = "3fec5bbf4d90a000220799dc420d4f5dcba059b4296977de85148bc00178336c"
 dependencies = [
  "bitflags",
  "cfg-if",
@@ -2625,9 +2625,9 @@ dependencies = [
 
 [[package]]
 name = "variant-ssl-sys"
-version = "0.18.4"
+version = "0.18.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38d6b1bcc11c49e0834643a28072b358f10577c24b193cee63026c4335fab233"
+checksum = "fcd64a6a98d7f3b271592ba28b97d8047c9b04220a6b1c1cb605e9e956ce8d46"
 dependencies = [
  "aws-lc-fips-sys",
  "aws-lc-sys",
