@@ -34,6 +34,7 @@ const REQUEST_TYPE_RSA_SIGN: &str = "rsa_sign";
 const REQUEST_TYPE_RSA_PSS_SIGN: &str = "rsa_pss_sign";
 const REQUEST_TYPE_ECDSA_SIGN: &str = "ecdsa_sign";
 const REQUEST_TYPE_ED25519_SIGN: &str = "ed25519_sign";
+const REQUEST_TYPE_ML_DSA_SIGN: &str = "ml_dsa_sign";
 
 const FAIL_REASON_KEY_NOT_FOUND: &str = "key_not_found";
 const FAIL_REASON_CRYPTO_FAIL: &str = "crypto_fail";
@@ -151,6 +152,7 @@ fn emit_server_stats(
     emit_request_stats_u64!(rsa_pss_sign, REQUEST_TYPE_RSA_PSS_SIGN);
     emit_request_stats_u64!(ecdsa_sign, REQUEST_TYPE_ECDSA_SIGN);
     emit_request_stats_u64!(ed25519_sign, REQUEST_TYPE_ED25519_SIGN);
+    emit_request_stats_u64!(ml_dsa_sign, REQUEST_TYPE_ML_DSA_SIGN);
 }
 
 fn emit_server_request_stats(
@@ -227,6 +229,7 @@ fn emit_server_duration_stats(client: &mut StatsdClient, stats: &Arc<KeyServerDu
     emit_request_stats_u64!(rsa_pss_sign, REQUEST_TYPE_RSA_PSS_SIGN);
     emit_request_stats_u64!(ecdsa_sign, REQUEST_TYPE_ECDSA_SIGN);
     emit_request_stats_u64!(ed25519_sign, REQUEST_TYPE_ED25519_SIGN);
+    emit_request_stats_u64!(ml_dsa_sign, REQUEST_TYPE_ML_DSA_SIGN);
 }
 
 fn emit_server_request_duration_stats(

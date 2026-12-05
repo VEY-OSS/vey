@@ -109,4 +109,10 @@ impl Backend for CryptoMbBackend {
     async fn run_ed25519(self, receiver: mpsc::Receiver<DispatchedKeylessRequest>) {
         self.run(CryptoMbKind::Ed25519, receiver).await
     }
+
+    async fn run_ml_dsa(self, mut receiver: mpsc::Receiver<DispatchedKeylessRequest>) {
+        while let Some(req) = receiver.recv().await {
+            process_openssl(req).await;
+        }
+    }
 }

@@ -51,4 +51,8 @@ impl Backend for SimpleBackend {
     async fn run_ed25519(self, receiver: mpsc::Receiver<DispatchedKeylessRequest>) {
         self.run(receiver).await
     }
+
+    async fn run_ml_dsa(self, receiver: mpsc::Receiver<DispatchedKeylessRequest>) {
+        self.run(receiver).await
+    }
 }

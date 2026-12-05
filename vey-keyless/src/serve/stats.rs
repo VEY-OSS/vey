@@ -119,6 +119,7 @@ pub(crate) struct KeyServerStats {
     pub(crate) rsa_pss_sign: Arc<KeyServerRequestStats>,
     pub(crate) ecdsa_sign: Arc<KeyServerRequestStats>,
     pub(crate) ed25519_sign: Arc<KeyServerRequestStats>,
+    pub(crate) ml_dsa_sign: Arc<KeyServerRequestStats>,
     pub(crate) noop: Arc<KeyServerRequestStats>,
 }
 
@@ -132,6 +133,7 @@ pub(crate) struct KeyServerSnapshot {
     pub(crate) rsa_pss_sign: KeyServerRequestSnapshot,
     pub(crate) ecdsa_sign: KeyServerRequestSnapshot,
     pub(crate) ed25519_sign: KeyServerRequestSnapshot,
+    pub(crate) ml_dsa_sign: KeyServerRequestSnapshot,
     pub(crate) noop: KeyServerRequestSnapshot,
 }
 
@@ -150,6 +152,7 @@ impl KeyServerStats {
             rsa_pss_sign: Arc::new(KeyServerRequestStats::default()),
             ecdsa_sign: Arc::new(KeyServerRequestStats::default()),
             ed25519_sign: Arc::new(KeyServerRequestStats::default()),
+            ml_dsa_sign: Arc::new(KeyServerRequestStats::default()),
             noop: Arc::new(KeyServerRequestStats::default()),
         }
     }
@@ -223,6 +226,7 @@ pub(crate) struct KeyServerDurationStats {
     pub(crate) rsa_pss_sign: Arc<HistogramStats>,
     pub(crate) ecdsa_sign: Arc<HistogramStats>,
     pub(crate) ed25519_sign: Arc<HistogramStats>,
+    pub(crate) ml_dsa_sign: Arc<HistogramStats>,
 }
 
 impl KeyServerDurationStats {
@@ -266,6 +270,7 @@ pub(crate) struct KeyServerDurationRecorder {
     pub(crate) rsa_pss_sign: Arc<HistogramRecorder<u64>>,
     pub(crate) ecdsa_sign: Arc<HistogramRecorder<u64>>,
     pub(crate) ed25519_sign: Arc<HistogramRecorder<u64>>,
+    pub(crate) ml_dsa_sign: Arc<HistogramRecorder<u64>>,
     pub(crate) noop: Arc<HistogramRecorder<u64>>,
 }
 
@@ -280,6 +285,7 @@ impl KeyServerDurationRecorder {
         let (rsa_pss_sign_r, rsa_pss_sign_s) = config.build_spawned(None);
         let (ecdsa_sign_r, ecdsa_sign_s) = config.build_spawned(None);
         let (ed25519_sign_r, ed25519_sign_s) = config.build_spawned(None);
+        let (ml_dsa_sign_r, ml_dsa_sign_s) = config.build_spawned(None);
         let (_, noop_r) = RotatingHistogram::new(config.rotate_interval());
 
         let r = KeyServerDurationRecorder {
@@ -289,6 +295,7 @@ impl KeyServerDurationRecorder {
             rsa_pss_sign: Arc::new(rsa_pss_sign_r),
             ecdsa_sign: Arc::new(ecdsa_sign_r),
             ed25519_sign: Arc::new(ed25519_sign_r),
+            ml_dsa_sign: Arc::new(ml_dsa_sign_r),
             noop: Arc::new(noop_r),
         };
         let s = KeyServerDurationStats {
@@ -302,6 +309,7 @@ impl KeyServerDurationRecorder {
             rsa_pss_sign: rsa_pss_sign_s,
             ecdsa_sign: ecdsa_sign_s,
             ed25519_sign: ed25519_sign_s,
+            ml_dsa_sign: ml_dsa_sign_s,
         };
         (r, Arc::new(s))
     }

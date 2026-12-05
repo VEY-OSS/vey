@@ -158,4 +158,10 @@ impl Backend for QatBackend {
             Self::process_openssl(req).await;
         }
     }
+
+    async fn run_ml_dsa(self, mut receiver: mpsc::Receiver<DispatchedKeylessRequest>) {
+        while let Some(req) = receiver.recv().await {
+            Self::process_openssl(req).await;
+        }
+    }
 }

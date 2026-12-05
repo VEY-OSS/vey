@@ -8,6 +8,8 @@ use std::io;
 
 use openssl::md::Md;
 use openssl::nid::Nid;
+#[cfg(any(ossl350, boringssl, awslc))]
+use openssl::pkey::MlDsaParam;
 use openssl::pkey::{PKey, Private};
 use openssl::pkey_ctx::PkeyCtx;
 use openssl::rsa::Padding;
@@ -27,6 +29,8 @@ pub(crate) enum KeylessAction {
     RsaPssSign(Nid),
     EcdsaSign(Nid),
     Ed25519Sign,
+    #[cfg(any(ossl350, boringssl, awslc))]
+    MlDsaSign(MlDsaParam),
 }
 
 #[derive(Debug, Error)]
@@ -93,8 +97,12 @@ impl KeylessRequest {
         &self,
         key: &PKey<Private>,
     ) -> Result<KeylessDataResponse, KeylessErrorResponse> {
-        let key_size = key.size();
         let err_rsp = KeylessErrorResponse::new(self.id);
+        let key_size = match self.action {
+            #[cfg(any(ossl350, boringssl, awslc))]
+            KeylessAction::MlDsaSign(param) => key.size().max(param.signature_len()),
+            _ => key.size(),
+        };
         let mut data_rsp = KeylessDataResponse::new(self.id, key_size);
         match self.action {
             KeylessAction::RsaDecrypt(p) => {
@@ -151,16 +159,32 @@ impl KeylessRequest {
                 Ok(data_rsp)
             }
             KeylessAction::Ed25519Sign => {
-                // PureEdDSA: one-shot EVP_DigestSign with NULL digest (OpenSSL 1.1.1+).
-                let mut signer =
-                    Signer::new_without_digest(key).map_err(|_| err_rsp.crypto_fail())?;
-                let len = signer
-                    .sign_oneshot(data_rsp.payload_data_mut(), &self.payload)
-                    .map_err(|_| err_rsp.crypto_fail())?;
-                data_rsp.finalize_payload(len);
+                self.sign_without_digest(key, &mut data_rsp, err_rsp)?;
+                Ok(data_rsp)
+            }
+            #[cfg(any(ossl350, boringssl, awslc))]
+            KeylessAction::MlDsaSign(param) => {
+                if key.ml_dsa_param() != Some(param) {
+                    return Err(err_rsp.unexpected_op_code());
+                }
+                self.sign_without_digest(key, &mut data_rsp, err_rsp)?;
                 Ok(data_rsp)
             }
             KeylessAction::NotSet | KeylessAction::Ping => Err(err_rsp.unexpected_op_code()),
         }
+    }
+
+    fn sign_without_digest(
+        &self,
+        key: &PKey<Private>,
+        data_rsp: &mut KeylessDataResponse,
+        err_rsp: KeylessErrorResponse,
+    ) -> Result<(), KeylessErrorResponse> {
+        let mut signer = Signer::new_without_digest(key).map_err(|_| err_rsp.crypto_fail())?;
+        let len = signer
+            .sign_oneshot(data_rsp.payload_data_mut(), &self.payload)
+            .map_err(|_| err_rsp.crypto_fail())?;
+        data_rsp.finalize_payload(len);
+        Ok(())
     }
 }

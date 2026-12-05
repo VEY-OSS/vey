@@ -190,10 +190,45 @@ impl KeylessRequest {
                 self.check_payload_for_message_digest(MessageDigest::sha512())?;
                 KeylessAction::RsaPssSign(Nid::SHA512)
             }
+            #[cfg(any(ossl350, boringssl, awslc))]
+            0x41 => {
+                self.check_ml_dsa_payload()?;
+                KeylessAction::MlDsaSign(openssl::pkey::MlDsaParam::MlDsa44)
+            }
+            #[cfg(any(ossl350, boringssl, awslc))]
+            0x42 => {
+                self.check_ml_dsa_payload()?;
+                KeylessAction::MlDsaSign(openssl::pkey::MlDsaParam::MlDsa65)
+            }
+            #[cfg(any(ossl350, boringssl, awslc))]
+            0x43 => {
+                self.check_ml_dsa_payload()?;
+                KeylessAction::MlDsaSign(openssl::pkey::MlDsaParam::MlDsa87)
+            }
             0xF1 => KeylessAction::Ping,
             _ => return Err(KeylessErrorResponse::new(self.id).bad_op_code()),
         };
         self.action = action;
+        Ok(())
+    }
+
+    #[cfg(any(ossl350, boringssl, awslc))]
+    fn check_ml_dsa_payload(&self) -> Result<(), KeylessErrorResponse> {
+        // TLS 1.3 CertificateVerify input: 64 0x20 bytes, the server context,
+        // a 0x00 separator, then a 32-byte or 48-byte transcript hash.
+        const CONTEXT: &[u8] = b"TLS 1.3, server CertificateVerify";
+        let payload = self.payload.as_slice();
+        let hash_len = payload.len().saturating_sub(64 + CONTEXT.len() + 1);
+        if hash_len != 32 && hash_len != 48 {
+            return Err(KeylessErrorResponse::new(self.id).format_error());
+        }
+        if !payload[..64].iter().all(|byte| *byte == 0x20) {
+            return Err(KeylessErrorResponse::new(self.id).format_error());
+        }
+        let rest = &payload[64..];
+        if !rest.starts_with(CONTEXT) || rest[CONTEXT.len()] != 0 {
+            return Err(KeylessErrorResponse::new(self.id).format_error());
+        }
         Ok(())
     }
 
@@ -205,5 +240,38 @@ impl KeylessRequest {
             return Err(KeylessErrorResponse::new(self.id).format_error());
         }
         Ok(())
+    }
+}
+
+#[cfg(all(test, any(ossl350, boringssl, awslc)))]
+mod tests {
+    use super::super::KeylessRequest;
+
+    fn cert_verify_payload(hash_len: usize) -> Vec<u8> {
+        let mut payload = vec![0x20; 64];
+        payload.extend_from_slice(b"TLS 1.3, server CertificateVerify");
+        payload.push(0);
+        payload.extend(vec![0xab; hash_len]);
+        payload
+    }
+
+    #[test]
+    fn ml_dsa65_accepts_a_server_cert_verify_payload() {
+        let mut request = KeylessRequest::new(7);
+        request.opcode = 0x42;
+        request.payload = cert_verify_payload(32);
+        assert!(request.verify_cloudflare_opcode().is_ok());
+        assert!(matches!(
+            request.action,
+            super::super::KeylessAction::MlDsaSign(openssl::pkey::MlDsaParam::MlDsa65)
+        ));
+    }
+
+    #[test]
+    fn ml_dsa_rejects_a_truncated_payload() {
+        let mut request = KeylessRequest::new(7);
+        request.opcode = 0x41;
+        request.payload = cert_verify_payload(16);
+        assert!(request.verify_cloudflare_opcode().is_err());
     }
 }

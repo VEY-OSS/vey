@@ -102,6 +102,11 @@ impl WrappedKeylessRequest {
                 server_stats.ed25519_sign.clone(),
                 duration_recorder.ed25519_sign.clone(),
             ),
+            #[cfg(any(ossl350, boringssl, awslc))]
+            KeylessAction::MlDsaSign(_) => (
+                server_stats.ml_dsa_sign.clone(),
+                duration_recorder.ml_dsa_sign.clone(),
+            ),
             KeylessAction::NotSet => (server_stats.noop.clone(), duration_recorder.noop.clone()),
         };
         stats.add_total();

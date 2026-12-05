@@ -41,6 +41,7 @@ trait Backend {
     async fn run_ecdsa_p384(self, receiver: mpsc::Receiver<DispatchedKeylessRequest>);
     async fn run_ecdsa_p521(self, receiver: mpsc::Receiver<DispatchedKeylessRequest>);
     async fn run_ed25519(self, receiver: mpsc::Receiver<DispatchedKeylessRequest>);
+    async fn run_ml_dsa(self, receiver: mpsc::Receiver<DispatchedKeylessRequest>);
 }
 
 pub fn create(id: usize, handle: &Handle) -> anyhow::Result<()> {
@@ -64,6 +65,7 @@ pub fn create(id: usize, handle: &Handle) -> anyhow::Result<()> {
             setup!(run_ecdsa_p384, register_ecdsa_p384);
             setup!(run_ecdsa_p521, register_ecdsa_p521);
             setup!(run_ed25519, register_ed25519);
+            setup!(run_ml_dsa, register_ml_dsa);
         }};
     }
 
