@@ -107,7 +107,7 @@ impl OpensslInterceptionServerConfigBuilder {
 fn build_tls_context() -> anyhow::Result<SslAcceptorBuilder> {
     use openssl::ssl::SslMethod;
 
-    SslAcceptor::mozilla_intermediate_v5(SslMethod::tls_server())
+    SslAcceptor::mozilla_intermediate_v6(SslMethod::tls_server())
         .map_err(|e| anyhow!("failed to get ssl acceptor builder: {e}"))
 }
 

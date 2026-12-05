@@ -137,7 +137,7 @@ impl OpensslServerConfigBuilder {
     ) -> anyhow::Result<SslAcceptorBuilder> {
         use openssl::ssl::SslMethod;
 
-        let mut ssl_builder = SslAcceptor::mozilla_intermediate_v5(SslMethod::tls_server())
+        let mut ssl_builder = SslAcceptor::mozilla_intermediate_v6(SslMethod::tls_server())
             .map_err(|e| anyhow!("failed to build ssl context: {e}"))?;
 
         for (i, pair) in self.cert_pairs.iter().enumerate() {

@@ -142,7 +142,7 @@ impl OpensslHostConfig {
 
         #[cfg(not(tongsuo))]
         let mut ssl_builder =
-            SslAcceptor::mozilla_intermediate_v5(openssl::ssl::SslMethod::tls_server())
+            SslAcceptor::mozilla_intermediate_v6(openssl::ssl::SslMethod::tls_server())
                 .map_err(|e| anyhow!("failed to build ssl context: {e}"))?;
         #[cfg(tongsuo)]
         let mut ssl_builder =
