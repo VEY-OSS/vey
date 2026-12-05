@@ -23,7 +23,7 @@ use super::{ArcServer, ArcServerInternal, Server, ServerInternal, WrapArcServer}
 use crate::config::server::{AnyServerConfig, ServerConfig, UdpServerConfig};
 
 const SERVER_TYPE: &str = "UDP";
-const UDP_PACKET_MAX_SIZE: u16 = 16384;
+const UDP_PACKET_MAX_SIZE: u16 = vey_cert_agent::DATAGRAM_MAX_SIZE as u16;
 
 pub(super) struct UdpServer {
     config: UdpServerConfig,

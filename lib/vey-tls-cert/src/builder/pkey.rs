@@ -93,6 +93,15 @@ pub fn new_x448() -> anyhow::Result<PKey<Private>> {
     Err(anyhow!("Curve448 is not supported by AWS-LC"))
 }
 
+#[cfg(any(ossl350, boringssl, awslc))]
+pub fn new_ml_dsa(param: openssl::pkey::MlDsaParam) -> anyhow::Result<PKey<Private>> {
+    let mut seed = [0u8; openssl::pkey::MlDsaParam::SEED_LEN];
+    openssl::rand::rand_bytes(&mut seed)
+        .map_err(|e| anyhow!("failed to generate ML-DSA seed: {e}"))?;
+    PKey::ml_dsa_from_seed(param, &seed)
+        .map_err(|e| anyhow!("failed to generate {param:?} key: {e}"))
+}
+
 pub fn new_rsa(bits: u32) -> anyhow::Result<PKey<Private>> {
     let rsa_key =
         Rsa::generate(bits).map_err(|e| anyhow!("failed to generate rsa {bits} keypair: {e}"))?;

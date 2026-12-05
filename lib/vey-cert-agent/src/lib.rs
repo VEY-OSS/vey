@@ -13,6 +13,11 @@ use openssl::x509::X509;
 
 use vey_types::net::{Host, TlsCertUsage, TlsServiceType};
 
+/// Bytes reserved for one certificate-generator datagram.
+///
+/// An ML-DSA-87 leaf, its CA, and the private key do not fit in 16 KiB.
+pub const DATAGRAM_MAX_SIZE: usize = 48 * 1024;
+
 mod protocol;
 pub use protocol::*;
 

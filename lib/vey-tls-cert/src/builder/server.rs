@@ -64,7 +64,7 @@ impl TlsServerCertBuilder {
 
     pub fn new_ed25519() -> anyhow::Result<ServerCertBuilder> {
         let pkey = super::pkey::new_ed25519()?;
-        let key_usage = KeyUsageBuilder::ed_dsa()
+        let key_usage = KeyUsageBuilder::digital_signature()
             .build()
             .map_err(|e| anyhow!("failed to build KeyUsage extension: {e}"))?;
         ServerCertBuilder::new(pkey, key_usage)
@@ -72,7 +72,7 @@ impl TlsServerCertBuilder {
 
     pub fn new_ed448() -> anyhow::Result<ServerCertBuilder> {
         let pkey = super::pkey::new_ed448()?;
-        let key_usage = KeyUsageBuilder::ed_dsa()
+        let key_usage = KeyUsageBuilder::digital_signature()
             .build()
             .map_err(|e| anyhow!("failed to build KeyUsage extension: {e}"))?;
         ServerCertBuilder::new(pkey, key_usage)

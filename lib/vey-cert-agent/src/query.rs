@@ -41,7 +41,9 @@ impl QueryRuntime {
             socket,
             query_handle,
             // SAFETY: only `read_buffer[..len]` is parsed after poll_recv fills it.
-            read_buffer: unsafe { Box::<[u8]>::new_uninit_slice(16384).assume_init() },
+            read_buffer: unsafe {
+                Box::<[u8]>::new_uninit_slice(super::DATAGRAM_MAX_SIZE).assume_init()
+            },
             write_queue: VecDeque::new(),
             protective_ttl: config.protective_cache_ttl,
             maximum_ttl: config.maximum_cache_ttl,

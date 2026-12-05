@@ -81,7 +81,7 @@ mod tests {
         let (mimic_cert, _, _, _) = test_util::self_signed_cert_key();
 
         tokio::spawn(async move {
-            let mut buf = [0u8; 16384];
+            let mut buf = vec![0u8; crate::DATAGRAM_MAX_SIZE];
             let (n, from) = peer.recv_from(&mut buf).await.unwrap();
             let req = Request::parse_req(&buf[..n]).unwrap();
             assert_eq!(req.host(), &Host::from_str("fetch.example").unwrap());

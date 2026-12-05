@@ -177,4 +177,48 @@ mod tests {
             .unwrap();
         assert!(same_time(client_cert.not_before(), ca_cert.not_before()));
     }
+
+    #[cfg(any(ossl350, boringssl, awslc))]
+    #[test]
+    fn mimic_issues_a_fresh_ml_dsa_key() {
+        let not_before = asn1_days_from_now(0);
+        let not_after = asn1_days_from_now(1);
+        let ca = super::pkey::new_ml_dsa(openssl::pkey::MlDsaParam::MlDsa65).unwrap();
+        let serial = super::serial::random_16().unwrap();
+        let mut name = X509NameBuilder::new().unwrap();
+        name.append_entry_by_text("CN", "ml-dsa").unwrap();
+        let name = name.build();
+
+        let mut builder = X509Builder::new().unwrap();
+        builder.set_version(2).unwrap();
+        builder.set_pubkey(&ca).unwrap();
+        builder.set_serial_number(&serial).unwrap();
+        builder.set_not_before(&not_before).unwrap();
+        builder.set_not_after(&not_after).unwrap();
+        builder.set_subject_name(&name).unwrap();
+        builder.set_issuer_name(&name).unwrap();
+        builder
+            .append_extension(KeyUsageBuilder::digital_signature().build().unwrap())
+            .unwrap();
+        let mut eku = openssl::x509::extension::ExtendedKeyUsage::new();
+        eku.server_auth();
+        builder.append_extension(eku.build().unwrap()).unwrap();
+        builder.sign_with_optional_digest(&ca, None).unwrap();
+        let cert = builder.build();
+
+        let mimic = MimicCertBuilder::new(&cert).unwrap();
+        assert_eq!(
+            mimic.pkey().ml_dsa_param(),
+            Some(openssl::pkey::MlDsaParam::MlDsa65)
+        );
+        assert_ne!(
+            mimic.pkey().public_key_to_der().unwrap(),
+            ca.public_key_to_der().unwrap()
+        );
+        let leaf = mimic.build_tls_cert(&cert, &ca, None).unwrap();
+        assert_eq!(
+            leaf.public_key().unwrap().ml_dsa_param(),
+            Some(openssl::pkey::MlDsaParam::MlDsa65)
+        );
+    }
 }

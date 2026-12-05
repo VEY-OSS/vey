@@ -27,8 +27,8 @@ impl KeyUsageBuilder {
         KeyUsageBuilder(usage)
     }
 
-    /// Edwards-curve Digital Signature Algorithm
-    pub fn ed_dsa() -> Self {
+    /// Critical KeyUsage with only the digitalSignature bit.
+    pub fn digital_signature() -> Self {
         let mut usage = KeyUsage::new();
         usage.critical().digital_signature();
         KeyUsageBuilder(usage)
@@ -82,8 +82,8 @@ mod tests {
     }
 
     #[test]
-    fn ed_dsa_usage_builds_critical_extension() {
-        assert_key_usage_builds(KeyUsageBuilder::ed_dsa());
+    fn digital_signature_usage_builds_critical_extension() {
+        assert_key_usage_builds(KeyUsageBuilder::digital_signature());
     }
 
     #[test]

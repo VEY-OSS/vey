@@ -24,6 +24,11 @@ impl X509BuilderExt for X509Builder {
     ) -> Result<(), ErrorStack> {
         use openssl::pkey::Id;
 
+        #[cfg(any(ossl350, boringssl, awslc))]
+        if digest.is_none() && key.ml_dsa_param().is_some() {
+            return self.sign_without_digest(key);
+        }
+
         let digest = digest.unwrap_or_else(|| match key.id() {
             // see https://www.openssl.org/docs/manmaster/man3/EVP_DigestSign.html
             #[cfg(not(osslconf = "OPENSSL_NO_SM2"))]

@@ -26,6 +26,14 @@ impl<'a> MimicCertBuilder<'a> {
         let pkey = mimic_cert
             .public_key()
             .map_err(|e| anyhow!("failed to get key for the mimic cert: {e}"))?;
+        #[cfg(any(ossl350, boringssl, awslc))]
+        if let Some(param) = pkey.ml_dsa_param() {
+            return Ok(MimicCertBuilder {
+                mimic_cert,
+                pkey: super::pkey::new_ml_dsa(param)?,
+                keep_serial: false,
+            });
+        }
         let pkey = match pkey.id() {
             Id::RSA => super::pkey::new_rsa(2048)?,
             Id::EC => super::pkey::new_ec256()?,
@@ -217,13 +225,20 @@ impl<'a> MimicCertBuilder<'a> {
             .mimic_cert
             .public_key()
             .map_err(|e| anyhow!("failed to get key for the mimic cert: {e}"))?;
+        #[cfg(any(ossl350, boringssl, awslc))]
+        if pkey.ml_dsa_param().is_some() {
+            let key_usage = KeyUsageBuilder::digital_signature()
+                .build()
+                .map_err(|e| anyhow!("failed to build KeyUsage extension: {e}"))?;
+            return self.build_with_usage(ca_cert, ca_key, sign_digest, &key_usage);
+        }
         let key_usage_builder = match pkey.id() {
             Id::RSA | Id::EC => KeyUsageBuilder::tls_general(),
             #[cfg(not(osslconf = "OPENSSL_NO_SM2"))]
             Id::SM2 => KeyUsageBuilder::tls_general(),
-            Id::ED25519 => KeyUsageBuilder::ed_dsa(),
+            Id::ED25519 => KeyUsageBuilder::digital_signature(),
             #[cfg(not(any(libressl, boringssl, awslc)))]
-            Id::ED448 => KeyUsageBuilder::ed_dsa(),
+            Id::ED448 => KeyUsageBuilder::digital_signature(),
             Id::X25519 => KeyUsageBuilder::x_dh(),
             #[cfg(not(any(libressl, boringssl, awslc)))]
             Id::X448 => KeyUsageBuilder::x_dh(),
