@@ -15,15 +15,19 @@ v0.10.0:
  - BUG FIX: failure to spawn the async log thread is reported
  - BUG FIX: IPv4 and IPv6 reuseport listeners use separate eBPF maps, so `0.0.0.0` and `::` no longer share one
  - BUG FIX: on Windows, another control client can connect while one connection is still open
+ - BUG FIX: the main runtime stays on the current thread, so a non-zero worker `thread_number` no longer signs certificates off the listener and drops the TLS handshake
  - BUG FIX: the Windows hostname sent to syslog no longer includes a trailing NUL
+ - Feature: a `site` map returns its configured TLS or TLCP certificate when the request names that site id. The issuer CA chain is not appended. `vey-dcgen-ctl reload-site <SITE-ID>` re-reads that site file
+ - Feature: a mimic certificate follows an upstream ML-DSA-44, ML-DSA-65, or ML-DSA-87 key. The UDP datagram limit is 48 KiB, so an ML-DSA-87 chain fits
  - Feature: `vey-dcgen-get <host>` requests one certificate over a UDP or Unix datagram socket
  - Feature: `vey-dcgen-ctl reload-issuer` re-reads `issuer` and swaps the running CA without restarting listeners
- - Breaking: certificate generator metrics use the `issuer` prefix. `backend.refresh_total`, `backend.refresh_ok`, `backend.request_total`, `backend.request_ok`, and `backend.request_duration` are now `issuer.refresh_total`, `issuer.refresh_ok`, `issuer.request_total`, `issuer.request_ok`, and `issuer.request_duration`
+ - Feature: server request and listen metrics use dotted names and the same server tags as the other apps
+ - Breaking: certificate generator metrics use the `issuer` prefix and dotted names. `backend.refresh_total`, `backend.refresh_ok`, `backend.request_total`, `backend.request_ok`, and `backend.request_duration` are now `issuer.refresh.total`, `issuer.refresh.ok`, `issuer.request.total`, `issuer.request.ok`, and `issuer.request.duration`
  - Breaking: listen sockets are server entries. `-G port<port>` and `UDP_LISTEN_ADDR` no longer select the listen address. Configure `server` in YAML. `vey-dcgen-ctl` reloads servers and the issuer, and requests offline shutdown
  - Breaking: the CA config section is `issuer`. The key `backend` is no longer accepted
  - Breaking: the default control socket directory is `/run/vey-dcgen` for root on Linux and `/var/run/vey-dcgen` for root on other Unix systems; another Linux user uses an absolute `XDG_RUNTIME_DIR` or `/run/user/<uid>/vey-dcgen`
  - Compatibility: a reuseport listener does not join eBPF maps pinned by a previous release
- - Compatibility: bump MSRV to 1.94.0
+ - Compatibility: bump MSRV to 1.100.0
  - Compatibility: DragonFly worker `sched_affinity` applies to the calling thread
  - Compatibility: published container images set OCI labels so GHCR can describe them
 

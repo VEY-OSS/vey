@@ -63,7 +63,5 @@ fi
 
 
 %changelog
-* Sun Nov 01 2026 VEY-OSS Developers <developers@vey.oss> - 0.10.0-1
-- New upstream release
-* Sun Jul 26 2026 VEY-OSS Developers <developers@vey.oss> - 0.9.0-1
+* Mon Dec 07 2026 VEY-OSS Developers <developers@vey.oss> - 0.10.0-1
 - New upstream release
