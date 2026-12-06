@@ -52,6 +52,12 @@ pub(crate) enum KeylessOpCode {
     RsaPssSignSha384 = 0x36,
     // requests an RSASSA-PSS signature on an SHA512 hash payload
     RsaPssSignSha512 = 0x37,
+    // signs the TLS 1.3 server CertificateVerify input with ML-DSA-44
+    MlDsa44Sign = 0x41,
+    // signs the TLS 1.3 server CertificateVerify input with ML-DSA-65
+    MlDsa65Sign = 0x42,
+    // signs the TLS 1.3 server CertificateVerify input with ML-DSA-87
+    MlDsa87Sign = 0x43,
 }
 
 impl TryFrom<KeylessAction> for KeylessOpCode {
@@ -110,6 +116,9 @@ impl TryFrom<KeylessAction> for KeylessOpCode {
                 Ok(KeylessOpCode::EcdsaSignSha512)
             }
             KeylessAction::Ed25519Sign => Ok(KeylessOpCode::Ed25519Sign),
+            KeylessAction::MlDsa44Sign => Ok(KeylessOpCode::MlDsa44Sign),
+            KeylessAction::MlDsa65Sign => Ok(KeylessOpCode::MlDsa65Sign),
+            KeylessAction::MlDsa87Sign => Ok(KeylessOpCode::MlDsa87Sign),
             _ => Err(anyhow!("unsupported action: {value:?}")),
         }
     }

@@ -18,7 +18,13 @@ impl KeylessOpensslArgs {
         match self.global.action {
             KeylessAction::RsaSign(digest, padding) => self.global.sign_rsa(digest, padding),
             KeylessAction::EcdsaSign(digest) => self.global.sign(digest),
-            KeylessAction::Ed25519Sign => self.global.sign_ed(),
+            KeylessAction::Ed25519Sign => self.global.sign_without_digest(),
+            KeylessAction::MlDsa44Sign
+            | KeylessAction::MlDsa65Sign
+            | KeylessAction::MlDsa87Sign => cfg_select! {
+                any(ossl350, boringssl, awslc) => self.global.sign_without_digest(),
+                _ => Err(anyhow::anyhow!("ML-DSA is not supported")),
+            },
             KeylessAction::RsaDecrypt(padding) => self.global.decrypt_rsa(padding),
             KeylessAction::RsaEncrypt(padding) => self.global.encrypt_rsa(padding),
             KeylessAction::Decrypt => self.global.decrypt(),

@@ -66,6 +66,20 @@ test_ed25519()
 	done
 }
 
+test_ml_dsa()
+{
+	for param in ml-dsa-44 ml-dsa-65 ml-dsa-87
+	do
+		key="${RUN_DIR}/keys/${param}.key"
+		# The payload is the transcript hash. SHA-512 is not a TLS 1.3 hash.
+		for hash in sha256 sha384
+		do
+			payload=$("${hash}sum" "${key}" | awk '{print $1}')
+			vey_bench keyless cloudflare ${KEYLESS_CONN_ARGS} --target "${KEYLESS_TARGET}" --key "${key}" --sign --digest-type $hash --verify "${payload}"
+		done
+	done
+}
+
 set -x
 
 "${BIN_DIR}"/vey-keyless -Vvv
@@ -104,6 +118,7 @@ do
 	test_rsa
 	test_ec
 	test_ed25519
+	test_ml_dsa
 
 	vey_keyless_ctl offline
 	wait $KEYSERVER_PID

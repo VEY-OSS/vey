@@ -147,12 +147,49 @@ pub(crate) enum KeylessAction {
     RsaSign(KeylessSignDigest, KeylessRsaPadding),
     EcdsaSign(KeylessSignDigest),
     Ed25519Sign,
+    MlDsa44Sign,
+    MlDsa65Sign,
+    MlDsa87Sign,
     RsaDecrypt(KeylessRsaPadding),
     RsaEncrypt(KeylessRsaPadding),
     Encrypt,
     Decrypt,
     RsaPrivateEncrypt(KeylessRsaPadding),
     RsaPublicDecrypt(KeylessRsaPadding),
+}
+
+/// Pure ML-DSA signature lengths (FIPS 204). `PKey::size` is `EVP_PKEY_size`.
+fn key_ml_dsa_action(key: &PKey<Public>) -> Option<KeylessAction> {
+    match key.size() {
+        2420 => Some(KeylessAction::MlDsa44Sign),
+        3309 => Some(KeylessAction::MlDsa65Sign),
+        4627 => Some(KeylessAction::MlDsa87Sign),
+        _ => None,
+    }
+}
+
+/// Wrap a SHA-256 or SHA-384 transcript hash as TLS 1.3 server CertificateVerify input.
+fn ml_dsa_cert_verify_payload(digest: KeylessSignDigest, hash: &[u8]) -> anyhow::Result<Vec<u8>> {
+    let expected = match digest {
+        KeylessSignDigest::Sha256 => 32,
+        KeylessSignDigest::Sha384 => 48,
+        _ => {
+            return Err(anyhow!(
+                "ML-DSA keyless signatures use a SHA-256 or SHA-384 transcript hash"
+            ));
+        }
+    };
+    if hash.len() != expected {
+        return Err(anyhow!(
+            "payload size {} not match digest size {expected}",
+            hash.len()
+        ));
+    }
+    let mut payload = vec![0x20; 64];
+    payload.extend_from_slice(b"TLS 1.3, server CertificateVerify");
+    payload.push(0);
+    payload.extend_from_slice(hash);
+    Ok(payload)
 }
 
 pub(super) trait AppendKeylessArgs {
@@ -233,7 +270,7 @@ impl KeylessGlobalArgs {
         let public_key_ski = public_key_ski.unwrap();
 
         let payload_str = args.get_one::<String>(ARG_PAYLOAD).unwrap();
-        let payload = hex::decode(payload_str)
+        let mut payload = hex::decode(payload_str)
             .map_err(|e| anyhow!("the payload string is not valid hex string: {e}"))?;
 
         let rsa_padding = if let Some(s) = args.get_one::<String>(ARG_RSA_PADDING) {
@@ -256,7 +293,13 @@ impl KeylessGlobalArgs {
                     KeylessAction::EcdsaSign(digest_type)
                 }
                 Id::ED25519 => KeylessAction::Ed25519Sign,
-                id => return Err(anyhow!("unsupported public key type {id:?}")),
+                id => match key_ml_dsa_action(&public_key) {
+                    Some(action) => {
+                        payload = ml_dsa_cert_verify_payload(digest_type, &payload)?;
+                        action
+                    }
+                    None => return Err(anyhow!("unsupported public key type {id:?}")),
+                },
             }
         } else if args.get_flag(ARG_DECRYPT) {
             match public_key.id() {
@@ -330,7 +373,10 @@ impl KeylessGlobalArgs {
         match self.action {
             KeylessAction::RsaSign(digest, padding) => self.verify_rsa(digest, padding, &data),
             KeylessAction::EcdsaSign(digest) => self.verify(digest, &data),
-            KeylessAction::Ed25519Sign => self.verify_ed(&data),
+            KeylessAction::Ed25519Sign => self.verify_without_digest(&data),
+            KeylessAction::MlDsa44Sign
+            | KeylessAction::MlDsa65Sign
+            | KeylessAction::MlDsa87Sign => self.verify_without_digest(&data),
             KeylessAction::Encrypt => {
                 let decrypted = self.decrypt_data(&data)?;
                 if decrypted != self.payload {
@@ -526,20 +572,19 @@ impl KeylessGlobalArgs {
         }
     }
 
-    pub(super) fn sign_ed(&self) -> anyhow::Result<Vec<u8>> {
+    pub(super) fn sign_without_digest(&self) -> anyhow::Result<Vec<u8>> {
         let pkey = self.get_private_key()?;
-        // PureEdDSA: one-shot EVP_DigestSign with NULL digest (OpenSSL 1.1.1+).
+        // Pure signature: one-shot EVP_DigestSign with a NULL digest.
         let mut signer = Signer::new_without_digest(pkey)
-            .map_err(|e| anyhow!("failed to create ed25519 signer: {e}"))?;
+            .map_err(|e| anyhow!("failed to create signer: {e}"))?;
         signer
             .sign_oneshot_to_vec(&self.payload)
             .map_err(|e| anyhow!("sign failed: {e}"))
     }
 
-    fn verify_ed(&self, sig: &[u8]) -> anyhow::Result<()> {
-        // PureEdDSA: one-shot EVP_DigestVerify with NULL digest (OpenSSL 1.1.1+).
+    fn verify_without_digest(&self, sig: &[u8]) -> anyhow::Result<()> {
         let mut verifier = Verifier::new_without_digest(&self.public_key)
-            .map_err(|e| anyhow!("failed to create ed25519 verifier: {e}"))?;
+            .map_err(|e| anyhow!("failed to create verifier: {e}"))?;
         let verified = verifier
             .verify_oneshot(sig, &self.payload)
             .map_err(|e| anyhow!("verify failed: {e}"))?;

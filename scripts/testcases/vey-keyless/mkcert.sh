@@ -22,4 +22,9 @@ done
 
 $MKCERT --tls-server --ca-cert rootCA.pem --ca-key rootCA-key.pem --host vey-proxy.local --ed25519 --output-cert ed25519.crt --output-key ed25519.key
 
+for param in ml-dsa-44 ml-dsa-65 ml-dsa-87
+do
+	$MKCERT --tls-server --ca-cert rootCA.pem --ca-key rootCA-key.pem --host vey-proxy.local --"${param}" --output-cert "${param}.crt" --output-key "${param}.key"
+done
+
 mv *.key keys/
