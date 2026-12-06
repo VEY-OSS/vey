@@ -1504,9 +1504,9 @@ checksum = "59dbb09ed53f8e4f314e353dc6c1853ae5b4c480a668a422657804a544ea9f65"
 
 [[package]]
 name = "memchr"
-version = "2.8.3"
+version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "mime"
@@ -1908,9 +1908,9 @@ dependencies = [
 
 [[package]]
 name = "redis"
-version = "1.8.3"
+version = "1.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c85db9332bbc47e826283f0a6058d747c478ed2278976279cefd22154d541b98"
+checksum = "ece4ecb6aedca8e106b6c9adde031be35d31e0e8573cc90c4370e4709a2e715f"
 dependencies = [
  "arcstr",
  "async-lock",
@@ -2611,9 +2611,9 @@ dependencies = [
 
 [[package]]
 name = "variant-ssl"
-version = "0.18.5"
+version = "0.18.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3fec5bbf4d90a000220799dc420d4f5dcba059b4296977de85148bc00178336c"
+checksum = "d0d1ef01fdc4d7646f1d1be1b610049970986dc246d85e8f56c0c280825c2297"
 dependencies = [
  "bitflags",
  "cfg-if",
@@ -2625,9 +2625,9 @@ dependencies = [
 
 [[package]]
 name = "variant-ssl-sys"
-version = "0.18.5"
+version = "0.18.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fcd64a6a98d7f3b271592ba28b97d8047c9b04220a6b1c1cb605e9e956ce8d46"
+checksum = "2eae173e10ddcf0dabd5dff88511c5b894875f3ef68251e6546ccf8bac1636fa"
 dependencies = [
  "aws-lc-fips-sys",
  "aws-lc-sys",
