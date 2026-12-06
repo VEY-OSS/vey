@@ -3,7 +3,7 @@
 %define build_profile release-lto
 
 Name:           vey-mkcert
-Version:        0.1.0
+Version:        0.2.0
 Release:        1%{?dist}
 Summary:        TLS and TLCP certificate generator
 
@@ -43,5 +43,5 @@ install -m 755 -D target/%{build_profile}/vey-mkcert %{buildroot}%{_bindir}/vey-
 
 
 %changelog
-* Thu May 04 2023 VEY-OSS Developers <developers@vey.oss> - 0.1.0-1
+* Mon Dec 07 2026 VEY-OSS Developers <developers@vey.oss> - 0.2.0-1
 - New upstream release

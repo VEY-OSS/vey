@@ -1,7 +1,9 @@
 
-v0.1.1:
+v0.2.0:
  - BUG FIX: an issued certificate cannot start before its issuer, and its `pathlen` cannot exceed what the issuer allows
  - BUG FIX: certificate times outside 1950-2049 use GeneralizedTime
+ - Feature: `--ml-dsa-44`, `--ml-dsa-65`, and `--ml-dsa-87` issue ML-DSA root, intermediate, server, and client certificates. CA certificates keep Certificate Sign and CRL Sign, and TLS leaves use only Digital Signature
+ - Compatibility: bump MSRV to 1.100.0
 
 v0.1.0:
  - Initial release
