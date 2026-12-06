@@ -18,7 +18,8 @@ v0.5.0:
  - BUG FIX: IPv4 and IPv6 reuseport listeners use separate eBPF maps, so `0.0.0.0` and `::` no longer share one
  - BUG FIX: on Windows, another control client can connect while one connection is still open
  - BUG FIX: the Windows hostname sent to syslog no longer includes a trailing NUL
- - Feature: a valid lookup that matches neither database increments `server.lookup_not_found`
+ - Feature: a valid lookup that matches neither database increments `server.lookup.not_found`
+ - Feature: server request metrics use dotted names and the same server tags as the other apps
  - Feature: the packaged build includes the eBPF UDP reuseport selector used for a lossless upgrade. Root attaches it unless `use_ebpf` is false
  - Feature: `vey-iploc-get` looks up one or more addresses over a UDP or Unix datagram socket
  - Feature: `vey-iploc-ctl query <ip>` looks up one address in the running databases
@@ -26,7 +27,8 @@ v0.5.0:
  - Breaking: listen sockets are `server` entries. UDP uses one reuseport socket per worker when `worker` is set, and one socket on the main runtime otherwise. Unix datagram listen is supported. `UDP_LISTEN_ADDR` and `-G port<port>` no longer select the listen address. `-G` still names the instance and its control socket
  - Breaking: the default control socket directory is `/run/vey-iploc` for root on Linux and `/var/run/vey-iploc` for root on other Unix systems; another Linux user uses an absolute `XDG_RUNTIME_DIR` or `/run/user/<uid>/vey-iploc`
  - Compatibility: a reuseport listener does not join eBPF maps pinned by a previous release
- - Compatibility: bump MSRV to 1.94.0
+ - Compatibility: a lookup request with unknown fields is still accepted
+ - Compatibility: bump MSRV to 1.100.0
  - Compatibility: DragonFly worker `sched_affinity` applies to the calling thread
  - Compatibility: published container images set OCI labels so GHCR can describe them
 
