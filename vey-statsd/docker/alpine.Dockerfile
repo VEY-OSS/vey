@@ -1,7 +1,7 @@
 FROM rust:alpine AS builder
 WORKDIR /usr/src/vey
 COPY . .
-RUN apk add --no-cache musl-dev cmake capnproto-dev clang make
+RUN apk add --no-cache musl-dev cmake capnproto-dev clang clang-libclang make
 ENV RUSTFLAGS="-Ctarget-feature=-crt-static"
 ARG VEY_PGO_PROFILE
 ENV VEY_PGO_PROFILE=${VEY_PGO_PROFILE}
