@@ -51,6 +51,18 @@ macro_rules! tls_impl_new {
     };
 }
 
+macro_rules! impl_digital_signature_new {
+    ($f:ident) => {
+        pub fn $f() -> anyhow::Result<ServerCertBuilder> {
+            let pkey = super::pkey::$f()?;
+            let key_usage = KeyUsageBuilder::digital_signature()
+                .build()
+                .map_err(|e| anyhow!("failed to build KeyUsage extension: {e}"))?;
+            ServerCertBuilder::new(pkey, key_usage)
+        }
+    };
+}
+
 impl TlsServerCertBuilder {
     tls_impl_new!(new_ec224);
     tls_impl_new!(new_ec256);
@@ -77,6 +89,10 @@ impl TlsServerCertBuilder {
             .map_err(|e| anyhow!("failed to build KeyUsage extension: {e}"))?;
         ServerCertBuilder::new(pkey, key_usage)
     }
+
+    impl_digital_signature_new!(new_ml_dsa_44);
+    impl_digital_signature_new!(new_ml_dsa_65);
+    impl_digital_signature_new!(new_ml_dsa_87);
 
     pub fn new_x25519() -> anyhow::Result<ServerCertBuilder> {
         let pkey = super::pkey::new_x25519()?;

@@ -102,6 +102,25 @@ pub fn new_ml_dsa(param: openssl::pkey::MlDsaParam) -> anyhow::Result<PKey<Priva
         .map_err(|e| anyhow!("failed to generate {param:?} key: {e}"))
 }
 
+macro_rules! impl_new_ml_dsa {
+    ($f:ident, $param:ident, $name:literal) => {
+        pub fn $f() -> anyhow::Result<PKey<Private>> {
+            #[cfg(any(ossl350, boringssl, awslc))]
+            {
+                new_ml_dsa(openssl::pkey::MlDsaParam::$param)
+            }
+            #[cfg(not(any(ossl350, boringssl, awslc)))]
+            {
+                Err(anyhow!(concat!($name, " is not supported")))
+            }
+        }
+    };
+}
+
+impl_new_ml_dsa!(new_ml_dsa_44, MlDsa44, "ML-DSA-44");
+impl_new_ml_dsa!(new_ml_dsa_65, MlDsa65, "ML-DSA-65");
+impl_new_ml_dsa!(new_ml_dsa_87, MlDsa87, "ML-DSA-87");
+
 pub fn new_rsa(bits: u32) -> anyhow::Result<PKey<Private>> {
     let rsa_key =
         Rsa::generate(bits).map_err(|e| anyhow!("failed to generate rsa {bits} keypair: {e}"))?;

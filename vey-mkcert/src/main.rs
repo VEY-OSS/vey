@@ -47,6 +47,9 @@ const ARG_ED25519: &str = "ed25519";
 const ARG_ED448: &str = "ed448";
 const ARG_X25519: &str = "x25519";
 const ARG_X448: &str = "x448";
+const ARG_ML_DSA_44: &str = "ml-dsa-44";
+const ARG_ML_DSA_65: &str = "ml-dsa-65";
+const ARG_ML_DSA_87: &str = "ml-dsa-87";
 
 const ARG_CA_CERT: &str = "ca-cert";
 const ARG_CA_KEY: &str = "ca-key";
@@ -289,6 +292,27 @@ fn build_cli_args() -> Command {
                 .long(ARG_X448)
                 .action(ArgAction::SetTrue),
         )
+        .arg(
+            Arg::new(ARG_ML_DSA_44)
+                .help("Use ML-DSA-44")
+                .num_args(0)
+                .long(ARG_ML_DSA_44)
+                .action(ArgAction::SetTrue),
+        )
+        .arg(
+            Arg::new(ARG_ML_DSA_65)
+                .help("Use ML-DSA-65")
+                .num_args(0)
+                .long(ARG_ML_DSA_65)
+                .action(ArgAction::SetTrue),
+        )
+        .arg(
+            Arg::new(ARG_ML_DSA_87)
+                .help("Use ML-DSA-87")
+                .num_args(0)
+                .long(ARG_ML_DSA_87)
+                .action(ArgAction::SetTrue),
+        )
         .group(ArgGroup::new(ARG_GROUP_ALGORITHM).args([
             ARG_RSA,
             ARG_EC224,
@@ -300,6 +324,9 @@ fn build_cli_args() -> Command {
             ARG_ED448,
             ARG_X25519,
             ARG_X448,
+            ARG_ML_DSA_44,
+            ARG_ML_DSA_65,
+            ARG_ML_DSA_87,
         ]))
         .arg(
             Arg::new(ARG_CA_CERT)
@@ -507,6 +534,12 @@ fn generate_root(args: ArgMatches) -> anyhow::Result<()> {
         RootCertBuilder::new_ed448()?
     } else if args.get_flag(ARG_ED25519) {
         RootCertBuilder::new_ed25519()?
+    } else if args.get_flag(ARG_ML_DSA_44) {
+        RootCertBuilder::new_ml_dsa_44()?
+    } else if args.get_flag(ARG_ML_DSA_65) {
+        RootCertBuilder::new_ml_dsa_65()?
+    } else if args.get_flag(ARG_ML_DSA_87) {
+        RootCertBuilder::new_ml_dsa_87()?
     } else if args.get_flag(ARG_SM2) {
         RootCertBuilder::new_sm2()?
     } else if args.get_flag(ARG_EC521) {
@@ -551,6 +584,12 @@ fn generate_intermediate(args: ArgMatches) -> anyhow::Result<()> {
         IntermediateCertBuilder::new_ed448()?
     } else if args.get_flag(ARG_ED25519) {
         IntermediateCertBuilder::new_ed25519()?
+    } else if args.get_flag(ARG_ML_DSA_44) {
+        IntermediateCertBuilder::new_ml_dsa_44()?
+    } else if args.get_flag(ARG_ML_DSA_65) {
+        IntermediateCertBuilder::new_ml_dsa_65()?
+    } else if args.get_flag(ARG_ML_DSA_87) {
+        IntermediateCertBuilder::new_ml_dsa_87()?
     } else if args.get_flag(ARG_SM2) {
         IntermediateCertBuilder::new_sm2()?
     } else if args.get_flag(ARG_EC521) {
@@ -597,6 +636,12 @@ fn generate_tls_server(args: ArgMatches) -> anyhow::Result<()> {
         TlsServerCertBuilder::new_ed448()?
     } else if args.get_flag(ARG_ED25519) {
         TlsServerCertBuilder::new_ed25519()?
+    } else if args.get_flag(ARG_ML_DSA_44) {
+        TlsServerCertBuilder::new_ml_dsa_44()?
+    } else if args.get_flag(ARG_ML_DSA_65) {
+        TlsServerCertBuilder::new_ml_dsa_65()?
+    } else if args.get_flag(ARG_ML_DSA_87) {
+        TlsServerCertBuilder::new_ml_dsa_87()?
     } else if args.get_flag(ARG_SM2) {
         TlsServerCertBuilder::new_sm2()?
     } else if args.get_flag(ARG_EC521) {
@@ -685,6 +730,12 @@ fn generate_tls_client(args: ArgMatches) -> anyhow::Result<()> {
         TlsClientCertBuilder::new_ed448()?
     } else if args.get_flag(ARG_ED25519) {
         TlsClientCertBuilder::new_ed25519()?
+    } else if args.get_flag(ARG_ML_DSA_44) {
+        TlsClientCertBuilder::new_ml_dsa_44()?
+    } else if args.get_flag(ARG_ML_DSA_65) {
+        TlsClientCertBuilder::new_ml_dsa_65()?
+    } else if args.get_flag(ARG_ML_DSA_87) {
+        TlsClientCertBuilder::new_ml_dsa_87()?
     } else if args.get_flag(ARG_SM2) {
         TlsClientCertBuilder::new_sm2()?
     } else if args.get_flag(ARG_EC521) {

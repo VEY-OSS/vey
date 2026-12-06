@@ -221,4 +221,31 @@ mod tests {
             Some(openssl::pkey::MlDsaParam::MlDsa65)
         );
     }
+
+    #[cfg(any(ossl350, boringssl, awslc))]
+    #[test]
+    fn ml_dsa65_root_signs_a_server_certificate() {
+        let mut root = RootCertBuilder::new_ml_dsa_65().unwrap();
+        root.subject_builder_mut()
+            .set_common_name("ml-dsa root".to_string());
+        let ca_cert = root.build(None).unwrap();
+        assert_eq!(
+            ca_cert.public_key().unwrap().ml_dsa_param(),
+            Some(openssl::pkey::MlDsaParam::MlDsa65)
+        );
+
+        let mut name = X509NameBuilder::new().unwrap();
+        name.append_entry_by_text("CN", "server.example").unwrap();
+        let name = name.build();
+        let mut san = SubjectAlternativeName::new();
+        san.dns("server.example");
+        let server = TlsServerCertBuilder::new_ml_dsa_65().unwrap();
+        let server_cert = server
+            .build_with_subject(&name, san, &ca_cert, root.pkey(), None)
+            .unwrap();
+        assert_eq!(
+            server_cert.public_key().unwrap().ml_dsa_param(),
+            Some(openssl::pkey::MlDsaParam::MlDsa65)
+        );
+    }
 }

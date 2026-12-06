@@ -51,6 +51,9 @@ impl RootCertBuilder {
 
     impl_new!(new_ed25519);
     impl_new!(new_ed448);
+    impl_new!(new_ml_dsa_44);
+    impl_new!(new_ml_dsa_65);
+    impl_new!(new_ml_dsa_87);
 
     pub fn new_rsa(bits: u32) -> anyhow::Result<Self> {
         let pkey = super::pkey::new_rsa(bits)?;

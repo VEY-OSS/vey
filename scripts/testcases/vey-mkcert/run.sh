@@ -10,6 +10,9 @@ vey_mkcert --root --common-name "VEY Test CA" --rsa 2048 --output-cert rootCA-rs
 vey_mkcert --root --common-name "VEY Test CA" --ec256 --output-cert rootCA-ec256.crt --output-key rootCA-ec256.key
 vey_mkcert --root --common-name "VEY Test CA" --sm2 --output-cert rootCA-sm2.crt --output-key rootCA-sm2.key
 vey_mkcert --root --common-name "VEY Test CA" --ed25519 --output-cert rootCA-ed25519.crt --output-key rootCA-ed25519.key
+vey_mkcert --root --common-name "VEY Test CA" --ml-dsa-44 --output-cert rootCA-ml-dsa-44.crt --output-key rootCA-ml-dsa-44.key
+vey_mkcert --root --common-name "VEY Test CA" --ml-dsa-65 --output-cert rootCA-ml-dsa-65.crt --output-key rootCA-ml-dsa-65.key
+vey_mkcert --root --common-name "VEY Test CA" --ml-dsa-87 --output-cert rootCA-ml-dsa-87.crt --output-key rootCA-ml-dsa-87.key
 
 # Intermediate CA
 
@@ -17,6 +20,9 @@ vey_mkcert --intermediate --common-name "VEY Intermediate CA" --rsa 2048 --outpu
 vey_mkcert --intermediate --common-name "VEY Intermediate CA" --ec384 --output-cert intermediateCA-ec384.crt --output-key intermediateCA-ec384.key --ca-cert rootCA-ec256.crt --ca-key rootCA-ec256.key
 vey_mkcert --intermediate --common-name "VEY Intermediate CA" --sm2 --output-cert intermediateCA-sm2.crt --output-key intermediateCA-sm2.key --ca-cert rootCA-rsa.crt --ca-key rootCA-rsa.key
 vey_mkcert --intermediate --common-name "VEY Intermediate CA" --ed25519 --output-cert intermediateCA-ed25519.crt --output-key intermediateCA-ed25519.key --ca-cert rootCA-ed25519.crt --ca-key rootCA-ed25519.key
+vey_mkcert --intermediate --common-name "VEY Intermediate CA" --ml-dsa-44 --output-cert intermediateCA-ml-dsa-44.crt --output-key intermediateCA-ml-dsa-44.key --ca-cert rootCA-ml-dsa-44.crt --ca-key rootCA-ml-dsa-44.key
+vey_mkcert --intermediate --common-name "VEY Intermediate CA" --ml-dsa-65 --output-cert intermediateCA-ml-dsa-65.crt --output-key intermediateCA-ml-dsa-65.key --ca-cert rootCA-ml-dsa-65.crt --ca-key rootCA-ml-dsa-65.key
+vey_mkcert --intermediate --common-name "VEY Intermediate CA" --ml-dsa-87 --output-cert intermediateCA-ml-dsa-87.crt --output-key intermediateCA-ml-dsa-87.key --ca-cert rootCA-ml-dsa-87.crt --ca-key rootCA-ml-dsa-87.key
 
 # TLS Server Certificate
 
@@ -24,6 +30,9 @@ vey_mkcert --tls-server --host "www.example.com" --host "*.example.net" --rsa 20
 vey_mkcert --tls-server --host "www.example.com" --host "*.example.net" --ec256 --output-cert tls-server-ec256.crt --output-key tls-server-ec256.key --ca-cert intermediateCA-rsa.crt --ca-key intermediateCA-rsa.key
 vey_mkcert --tls-server --host "www.example.com" --host "*.example.net" --sm2 --output-cert tls-server-sm2.crt --output-key tls-server-sm2.key --ca-cert intermediateCA-sm2.crt --ca-key intermediateCA-sm2.key
 vey_mkcert --tls-server --host "www.example.com" --host "*.example.net" --ed25519 --output-cert tls-server-ed25519.crt --output-key tls-server-ed25519.key --ca-cert rootCA-rsa.crt --ca-key rootCA-rsa.key
+vey_mkcert --tls-server --host "www.example.com" --host "*.example.net" --ml-dsa-44 --output-cert tls-server-ml-dsa-44.crt --output-key tls-server-ml-dsa-44.key --ca-cert intermediateCA-ml-dsa-44.crt --ca-key intermediateCA-ml-dsa-44.key
+vey_mkcert --tls-server --host "www.example.com" --host "*.example.net" --ml-dsa-65 --output-cert tls-server-ml-dsa-65.crt --output-key tls-server-ml-dsa-65.key --ca-cert intermediateCA-ml-dsa-65.crt --ca-key intermediateCA-ml-dsa-65.key
+vey_mkcert --tls-server --host "www.example.com" --host "*.example.net" --ml-dsa-87 --output-cert tls-server-ml-dsa-87.crt --output-key tls-server-ml-dsa-87.key --ca-cert intermediateCA-ml-dsa-87.crt --ca-key intermediateCA-ml-dsa-87.key
 
 # TLS Client Certificate
 
@@ -31,6 +40,9 @@ vey_mkcert --tls-client --host "www.example.com" --rsa 4096 --output-cert tls-cl
 vey_mkcert --tls-client --host "www.example.com" --ec256 --output-cert tls-client-ec256.crt --output-key tls-client-ec256.key --ca-cert rootCA-ec256.crt --ca-key rootCA-ec256.key
 vey_mkcert --tls-client --host "www.example.com" --sm2 --output-cert tls-client-sm2.crt --output-key tls-client-sm2.key --ca-cert intermediateCA-rsa.crt --ca-key intermediateCA-rsa.key
 vey_mkcert --tls-client --host "www.example.com" --ed25519 --output-cert tls-client-ed25519.crt --output-key tls-client-ed25519.key --ca-cert intermediateCA-ed25519.crt --ca-key intermediateCA-ed25519.key
+vey_mkcert --tls-client --host "www.example.com" --ml-dsa-44 --output-cert tls-client-ml-dsa-44.crt --output-key tls-client-ml-dsa-44.key --ca-cert rootCA-ml-dsa-44.crt --ca-key rootCA-ml-dsa-44.key
+vey_mkcert --tls-client --host "www.example.com" --ml-dsa-65 --output-cert tls-client-ml-dsa-65.crt --output-key tls-client-ml-dsa-65.key --ca-cert rootCA-ml-dsa-65.crt --ca-key rootCA-ml-dsa-65.key
+vey_mkcert --tls-client --host "www.example.com" --ml-dsa-87 --output-cert tls-client-ml-dsa-87.crt --output-key tls-client-ml-dsa-87.key --ca-cert rootCA-ml-dsa-87.crt --ca-key rootCA-ml-dsa-87.key
 
 # TLCP Server Sign Certificate
 
