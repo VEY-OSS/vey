@@ -12,6 +12,7 @@ v1.15.3:
  - BUG FIX: a redirected Happy Eyeballs lookup keeps the name that was queried
  - BUG FIX: a rejected IMAP literal is discarded before the next command
  - BUG FIX: an HTTP forward through ``proxy_http`` or ``proxy_https`` sends the proxy user id when ``pass_proxy_userid`` is set
+ - BUG FIX: an HTTP/2 or HTTP/3 request converted to HTTP/1 for ICAP keeps ``Content-Length`` when the body length is known and there is no ``Trailer`` header. An unknown length or trailers use chunked transfer, and a request with no body stays header-only
  - BUG FIX: an HTTP upstream pool is rebuilt when its TLS configuration changes
  - BUG FIX: an ICAP OPTIONS ``Preview`` larger than ``max_preview_size`` (default 64KiB) is reduced to that limit instead of being allocated up front
  - BUG FIX: an ICAP REQMOD or RESPMOD response header read stops after ``response_header_timeout`` (default 15s)
@@ -19,6 +20,8 @@ v1.15.3:
  - BUG FIX: an SNI proxy HTTP header line that arrives in pieces is parsed instead of panicking
  - BUG FIX: reloading a UDP server applies the new configuration, including a relaxed ACL
  - Feature: a certificate generator request for a site includes the site id, and the response echoes it
+ - Feature: a forged certificate follows an upstream ML-DSA-44, ML-DSA-65, or ML-DSA-87 key, and its KeyUsage is critical with only Digital Signature
+ - Feature: OpenSSL TLS servers and TLS interception use the version 6 profile, so a supported library offers ``X25519MLKEM768``
  - Feature: a ``proxy_float`` escaper forwards FTP-over-HTTP
  - Feature: an ICAP REQMOD or RESPMOD response header that cannot be read is handled as 204 when ``bypass`` is set, and that ICAP connection is not reused
  - Feature: sites and user sites can set ``peer_health_check`` for weighted upstreams and for direct connects to the request target. ``proxy``, ``divert_tcp``, and stack escapers set their own check for the proxy address and ignore the site. Direct escapers keep the records, drop expired domains, and cap the table with ``peer_health_max_domains``. ``vey-proxy-ctl site-group list-upstream-health`` lists the weighted addresses
