@@ -11,7 +11,7 @@ License:        Apache-2.0
 URL:            https://github.com/VEY-OSS/vey
 Source0:        %{name}-%{version}.tar.xz
 
-BuildRequires:  gcc, gcc-c++, make, pkgconf, cmake, capnproto, clang, libbpf-devel
+BuildRequires:  gcc, gcc-c++, make, pkgconf, cmake, clang, libbpf-devel
 BuildRequires:  systemd-rpm-macros
 %{?systemd_ordering}
 

@@ -131,9 +131,9 @@ jobs:
       - run:
           name: Install dev tools and libs
           command: |
-            dnf install -y 'dnf-command(config-manager)' epel-release
-            dnf config-manager --set-enabled devel crb
-            dnf install -y pkgconf gcc gcc-c++ make cmake capnproto
+            dnf install -y 'dnf-command(config-manager)'
+            dnf config-manager --set-enabled devel
+            dnf install -y pkgconf gcc gcc-c++ make cmake
             dnf install -y openssl-devel c-ares-devel
             dnf install -y clang libbpf-devel
             dnf install -y python3-devel lua-devel
@@ -185,7 +185,7 @@ jobs:
       - run:
           name: Install dev tools and libs
           command: |
-            zypper install -y pkgconf gcc gcc-c++ make cmake capnproto
+            zypper install -y pkgconf gcc gcc-c++ make cmake
             zypper install -y openssl-devel c-ares-devel
             zypper install -y clang libbpf-devel
             zypper install -y python3-devel lua-devel
