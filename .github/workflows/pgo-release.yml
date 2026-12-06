@@ -59,7 +59,7 @@ jobs:
           sudo apt-get update
           case "${{ steps.meta.outputs.workload }}" in
             proxy)
-              sudo apt-get install capnproto libjemalloc-dev libc-ares-dev libssl-dev libpython3-dev liblua5.4-dev libbpf-dev
+              sudo apt-get install capnproto libjemalloc-dev libc-ares-dev libssl-dev libpython3-dev liblua5.4-dev pkg-config clang libbpf-dev
               sudo apt-get install ca-certificates python3-requests python3-pycurl python3-dnspython python3-socks
               sudo apt-get install c-icap netcat-openbsd wait4x jq
               sudo sed -i 's/^MaxServers .*/MaxServers 100/' /etc/c-icap/c-icap.conf

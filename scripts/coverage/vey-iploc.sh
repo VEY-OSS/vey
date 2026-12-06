@@ -10,10 +10,8 @@ TEST_NAME="vey-iploc-ci"
 . "${SCRIPTS_DIR}/enter.sh"
 
 # build
-FEATURES="jemalloc"
-if command -v clang >/dev/null 2>&1 && pkg-config --exists libbpf; then
-	FEATURES="${FEATURES},ebpf"
-fi
+EBPF_FEATURE=$(sh "${SCRIPTS_DIR}/../package/instrumented_ebpf_feature.sh")
+FEATURES="jemalloc,${EBPF_FEATURE}"
 cargo build --features "${FEATURES}" -p vey-iploc -p vey-iploc-ctl -p vey-iploc-get
 
 all_binaries=$(find target/debug/ -maxdepth 1 -type f -perm /111 | awk '{print "-object "$0}')

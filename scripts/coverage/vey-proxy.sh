@@ -10,13 +10,15 @@ TEST_NAME="vey-proxy-ci"
 . "${SCRIPTS_DIR}/enter.sh"
 
 # build
-cargo build --features jemalloc,lua54 -p vey-proxy -p vey-proxy-ctl -p vey-proxy-ftp -p vey-mkcert -p vey-dcgen -p vey-iploc -p vey-statsd
+EBPF_FEATURE=$(sh "${SCRIPTS_DIR}/../package/instrumented_ebpf_feature.sh")
+FEATURES="jemalloc,lua54,${EBPF_FEATURE}"
+cargo build --features "${FEATURES}" -p vey-proxy -p vey-proxy-ctl -p vey-proxy-ftp -p vey-mkcert -p vey-dcgen -p vey-iploc -p vey-statsd
 
 all_binaries=$(find target/debug/ -maxdepth 1 -type f -perm /111 | awk '{print "-object "$0}')
 
 # run vey-proxy tests
 
-coverage_test_objects cargo test -p vey-proxy -p vey-proxy-ctl -p vey-proxy-ftp
+coverage_test_objects cargo test --features "${FEATURES}" -p vey-proxy -p vey-proxy-ctl -p vey-proxy-ftp
 
 RUN_DIR="${PROJECT_DIR}/scripts/testcases/vey-proxy"
 . "${RUN_DIR}/run.sh"
