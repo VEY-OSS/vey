@@ -5,6 +5,7 @@
 
 use std::env;
 
+#[allow(clippy::unusual_byte_groupings)]
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(osslconf, values(\"OPENSSL_NO_SM2\"))");
 

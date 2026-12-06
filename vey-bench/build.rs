@@ -6,6 +6,7 @@
 
 use std::env;
 
+#[allow(clippy::unusual_byte_groupings)]
 fn main() {
     vey_build_env::check_basic();
 

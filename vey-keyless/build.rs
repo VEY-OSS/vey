@@ -4,6 +4,7 @@
  * SPDX-FileCopyrightText: 2026 VEY-OSS Developers.
  */
 
+#[allow(clippy::unusual_byte_groupings)]
 fn main() {
     vey_build_env::check_basic();
 
