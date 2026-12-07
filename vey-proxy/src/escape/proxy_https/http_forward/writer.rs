@@ -84,7 +84,11 @@ where
 {
     fn prepare_new(&mut self, task_notes: &ServerTaskNotes, upstream: &UpstreamAddr) {
         self.upstream = upstream.clone();
-        self.pass_userid = task_notes.raw_user_name().cloned();
+        self.pass_userid = if self.config.pass_proxy_userid {
+            task_notes.raw_user_name().cloned()
+        } else {
+            None
+        };
     }
 
     fn update_stats(
