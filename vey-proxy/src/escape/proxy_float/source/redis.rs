@@ -36,7 +36,7 @@ impl FetchJob for RedisFetchJob {
             .await
             .map_err(|e| anyhow!("failed to get all members of sets {}: {e}", self.sets_key))?;
 
-        let mut records = Vec::<serde_json::Value>::new();
+        let mut records = Vec::<Value>::new();
         for member in &members {
             let redis::Value::BulkString(b) = member else {
                 return Err(anyhow!("invalid member data type in set {}", self.sets_key));
