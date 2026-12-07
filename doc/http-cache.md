@@ -1,6 +1,8 @@
 # HTTP 缓存
 
-本文档描述 `vey-proxy` 进程内的 HTTP 对象缓存。存储协议用 S3。ICAP 审计服务不保存对象，也不决定命中。
+本文档描述 `vey-proxy` 进程内的 HTTP 对象缓存。存储协议用 S3。
+
+缓存自己处理的请求和响应不进入 ICAP。新鲜命中、`swr` 过期命中、未命中后的回源、条件再验证，都不调用 `REQMOD` 或 `RESPMOD`。写入缓存的是源站原始响应，读出来也原样回给客户端。只有缓存不接收的请求才走现有转发，该任务本来要审计时仍进 ICAP。
 
 进程内所有 server 共用一组 cache 对象。每个 server 引用其中一个，并声明自己的 profile：`forward` 或 `cdn`。索引、热文件和 S3 客户端属于 cache 对象，不属于某条连接。
 
@@ -28,7 +30,7 @@
 
 1. cache 对象、S3、内存索引、本地热文件。CDN profile 接到 `http_expose` 和 `http_guard` 的 HTTP/1。
 2. `http_guard` 的 HTTP/2、清除命令、索引快照、负缓存、`stale-while-revalidate`。
-3. `forward` profile 接到 `http_proxy`：无 body 的 `REQMOD` 决策，命中后再做 `RESPMOD`。
+3. `forward` profile 接到 `http_proxy`。查找和回写与 CDN 相同，不调用 ICAP。
 4. 同一套 `forward` 逻辑接到 `inspect/http` 的 HTTP/1 和 HTTP/2。
 
 第一版缓存的响应：
@@ -39,7 +41,7 @@
 - `Content-Encoding` 缺失或为 `identity`。
 - `Vary` 缺失，或 `Vary` 只有 `Accept-Encoding`。
 - 完整 body，长度不超过 `max_object_size`。
-- 写入的是源站原始响应。`RESPMOD` 改写过 body 时不写入。
+- 写入和读出的都是源站原始响应。这一次交换不调用 ICAP。
 
 后续再做：Range / `206`、按客户端 `If-None-Match` 回 `304`、多 `Vary` 维、gzip 变体、启发式新鲜度、多进程共享索引、`CONNECT` 隧道。
 
@@ -165,7 +167,7 @@ v1
 - `Vary` 缺失，或去掉空白后等于 `accept-encoding`（大小写不敏感）。出现 `*` 或其他字段名则不写入。
 - `Content-Encoding` 缺失或为 `identity`。
 - body 已完整读完，且 `0 < body_len <= max_object_size`。`301` / `308` / `404` / `410` 允许空 body。
-- 这次没有 `RESPMOD`，或 `RESPMOD` 的结束状态是 `OriginalTransferred`。`AdaptedTransferred` 不写入。拦截页不写入。
+- 响应来自源站，不是 ICAP 拦截页，也不是代理本地生成的错误页。
 
 `HEAD` 未命中时照常回源，不创建条目。
 
@@ -261,27 +263,28 @@ abort_fill(key)
 
 ## 插入点
 
-查找成功并且决定用缓存回复时，函数直接写客户端并返回。不调用 `get_prepared_alive_connection`、`checkout_or_connect`、`make_new_connection`。MITM 里源站 IO 已经在手上，命中路径不读 `ups_r`、不写 `ups_w`。
+查找成功并且决定用缓存回复时，函数直接写客户端并返回。不调用 `get_prepared_alive_connection`、`checkout_or_connect`、`make_new_connection`，也不取 ICAP 连接。MITM 里源站 IO 已经在手上，命中路径不读 `ups_r`、不写 `ups_w`。
+
+缓存接收的回源同样不进入 ICAP：条件 GET 和未命中填充都直接连源站。请求被排除时才回到今天的路径，包括该任务抽样到的 `REQMOD` / `RESPMOD`。
 
 ### http_proxy
 
-`HttpForwardTask::run_forward`。ACL、用户信号量和 `audit_task` 都已经确定，下一行目前是 `get_prepared_alive_connection`。
+`HttpForwardTask::run_forward`。ACL 和用户信号量已经确定，下一行目前是 `get_prepared_alive_connection`。这一步不看 `audit_task`。
 
-1. 请求有 body、或方法不是 GET/HEAD：保持现状。
-2. `cache_profile == forward` 且这次 `audit_task` 有 `REQMOD`：先做无 body 的 REQMOD 决策。拦截响应按今天的 `HttpErrResponse` 回给客户端。改写了 URI 或 Host 时，用改写后的值组键。
-3. `lookup`。
-4. 新鲜命中：写响应。需要审计时，把缓存 body 送进现有 `RESPMOD`，再写客户端。
-5. 过期：不取空闲源站连接之前的逻辑不变，但发出的是条件 GET。完成后再 `admit`。
-6. 未命中：现有连接和转发。响应可缓存时 `admit`。
+1. 请求有 body、或方法不是 GET/HEAD：保持现状，该审计仍审计。
+2. `lookup`。
+3. 新鲜命中：把缓存里的源站响应写给客户端。
+4. 过期：向源站发条件 GET，不经过 ICAP。完成后再 `admit`。
+5. 未命中：现有的源站连接和转发，但这次任务不调用 ICAP。响应可缓存时 `admit`。
 
 ### http_guard / http_expose 的 HTTP/1
 
 `run_forward` 里，站点限速和并发检查之后、`prepare_upstream` 之前。
 
-1. 站点缓存未开启，或请求被排除：保持现状。
-2. `lookup`。CDN 命中不调用 `REQMOD` 和 `RESPMOD`。
-3. 新鲜命中或处于 `swr` 窗口：写客户端。`swr` 另起一个任务做条件 GET，不占用这条客户端连接。
-4. 未命中或需要同步再验证：现有的 `prepare_upstream` 和转发。填充只记录源站原始 body。
+1. 站点缓存未开启，或请求被排除：保持现状。`http_guard` 上被排除的请求仍按今天的规则进 ICAP。
+2. `lookup`。
+3. 新鲜命中或处于 `swr` 窗口：写客户端。`swr` 另起一个任务做条件 GET，不占用这条客户端连接，也不进 ICAP。
+4. 未命中或需要同步再验证：现有的 `prepare_upstream` 和转发，跳过 ICAP。填充记录源站原始 body。
 
 ### http_guard 的 HTTP/2
 
@@ -297,22 +300,6 @@ abort_fill(key)
 
 `inspect/http/v2/forward/mod.rs` 的 `forward`，在 `do_forward` 调用 `h2s.ready()` 之前返回命中结果。源站 H2 连接可以继续留给同连接的其他流。这个流不向源站发送 HEADERS。
 
-## 无 body 的 REQMOD
-
-只在 `forward` profile、这次任务确实要审计、并且请求没有 body 时使用。
-
-在 `vey-icap-client` 增加与 `xfer` 并列的决策接口。它从现有连接池取一条 ICAP 连接，发送 `REQMOD`，封装为 `req-hdr` 加 `null-body`，读完 ICAP 响应后把连接还回池里。不接受源站 writer。
-
-返回三种结果，对应今天 `xfer` 已经产生的结束状态：
-
-- 未改写。用客户端原始 URI 组键。
-- 改写了请求头。用改写后的 method、URI、Host 组键，未命中时现有转发使用改写后的请求。
-- 封装了 HTTP 响应。按今天的拦截页路径写给客户端，`should_close` 保持现状。不查缓存。
-
-ICAP 连接失败时遵循该服务现有的 `bypass`：bypass 则当作未改写并继续查缓存；否则任务失败，与今天 `InternalAdapterError` 相同。
-
-有 body 的请求第一版不查缓存，因此不需要在 body 传完之前做 REQMOD。SMTP / IMAP 不调用这个接口。
-
 ## 命中时写回客户端
 
 命中响应保持客户端原来的 keepalive，不把 `should_close` 设为 true。
@@ -322,31 +309,20 @@ ICAP 连接失败时遵循该服务现有的 `bypass`：bypass 则当作未改�
 - `Age`：`current_age` 的秒数。
 - 本 hop 本来就会追加的 `Via`。
 - `Content-Length`：`body_len`。不使用 `Transfer-Encoding: chunked`。
-- H2 要去掉 connection-specific 头，沿用 `HttpAdapterErrorResponse::to_h2_headers` 那套过滤。
+- H2 去掉 connection-specific 头，与现有 H2 回源响应写头的过滤相同。
 
-`HEAD` 命中只写头，不写 body。
-
-`forward` 且这次 `audit_task` 有 `RESPMOD` 时，用缓存 body 构造一个 `AsyncBufRead`，调用现有 respmod `xfer`。结束状态：
-
-- `OriginalTransferred`：客户端收到的就是缓存 body。
-- `AdaptedTransferred`：客户端收到改写后的响应。索引仍保留源站原文，下次命中再扫。
-- ICAP 失败：与今天源站响应上的 `RESPMOD` 失败相同，该 bypass 就 bypass。不删除索引条目。
-
-`audit_task` 为 false 时，命中直接回原文。这与今天抽样未选中的请求不进 ICAP 一致。
-
-CDN 命中不进入 `REQMOD` / `RESPMOD`。
+`HEAD` 命中只写头，不写 body。两个 profile 的命中都不进入 `REQMOD` / `RESPMOD`。
 
 ## 填充
 
 同一个规范键同时只有一个 leader。后来的请求是 follower，最多等待 `fill_wait_timeout`。
 
-1. leader 走现有回源。读响应头时先判断资格。不合格就发布 `Drop`，follower 各自回源。不合格响应不合并 body。
-2. 资格通过后，解码后的 body 一边交给客户端（以及可选的 `RESPMOD`），一边写入 `{spool_dir}/tmp/{uuid}`，同时计算 SHA-256。tee 点在 `HttpBodyReader` 解码之后，不保存 chunked 帧。
-3. `RESPMOD` 若改写 body，leader 仍把原文写入临时文件，但结束时删除临时文件并发布 `Drop`。follower 已在等待的，改为各自回源。
-4. body 超过 `max_object_size`：停止写入临时文件，客户端继续收完。发布 `Drop`。
-5. 客户端中途断开：若仍有 follower，leader 继续把源站 body 读进临时文件；若没有 follower，停止读取，不上传。
-6. 完整且仍合格：`PutObject` 或分片上传。S3 返回成功且元数据里的 sha256 与本地一致，才发布 `Hit`。然后按热层规则保留或删除临时文件。
-7. follower 收到 `Hit` 后按命中路径写自己的客户端，包括自己的 `RESPMOD` 抽样。等待超时则自己回源，并且不再写入索引。
+1. leader 直接回源，不取 ICAP 连接。读响应头时先判断资格。不合格就发布 `Drop`，follower 各自回源。不合格响应不合并 body。
+2. 资格通过后，解码后的 body 一边交给客户端，一边写入 `{spool_dir}/tmp/{uuid}`，同时计算 SHA-256。tee 点在 `HttpBodyReader` 解码之后，不保存 chunked 帧。客户端看到的字节与即将写入的字节相同。
+3. body 超过 `max_object_size`：停止写入临时文件，客户端继续收完。发布 `Drop`。
+4. 客户端中途断开：若仍有 follower，leader 继续把源站 body 读进临时文件；若没有 follower，停止读取，不上传。
+5. 完整且仍合格：`PutObject` 或分片上传。S3 返回成功且元数据里的 sha256 与本地一致，才发布 `Hit`。然后按热层规则保留或删除临时文件。
+6. follower 收到 `Hit` 后按命中路径写自己的客户端。等待超时则自己回源，并且不再写入索引。这次回源同样不进 ICAP。
 
 单进程内的 singleflight 用 `watch` 通道按键挂起。leader 任务结束时一定要 `abort_fill`，避免键永久占着。
 
@@ -426,7 +402,8 @@ S3 超时或错误不转换成 `ServerTaskError`，除非回源本身失败。�
 - S3 GET 超时后退回回源，客户端仍收到源站响应。
 - 同一键的并发未命中只有一个源站请求，follower 在 leader 上传成功后命中。
 - 命中响应保持客户端 keepalive。连续两个 GET 走同一条客户端连接，第二条为 hit。
+- 配了 auditor 时，可缓存 GET 的未命中和命中都不产生 ICAP 连接。同一条连接上的 `POST` 仍进入 `REQMOD` / `RESPMOD`。
 
-第三期再加：无 body `REQMOD` 改写 Host 后按新 URL 命中；`REQMOD` 返回拦截页时不查缓存；命中后的 `RESPMOD` 改写只影响这一次客户端响应，下一次命中仍把原文送进 `RESPMOD`。
+第三期再加：正向代理上的可缓存 GET 同样不产生 ICAP 连接。
 
-第四期再加：MITM 命中时源站 TLS 连接上没有新的 HTTP 请求字节。
+第四期再加：MITM 命中时源站 TLS 连接上没有新的 HTTP 请求字节，也没有 ICAP 连接。
