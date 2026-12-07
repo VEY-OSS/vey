@@ -1,6 +1,6 @@
 # HTTP 缓存
 
-本文档描述 `vey-proxy` 进程内的 HTTP 对象缓存。存储协议用 S3。
+本文档描述 `vey-proxy` 进程内的 HTTP 对象缓存。对象存储走 S3 协议：客户端按配置的 `endpoint` 访问内部的兼容实现。地址、bucket 和端口都由部署填写，不默认任何公网对象存储。
 
 缓存自己处理的请求和响应不进入 ICAP。新鲜命中、`swr` 过期命中、未命中后的回源、条件再验证，都不调用 `REQMOD` 或 `RESPMOD`。写入缓存的是源站原始响应，读出来也原样回给客户端。只有缓存不接收的请求才走现有转发，该任务本来要审计时仍进 ICAP。
 
@@ -54,7 +54,7 @@ cache:
   - name: edge
     store:
       type: s3
-      endpoint: https://s3.example.net
+      endpoint: http://obj.internal:9000
       region: us-east-1
       bucket: vey-cache
       prefix: v1
@@ -73,7 +73,16 @@ cache:
     snapshot_interval: 60s
 ```
 
-`force_path_style` 默认 `true`，这样 MinIO 和 AWS 都能用。`secret_access_key` 的文件权限由部署保证。`s3_timeout` 同时用于 GET、PUT 和 DELETE 的单次调用。
+`endpoint` 必填，包含 scheme、主机和端口。对象 URL 用 path-style：`{endpoint}/{bucket}/{key}`。`force_path_style` 默认 `true`。`region` 只作为签名字符串里的区域名，默认 `us-east-1`，不拿它去做服务发现。认证用配置里的静态 access key，按 Signature Version 4 签名。`secret_access_key` 的文件权限由部署保证。`s3_timeout` 同时用于 GET、PUT 和 DELETE 的单次调用。
+
+用到的协议操作只有这些：
+
+- `PutObject`
+- `CreateMultipartUpload`、`UploadPart`、`CompleteMultipartUpload`、`AbortMultipartUpload`
+- `GetObject`
+- `DeleteObject`
+
+分片大小 8 MiB。小于等于 8 MiB 的 body 走 `PutObject`。用户元数据用 `x-amz-meta-sha256` 和 `x-amz-meta-status`。不使用虚拟主机风格的默认域名、列表 bucket、对象 ACL、存储类型或服务端加密参数。
 
 server 用名字引用 cache，并声明 profile：
 
@@ -240,7 +249,7 @@ S3 对象：
 - `x-amz-meta-sha256`：body 的十六进制 SHA-256
 - `x-amz-meta-status`：状态码
 
-body 小于等于 8 MiB 时 `PutObject`。更大时分片上传，分片大小 8 MiB。替换是对同一个 key 再 PUT。删除是 `DeleteObject`。
+替换是对同一个 key 再 PUT。删除是 `DeleteObject`。这两次调用都发往配置的 `endpoint`。
 
 热文件路径：`{spool_dir}/hot/{sha256[0..2]}/{sha256}`。填充用的临时文件：`{spool_dir}/tmp/{uuid}`。`body_len <= hot_admit_max_object` 时，上传成功后把临时文件 `rename` 成热文件，并受 `hot_max_size` 的字节 LRU 约束。更大的对象上传完就删临时文件，命中时从 S3 流式读取。
 
@@ -390,7 +399,7 @@ S3 超时或错误不转换成 `ServerTaskError`，除非回源本身失败。�
 
 ## 测试
 
-第一期用本地 S3（path-style）覆盖：
+第一期对一个本机的 S3 协议端点（path-style）覆盖：
 
 - 两次 GET 同一 URL，第二次 `cache_status=hit`，且没有新的源站连接。
 - `http_expose` 与 `http_guard` 使用同一 site id 时共用条目。
