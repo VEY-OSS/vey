@@ -222,7 +222,7 @@ workflows:
             parameters:
               class:
                 - large
-                - arm.medium
+                - arm.large
               image:
                 - debian:trixie
                 - debian:bookworm
@@ -236,7 +236,7 @@ workflows:
             parameters:
               class:
                 - large
-                - arm.medium
+                - arm.large
               image:
                 - rockylinux/rockylinux:10
                 - rockylinux/rockylinux:9
@@ -247,7 +247,7 @@ workflows:
             parameters:
               class:
                 - large
-                - arm.medium
+                - arm.large
               image:
                 - opensuse/leap:16.0
                 - opensuse/leap:16.1
