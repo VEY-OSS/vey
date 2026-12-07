@@ -3526,7 +3526,7 @@ dependencies = [
 
 [[package]]
 name = "vey-proxy"
-version = "1.14.4"
+version = "1.14.5"
 dependencies = [
  "ahash",
  "anyhow",
