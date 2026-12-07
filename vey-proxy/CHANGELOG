@@ -2,6 +2,21 @@ CHANGELOG
 
 Release notes for `vey-proxy`, ordered from newest to oldest.
 
+v1.14.5:
+ - BUG FIX: a blocked UDP session stops even while packets are flowing
+ - BUG FIX: a CONNECT-UDP datagram larger than the limit reports that datagram's length
+ - BUG FIX: a foreign client-address bind sets ``SO_REUSEADDR`` and ``SO_REUSEPORT``
+ - BUG FIX: Happy Eyeballs interleaves the other address family from the attempt end, and does not reuse a bind chosen for the other address family
+ - BUG FIX: a malformed route query response is rejected as soon as its id is known
+ - BUG FIX: a publish of dynamic users or ``proxy_float`` peers is not replaced by an older refresh still in flight
+ - BUG FIX: a rejected IMAP literal is discarded before the next command
+ - BUG FIX: an HTTP forward through ``proxy_http`` or ``proxy_https`` sends the proxy user id when ``pass_proxy_userid`` is set
+ - BUG FIX: an ICAP OPTIONS ``Preview`` larger than ``max_preview_size`` (default 64KiB) is reduced to that limit instead of being allocated up front
+ - BUG FIX: an ICAP REQMOD or RESPMOD response header read stops after ``response_header_timeout`` (default 15s)
+ - BUG FIX: an SMTP interception reads a BDAT chunk after the command line
+ - BUG FIX: an SNI proxy HTTP header line that arrives in pieces is parsed instead of panicking
+ - BUG FIX: reloading a UDP server applies the new configuration, including a relaxed ACL
+
 v1.14.4:
  - BUG FIX: ``--panic-quit`` in monitored mode still shuts the process down after notifying the parent
  - BUG FIX: a blended runtime applies its default thread count only when none is set
