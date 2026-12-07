@@ -8,6 +8,14 @@ use cfg_if::cfg_if;
 
 const PROVIDER_NAME: Option<&str> = option_env!("VEY_RUSTLS_PROVIDER");
 
+#[cfg(feature = "rustls-ring")]
+#[expect(deprecated)]
+fn ring_default_provider() -> rustls::crypto::CryptoProvider {
+    // ring has no post-quantum key exchange, so rustls deprecates this
+    // provider. It is still the one selected by the rustls-ring feature.
+    rustls::crypto::ring::default_provider()
+}
+
 pub fn install_default() -> anyhow::Result<()> {
     // TODO use cfg_select
 
@@ -17,7 +25,7 @@ pub fn install_default() -> anyhow::Result<()> {
                 .install_default()
                 .map_err(|e| anyhow!("failed to install aws-lc provider: {e:?}"))
         } else if #[cfg(feature = "rustls-ring")] {
-            rustls::crypto::ring::default_provider()
+            ring_default_provider()
                 .install_default()
                 .map_err(|e| anyhow!("failed to install ring provider: {e:?}"))
         } else {

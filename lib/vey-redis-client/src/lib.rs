@@ -250,9 +250,12 @@ mod tests {
 
     use super::*;
 
+    #[expect(deprecated)]
     fn init_test_rustls_provider() {
         static INIT: Once = Once::new();
         INIT.call_once(|| {
+            // ring has no post-quantum key exchange, so rustls deprecates this
+            // provider. Tests still install it directly.
             rustls::crypto::ring::default_provider()
                 .install_default()
                 .expect("test rustls ring provider should install once");
