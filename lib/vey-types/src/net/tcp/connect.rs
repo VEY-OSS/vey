@@ -107,17 +107,29 @@ impl HappyEyeballsConfig {
             delay.clamp(Duration::from_millis(100), Duration::from_secs(2))
     }
 
+    /// Interleave `new` into `ips` from the end that `pop()` tries next.
+    ///
+    /// The next `first_address_family_count - tried` addresses of `ips` stay next,
+    /// then addresses from `new` alternate with what remains.
     pub fn merge_list<T>(&self, tried: usize, ips: &mut Vec<T>, new: Vec<T>) {
-        let mut id = self.first_address_family_count.saturating_sub(tried);
+        // After reversing, index 0 is the next address `pop()` would return.
+        ips.reverse();
+        let gap = self
+            .first_address_family_count
+            .saturating_sub(tried)
+            .min(ips.len());
+        ips.reserve(new.len());
+        let mut insert_at = gap;
         for ip in new {
-            if id < ips.len() {
-                ips.insert(id, ip);
-                id += 2;
+            if insert_at < ips.len() {
+                ips.insert(insert_at, ip);
+                insert_at += 2;
             } else {
                 ips.push(ip);
-                id += 1;
+                insert_at += 1;
             }
         }
+        ips.reverse();
     }
 }
 
@@ -155,5 +167,16 @@ mod tests {
         // Simulate a zero timeout that should not clamp us down to immediate failure.
         config.limit_to(&other);
         assert_eq!(config.each_timeout(), Duration::from_secs(10));
+    }
+
+    #[test]
+    fn merge_list_interleaves_the_other_family_at_the_pop_end() {
+        let mut ips = vec![2, 1];
+        HappyEyeballsConfig::default().merge_list(0, &mut ips, vec![3, 4]);
+        assert_eq!(ips, vec![4, 2, 3, 1]);
+        assert_eq!(ips.pop(), Some(1));
+        assert_eq!(ips.pop(), Some(3));
+        assert_eq!(ips.pop(), Some(2));
+        assert_eq!(ips.pop(), Some(4));
     }
 }

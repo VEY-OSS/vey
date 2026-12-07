@@ -91,6 +91,10 @@ impl DirectFixedEscaper {
         let (_, action) = self.egress_net_filter.check(peer_ip);
         self.handle_tcp_target_ip_acl_action(action, task_notes)?;
 
+        if egress_notes.bind.family_conflicts(peer_ip) {
+            egress_notes.bind = BindAddr::None;
+        }
+
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         let mut misc_opts = *connect_config.misc_opts.as_ref();
         #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
