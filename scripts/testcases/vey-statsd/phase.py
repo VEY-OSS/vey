@@ -99,13 +99,13 @@ def http_post(url, payload, headers):
 
 
 def vm_export(matchers):
-    """Flush VictoriaMetrics, then export the given series selectors."""
-    try:
-        urllib.request.urlopen(
-            "http://127.0.0.1:8428/internal/force_flush", timeout=5
-        ).read()
-    except urllib.error.URLError:
-        pass
+    """Flush VictoriaMetrics, then export the given series selectors.
+
+    The flush must be a POST. Since VictoriaMetrics 1.158, GET is rejected and
+    the in-memory buffer stays unsearchable for longer than one 5s emit
+    interval, so the follow-up sample restarts the counter sum.
+    """
+    http_post("http://127.0.0.1:8428/internal/force_flush", b"", {})
     pairs = [("start", str(int(time.time()) - 3600))]
     for matcher in matchers:
         pairs.append(("match[]", matcher))
