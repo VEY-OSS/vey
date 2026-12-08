@@ -45,6 +45,7 @@ webpki-roots = { version = "1.0", optional = true }
 rustls-native-certs = { version = "0.8", optional = true }
 openssl = { workspace = true, optional = true }
 openssl-sys = { workspace = true, optional = true }
+vey-openssl = { workspace = true, optional = true }
 lru = { workspace = true, optional = true }
 bytes = { workspace = true, optional = true }
 http = { workspace = true, optional = true }
@@ -68,8 +69,11 @@ rustls = ["dep:rustls", "dep:rustls-pki-types", "dep:webpki-roots", "dep:rustls-
 rustls-ring = ["rustls", "rustls/ring", "quinn?/rustls-ring"]
 rustls-aws-lc = ["rustls", "rustls/aws-lc-rs", "quinn?/rustls-aws-lc-rs"]
 rustls-aws-lc-fips = ["rustls", "rustls/fips", "quinn?/rustls-aws-lc-rs-fips"]
-openssl = ["dep:openssl", "dep:openssl-sys", "dep:lru", "dep:bytes", "dep:ahash", "dep:brotli-decompressor"]
+openssl = ["dep:openssl", "dep:openssl-sys", "dep:vey-openssl", "dep:lru", "dep:bytes", "dep:ahash", "dep:brotli-decompressor"]
 acl-rule = ["resolve", "dep:ahash", "dep:ip_network", "dep:ip_network_table", "dep:regex", "dep:radix_trie"]
 http = ["dep:http", "dep:bytes", "dep:base64"]
 route = ["resolve", "dep:ahash", "dep:radix_trie", "dep:indexmap"]
 async-log = ["dep:kanal", "dep:slog"]
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt", "io-util", "net"] }

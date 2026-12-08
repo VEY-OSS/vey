@@ -18,6 +18,8 @@ use openssl::x509::X509;
 use openssl::x509::store::X509StoreBuilder;
 use smallvec::SmallVec;
 
+use vey_openssl::{PrivateKeyProvider, SslContextPrivateKeyExt};
+
 use super::{OpensslCertificatePair, OpensslTlcpCertificatePair};
 use crate::net::{AlpnProtocol, RollingTicketer};
 
@@ -130,15 +132,38 @@ impl OpensslServerConfigBuilder {
         self.accept_timeout = timeout;
     }
 
+    pub fn has_external_private_key(&self) -> bool {
+        self.cert_pairs.iter().any(|p| p.is_external_private_key())
+    }
+
+    fn apply_private_key_provider(
+        &self,
+        ssl_builder: &mut SslAcceptorBuilder,
+        private_key_provider: Option<Arc<dyn PrivateKeyProvider>>,
+    ) -> anyhow::Result<()> {
+        if let Some(provider) = private_key_provider {
+            ssl_builder
+                .set_private_key_provider(provider)
+                .map_err(|e| anyhow!("failed to set private key provider: {e}"))?;
+        } else if self.has_external_private_key() {
+            return Err(anyhow!(
+                "external private key configured without a PrivateKeyProvider"
+            ));
+        }
+        Ok(())
+    }
+
     #[cfg(not(tongsuo))]
     fn build_tls_acceptor(
         &self,
         id_ctx: &mut OpensslSessionIdContext,
+        private_key_provider: Option<Arc<dyn PrivateKeyProvider>>,
     ) -> anyhow::Result<SslAcceptorBuilder> {
         use openssl::ssl::SslMethod;
 
         let mut ssl_builder = SslAcceptor::mozilla_intermediate_v6(SslMethod::tls_server())
             .map_err(|e| anyhow!("failed to build ssl context: {e}"))?;
+        self.apply_private_key_provider(&mut ssl_builder, private_key_provider)?;
 
         for (i, pair) in self.cert_pairs.iter().enumerate() {
             pair.add_to_server_ssl_context(&mut ssl_builder, id_ctx)
@@ -152,9 +177,11 @@ impl OpensslServerConfigBuilder {
     fn build_tls_acceptor(
         &self,
         id_ctx: &mut OpensslSessionIdContext,
+        private_key_provider: Option<Arc<dyn PrivateKeyProvider>>,
     ) -> anyhow::Result<SslAcceptorBuilder> {
         let mut ssl_builder =
             SslAcceptor::tongsuo_tls().map_err(|e| anyhow!("failed to build ssl context: {e}"))?;
+        self.apply_private_key_provider(&mut ssl_builder, private_key_provider)?;
 
         for (i, pair) in self.cert_pairs.iter().enumerate() {
             pair.add_to_server_ssl_context(&mut ssl_builder, id_ctx)
@@ -187,9 +214,10 @@ impl OpensslServerConfigBuilder {
     fn build_acceptor(
         &self,
         id_ctx: &mut OpensslSessionIdContext,
+        private_key_provider: Option<Arc<dyn PrivateKeyProvider>>,
     ) -> anyhow::Result<SslAcceptorBuilder> {
         if self.tlcp_cert_pairs.is_empty() {
-            return self.build_tls_acceptor(id_ctx);
+            return self.build_tls_acceptor(id_ctx, private_key_provider);
         }
 
         if self.cert_pairs.is_empty() {
@@ -200,6 +228,7 @@ impl OpensslServerConfigBuilder {
             SslAcceptor::tongsuo_auto().map_err(|e| anyhow!("failed to build ssl context: {e}"))?;
         // The same context can negotiate NTLS. TLS 1.0/1.1 are already disabled.
         ssl_builder.set_options(SslOptions::DONT_INSERT_EMPTY_FRAGMENTS);
+        self.apply_private_key_provider(&mut ssl_builder, private_key_provider)?;
 
         for (i, pair) in self.tlcp_cert_pairs.iter().enumerate() {
             pair.add_to_server_ssl_context(&mut ssl_builder, id_ctx)
@@ -217,14 +246,16 @@ impl OpensslServerConfigBuilder {
     fn build_acceptor(
         &self,
         id_ctx: &mut OpensslSessionIdContext,
+        private_key_provider: Option<Arc<dyn PrivateKeyProvider>>,
     ) -> anyhow::Result<SslAcceptorBuilder> {
-        self.build_tls_acceptor(id_ctx)
+        self.build_tls_acceptor(id_ctx, private_key_provider)
     }
 
-    pub fn build_with_alpn_protocols(
+    pub fn build_with_private_key_provider(
         &self,
         alpn_protocols: Option<Vec<AlpnProtocol>>,
         ticketer: Option<Arc<RollingTicketer<OpensslTicketKey>>>,
+        private_key_provider: Option<Arc<dyn PrivateKeyProvider>>,
     ) -> anyhow::Result<OpensslServerConfig> {
         let mut id_ctx = OpensslSessionIdContext::new()
             .map_err(|e| anyhow!("failed to create session id context builder: {e}"))?;
@@ -234,7 +265,7 @@ impl OpensslServerConfigBuilder {
                 .map_err(|e| anyhow!("failed to add session id context text: {e}"))?;
         }
 
-        let mut ssl_builder = self.build_acceptor(&mut id_ctx)?;
+        let mut ssl_builder = self.build_acceptor(&mut id_ctx, private_key_provider)?;
 
         if self.no_session_cache {
             ssl_builder.set_session_cache_mode(SslSessionCacheMode::OFF);
@@ -313,6 +344,15 @@ impl OpensslServerConfigBuilder {
             ssl_context: ssl_acceptor.into_context(),
             accept_timeout: self.accept_timeout,
         })
+    }
+
+    #[inline]
+    pub fn build_with_alpn_protocols(
+        &self,
+        alpn_protocols: Option<Vec<AlpnProtocol>>,
+        ticketer: Option<Arc<RollingTicketer<OpensslTicketKey>>>,
+    ) -> anyhow::Result<OpensslServerConfig> {
+        self.build_with_private_key_provider(alpn_protocols, ticketer, None)
     }
 
     #[inline]
@@ -468,5 +508,182 @@ mod tests {
     fn openssl_server_alpn_selects_h2_when_client_offers_h2() {
         let selected = handshake_alpn(Some(vec![AlpnProtocol::Http2, AlpnProtocol::Http11]));
         assert_eq!(selected.as_deref(), Some(&b"h2"[..]));
+    }
+
+    #[test]
+    fn external_private_key_without_provider_returns_error() {
+        let pkey = PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
+        let mut name = X509NameBuilder::new().unwrap();
+        name.append_entry_by_text("CN", "localhost").unwrap();
+        let name = name.build();
+        let mut cert = X509::builder().unwrap();
+        cert.set_version(2).unwrap();
+        cert.set_subject_name(&name).unwrap();
+        cert.set_issuer_name(&name).unwrap();
+        cert.set_pubkey(&pkey).unwrap();
+        cert.set_not_before(Asn1Time::days_from_now(0).unwrap().as_ref())
+            .unwrap();
+        cert.set_not_after(Asn1Time::days_from_now(1).unwrap().as_ref())
+            .unwrap();
+        cert.sign(&pkey, MessageDigest::sha256()).unwrap();
+
+        let mut pair = OpensslCertificatePair::default();
+        pair.set_certificates(vec![cert.build()]).unwrap();
+        pair.enable_external_private_key().unwrap();
+
+        let mut builder = OpensslServerConfigBuilder::empty();
+        builder.push_cert_pair(pair).unwrap();
+        assert!(builder.has_external_private_key());
+        assert!(builder.build().is_err());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn external_private_key_provider_completes_tls_handshake_with_alpn() {
+        use std::io;
+        use std::task::{Context, Poll};
+
+        use openssl::md::Md;
+        use openssl::nid::Nid;
+        use openssl::pkey::Private;
+        use openssl::pkey_ctx::PkeyCtx;
+        use openssl::rsa::Padding;
+        use openssl::sign::RsaPssSaltlen;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        use vey_openssl::{
+            DecryptRequest, PrivateKeyId, PrivateKeyOperation, SignHash, SignRequest,
+            SslAcceptor as VeySslAcceptor, SslConnector as VeySslConnector,
+        };
+
+        struct SingleReadyOp(Option<Vec<u8>>);
+
+        impl PrivateKeyOperation for SingleReadyOp {
+            fn poll_complete(
+                &mut self,
+                _cx: &mut Context<'_>,
+                out: &mut [u8],
+            ) -> Poll<io::Result<usize>> {
+                let bytes = self.0.take().unwrap();
+                out[..bytes.len()].copy_from_slice(&bytes);
+                Poll::Ready(Ok(bytes.len()))
+            }
+        }
+
+        struct LocalProvider {
+            expected_id: PrivateKeyId,
+            key: PKey<Private>,
+        }
+
+        impl PrivateKeyProvider for LocalProvider {
+            fn start_sign(
+                &self,
+                key_id: &PrivateKeyId,
+                req: SignRequest<'_>,
+            ) -> io::Result<Box<dyn PrivateKeyOperation>> {
+                assert_eq!(key_id, &self.expected_id);
+                let (hash, digest, padding) = match req {
+                    SignRequest::RsaPss { hash, digest } => (hash, digest, Padding::PKCS1_PSS),
+                    SignRequest::RsaPkcs1 { hash, digest } => (hash, digest, Padding::PKCS1),
+                    _ => return Err(io::Error::new(io::ErrorKind::Unsupported, "unexpected")),
+                };
+                let nid = match hash {
+                    SignHash::Sha256 => Nid::SHA256,
+                    SignHash::Sha384 => Nid::SHA384,
+                    SignHash::Sha512 => Nid::SHA512,
+                    _ => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::Unsupported,
+                            "unexpected hash",
+                        ));
+                    }
+                };
+                let mut ctx = PkeyCtx::new(&self.key).map_err(io::Error::other)?;
+                ctx.sign_init().map_err(io::Error::other)?;
+                ctx.set_signature_md(Md::from_nid(nid).unwrap())
+                    .map_err(io::Error::other)?;
+                ctx.set_rsa_padding(padding).map_err(io::Error::other)?;
+                if padding == Padding::PKCS1_PSS {
+                    ctx.set_rsa_pss_saltlen(RsaPssSaltlen::DIGEST_LENGTH)
+                        .map_err(io::Error::other)?;
+                }
+                let mut out = vec![0u8; self.key.size()];
+                let len = ctx.sign(digest, Some(&mut out)).map_err(io::Error::other)?;
+                out.truncate(len);
+                Ok(Box::new(SingleReadyOp(Some(out))))
+            }
+
+            fn start_decrypt(
+                &self,
+                _key_id: &PrivateKeyId,
+                _req: DecryptRequest<'_>,
+            ) -> io::Result<Box<dyn PrivateKeyOperation>> {
+                Err(io::Error::new(io::ErrorKind::Unsupported, "not expected"))
+            }
+        }
+
+        let pkey = PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
+        let mut name = X509NameBuilder::new().unwrap();
+        name.append_entry_by_text("CN", "localhost").unwrap();
+        let name = name.build();
+        let mut cert = X509::builder().unwrap();
+        cert.set_version(2).unwrap();
+        cert.set_subject_name(&name).unwrap();
+        cert.set_issuer_name(&name).unwrap();
+        cert.set_pubkey(&pkey).unwrap();
+        cert.set_not_before(Asn1Time::days_from_now(0).unwrap().as_ref())
+            .unwrap();
+        cert.set_not_after(Asn1Time::days_from_now(1).unwrap().as_ref())
+            .unwrap();
+        cert.sign(&pkey, MessageDigest::sha256()).unwrap();
+
+        let mut pair = OpensslCertificatePair::default();
+        pair.set_certificates(vec![cert.build()]).unwrap();
+        let key_id = pair.enable_external_private_key().unwrap();
+
+        let mut builder = OpensslServerConfigBuilder::empty();
+        builder.push_cert_pair(pair).unwrap();
+        let provider: Arc<dyn PrivateKeyProvider> = Arc::new(LocalProvider {
+            expected_id: key_id,
+            key: pkey,
+        });
+        let server = builder
+            .build_with_private_key_provider(
+                Some(vec![AlpnProtocol::Http2, AlpnProtocol::Http11]),
+                None,
+                Some(provider),
+            )
+            .unwrap();
+
+        let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+        let server_ssl = Ssl::new(&server.ssl_context).unwrap();
+        let server_acceptor =
+            VeySslAcceptor::new(server_ssl, server_io, server.accept_timeout).unwrap();
+
+        let mut connector = SslConnector::builder(SslMethod::tls_client()).unwrap();
+        connector.set_verify(SslVerifyMode::NONE);
+        connector
+            .set_alpn_protos(AlpnProtocol::Http2.wired_identification_sequence())
+            .unwrap();
+        let client_ssl = connector
+            .build()
+            .configure()
+            .unwrap()
+            .into_ssl("localhost")
+            .unwrap();
+        let client_connector = VeySslConnector::new(client_ssl, client_io).unwrap();
+
+        let server_fut = async move {
+            let mut s = server_acceptor.accept().await.unwrap();
+            assert_eq!(s.ssl().selected_alpn_protocol(), Some(&b"h2"[..]));
+            s.write_all(b"ok").await.unwrap();
+            s.flush().await.unwrap();
+        };
+        let client_fut = async move {
+            let mut c = client_connector.connect().await.unwrap();
+            let mut buf = [0u8; 2];
+            c.read_exact(&mut buf).await.unwrap();
+            assert_eq!(&buf, b"ok");
+        };
+        tokio::join!(server_fut, client_fut);
     }
 }
