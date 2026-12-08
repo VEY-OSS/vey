@@ -1,12 +1,13 @@
 /*
  * SPDX-License-Identifier: Apache-2.0
  * SPDX-FileCopyrightText: 2023-2025 ByteDance and/or its affiliates.
+ * SPDX-FileCopyrightText: 2026 VEY-OSS Developers.
  */
 
 use std::future::poll_fn;
 use std::io;
 use std::pin::Pin;
-use std::task::{Context, Poll};
+use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
 use openssl::error::ErrorStack;
@@ -15,17 +16,30 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::time::Sleep;
 
 use super::{ConvertSslError, SslErrorAction, SslIoWrapper, SslStream};
+use crate::private_key::ExternalKeySlot;
 
-pub struct SslAcceptor<S> {
-    inner: ssl::SslStream<SslIoWrapper<S>>,
+pub struct SslAcceptor<S: AsyncRead + AsyncWrite + Unpin> {
+    inner: Option<ssl::SslStream<SslIoWrapper<S>>>,
+    external_key: ExternalKeySlot,
     sleep_future: Pin<Box<Sleep>>,
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> Drop for SslAcceptor<S> {
+    fn drop(&mut self) {
+        #[cfg(ossl300)]
+        self.abort_paused_external_key(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "ssl acceptor dropped",
+        ));
+    }
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> SslAcceptor<S> {
     pub fn new(ssl: Ssl, stream: S, timeout: Duration) -> Result<Self, ErrorStack> {
         let sleep_future = tokio::time::sleep(timeout);
         ssl::SslStream::new(ssl, SslIoWrapper::new(stream)).map(|inner| SslAcceptor {
-            inner,
+            inner: Some(inner),
+            external_key: ExternalKeySlot::default(),
             sleep_future: Box::pin(sleep_future),
         })
     }
@@ -37,17 +51,38 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SslAcceptor<S> {
     ) -> Result<Self, ErrorStack> {
         let sleep_future = tokio::time::sleep(timeout);
         Ok(SslAcceptor {
-            inner,
+            inner: Some(inner),
+            external_key: ExternalKeySlot::default(),
             sleep_future: Box::pin(sleep_future),
         })
     }
-}
 
-impl<S: AsyncRead + AsyncWrite + Unpin> SslAcceptor<S> {
+    #[cfg(ossl300)]
+    fn abort_paused_external_key(&mut self, err: io::Error) {
+        if self.external_key.has_paused_job()
+            && self.external_key.is_on_paused_thread()
+            && let Some(inner) = self.inner.as_mut()
+        {
+            self.external_key.abort_paused(err);
+            inner.get_mut().set_noop_waker();
+            let _ = self.external_key.enter_scope(|| inner.accept());
+        }
+    }
+
     pub fn poll_accept(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        #[cfg(ossl300)]
+        if let Err(e) = self.external_key.check_same_thread() {
+            return Poll::Ready(Err(e));
+        }
+
         match Pin::new(&mut self.sleep_future).poll(cx) {
             Poll::Pending => {}
             Poll::Ready(_) => {
+                #[cfg(ossl300)]
+                self.abort_paused_external_key(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "ssl accept timed out",
+                ));
                 return Poll::Ready(Err(io::Error::new(
                     io::ErrorKind::TimedOut,
                     "ssl accept timed out",
@@ -55,21 +90,48 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SslAcceptor<S> {
             }
         }
 
-        self.inner.get_mut().set_cx(cx);
+        loop {
+            if self.external_key.is_running() {
+                ready!(self.external_key.poll_complete(cx));
+            }
 
-        match self.inner.accept() {
-            Ok(_) => Poll::Ready(Ok(())),
-            Err(e) => match e.code() {
-                ErrorCode::WANT_READ | ErrorCode::WANT_WRITE => Poll::Pending,
-                _ => Poll::Ready(Err(e
-                    .into_io_error()
-                    .unwrap_or_else(|e| e.build_io_error(SslErrorAction::Accept)))),
-            },
+            let Some(inner) = self.inner.as_mut() else {
+                return Poll::Ready(Err(io::Error::other("ssl acceptor already completed")));
+            };
+            inner.get_mut().set_cx(cx);
+
+            match self.external_key.enter_scope(|| inner.accept()) {
+                Ok(_) => return Poll::Ready(Ok(())),
+                Err(e) => match e.code() {
+                    ErrorCode::WANT_READ | ErrorCode::WANT_WRITE => return Poll::Pending,
+                    #[cfg(any(boringssl, awslc))]
+                    ErrorCode::WANT_PRIVATE_KEY_OPERATION => {
+                        if self.external_key.is_running() {
+                            continue;
+                        }
+                        return Poll::Pending;
+                    }
+                    #[cfg(ossl300)]
+                    ErrorCode::WANT_ASYNC => {
+                        if self.external_key.is_running() {
+                            continue;
+                        }
+                        return Poll::Ready(Err(io::Error::other(
+                            "openssl async mode requires async-job feature or external private key",
+                        )));
+                    }
+                    _ => {
+                        return Poll::Ready(Err(e
+                            .into_io_error()
+                            .unwrap_or_else(|e| e.build_io_error(SslErrorAction::Accept))));
+                    }
+                },
+            }
         }
     }
 
     pub async fn accept(mut self) -> io::Result<SslStream<S>> {
         poll_fn(|cx| self.poll_accept(cx)).await?;
-        Ok(SslStream::new(self.inner))
+        Ok(SslStream::new(self.inner.take().unwrap()))
     }
 }

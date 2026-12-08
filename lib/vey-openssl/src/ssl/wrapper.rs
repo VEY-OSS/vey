@@ -24,6 +24,12 @@ impl<S> SslIoWrapper<S> {
         self.waker = Some(cx.waker().clone());
     }
 
+    #[cfg(ossl300)]
+    #[inline]
+    pub(crate) fn set_noop_waker(&mut self) {
+        self.waker = Some(Waker::noop().clone());
+    }
+
     #[inline]
     pub(crate) fn get_mut(&mut self) -> &mut S {
         &mut self.io

@@ -14,6 +14,12 @@ mod retry;
 #[cfg(feature = "async-job")]
 pub mod async_job;
 
+pub mod private_key;
+pub use private_key::{
+    DecryptRequest, MlDsaParam, PrivateKeyId, PrivateKeyOperation, PrivateKeyProvider,
+    RsaDecryptPadding, SignHash, SignRequest, SslContextPrivateKeyExt,
+};
+
 mod ssl;
 #[cfg(feature = "async-job")]
 pub use ssl::SslAsyncModeExt;

@@ -20,3 +20,6 @@ atomic-waker = { workspace = true, optional = true }
 [features]
 default = []
 async-job = ["dep:anyhow", "dep:thiserror", "dep:atomic-waker"]
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "io-util", "sync", "rt"] }
