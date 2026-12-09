@@ -112,5 +112,7 @@ unsafe extern "C" {
     pub fn SSL_CTX_set_async_callback_arg(ctx: *mut SSL_CTX, arg: *mut c_void) -> c_int;
     pub fn SSL_set_async_callback(s: *mut SSL, callback: SSL_async_callback_fn) -> c_int;
     pub fn SSL_set_async_callback_arg(s: *mut SSL, arg: *mut c_void) -> c_int;
-    pub fn SSL_get_async_status(s: *mut SSL) -> c_int;
+    // Writes an ASYNC_STATUS_* value to `status` and returns 1.
+    // The return value itself is not the status.
+    pub fn SSL_get_async_status(s: *mut SSL, status: *mut c_int) -> c_int;
 }

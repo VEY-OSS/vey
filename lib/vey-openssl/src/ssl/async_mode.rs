@@ -26,7 +26,9 @@ use crate::retry::RetryLater;
 pub trait SslAsyncModeExt {
     fn is_async(&self) -> bool;
     fn waiting_for_async(&self) -> bool;
-    fn async_status(&self) -> c_int;
+    /// Status from `SSL_get_async_status`. The C call returns 1 and writes the
+    /// `ASYNC_STATUS_*` value through an out pointer; that return code is not the status.
+    fn async_status(&self) -> Result<c_int, ErrorStack>;
     fn set_async_engine_waker(&self, waker: &Arc<AtomicWaker>) -> Result<(), ErrorStack>;
     fn get_changed_fds(&self) -> Result<(Vec<RawFd>, Vec<RawFd>), ErrorStack>;
 }
@@ -40,8 +42,14 @@ impl SslAsyncModeExt for SslRef {
         unsafe { ffi::SSL_waiting_for_async(self.as_ptr()) == 1 }
     }
 
-    fn async_status(&self) -> c_int {
-        unsafe { ffi::SSL_get_async_status(self.as_ptr()) }
+    fn async_status(&self) -> Result<c_int, ErrorStack> {
+        let mut status = 0;
+        let rc = unsafe { ffi::SSL_get_async_status(self.as_ptr(), &mut status) };
+        if rc == 1 {
+            Ok(status)
+        } else {
+            Err(ErrorStack::get())
+        }
     }
 
     fn set_async_engine_waker(&self, waker: &Arc<AtomicWaker>) -> Result<(), ErrorStack> {
@@ -159,7 +167,11 @@ impl AsyncEnginePoller {
     ) -> Poll<io::Result<()>> {
         self.poll_pending = false;
 
-        match ssl.async_status() {
+        let status = match ssl.async_status() {
+            Ok(status) => status,
+            Err(e) => return Poll::Ready(Err(io::Error::other(e))),
+        };
+        match status {
             ffi::ASYNC_STATUS_UNSUPPORTED => self.poll_ready_by_fds(ssl, cx),
             ffi::ASYNC_STATUS_ERR => Poll::Ready(Err(io::Error::other(ErrorStack::get()))),
             ffi::ASYNC_STATUS_OK => {
@@ -224,4 +236,22 @@ pub(crate) fn detach_ssl_for_drain<S>(
     // back to 1 and frees the old `BioMethod`.
     drop(stream);
     Some(drain_stream)
+}
+
+#[cfg(test)]
+mod tests {
+    use openssl::ssl::{Ssl, SslContext, SslMethod};
+
+    use super::*;
+
+    #[test]
+    fn async_status_without_a_job_is_an_error() {
+        let ctx = SslContext::builder(SslMethod::tls_server())
+            .unwrap()
+            .build();
+        let ssl = Ssl::new(&ctx).unwrap();
+        // No ASYNC_WAIT_CTX yet, so the C function returns 0. That code is not
+        // ASYNC_STATUS_UNSUPPORTED.
+        assert!(ssl.async_status().is_err());
+    }
 }
