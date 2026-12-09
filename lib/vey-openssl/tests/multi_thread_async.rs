@@ -403,7 +403,7 @@ fn current_thread_zero_overhead_and_multi_thread_pool_lifecycle() {
     });
     assert_eq!(provider.calls(), 25);
 
-    #[cfg(ossl300)]
+    #[cfg(not(any(libressl, boringssl, awslc)))]
     {
         assert!(is_async_job_pool_initialized());
         let extra_cfg = AsyncJobPoolConfig::new();
@@ -413,7 +413,7 @@ fn current_thread_zero_overhead_and_multi_thread_pool_lifecycle() {
         );
     }
 
-    #[cfg(not(ossl300))]
+    #[cfg(any(libressl, boringssl, awslc))]
     {
         assert!(
             !is_async_job_pool_initialized(),
@@ -488,7 +488,7 @@ fn current_thread_zero_overhead_and_multi_thread_pool_lifecycle() {
 
     // Phase 5: Verify OpensslAsyncTask (including simulated QAT ASYNC_pause_job +
     // async callback wakeup and timeout cleanup) works on a multi-thread runtime.
-    #[cfg(all(feature = "async-job", ossl300))]
+    #[cfg(all(feature = "async-job", not(any(libressl, boringssl, awslc))))]
     {
         use libc::{c_int, c_void};
         use vey_openssl::async_job::{OpensslAsyncOutput, SyncOperation, TokioAsyncOperation};

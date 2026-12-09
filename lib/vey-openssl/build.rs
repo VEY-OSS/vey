@@ -7,6 +7,10 @@
 use std::env;
 
 #[allow(clippy::unusual_byte_groupings)]
+const MIN_OPENSSL_VERSION: u64 = 0x3_05_00_00_0;
+#[allow(clippy::unusual_byte_groupings)]
+const MIN_TONGSUO_VERSION: u64 = 0x8_05_00_00_0;
+
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(libressl)");
     println!("cargo:rustc-check-cfg=cfg(tongsuo)");
@@ -14,13 +18,17 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(awslc)");
     println!("cargo:rustc-check-cfg=cfg(awslc_fips)");
 
-    println!("cargo:rustc-check-cfg=cfg(ossl300)");
-    println!("cargo:rustc-check-cfg=cfg(ossl350)");
-
     if env::var("DEP_OPENSSL_LIBRESSL").is_ok() {
         println!("cargo:rustc-cfg=libressl");
         println!("cargo:rustc-env=VEY_OPENSSL_VARIANT=LibreSSL");
     } else if env::var("DEP_OPENSSL_TONGSUO").is_ok() {
+        if let Ok(version) = env::var("DEP_OPENSSL_TONGSUO_VERSION_NUMBER") {
+            let version = u64::from_str_radix(&version, 16).unwrap();
+            assert!(
+                version >= MIN_TONGSUO_VERSION,
+                "vey-openssl requires Tongsuo >= 8.5.0 (found version 0x{version:x})"
+            );
+        }
         println!("cargo:rustc-cfg=tongsuo");
         println!("cargo:rustc-env=VEY_OPENSSL_VARIANT=Tongsuo");
     } else if env::var("DEP_OPENSSL_BORINGSSL").is_ok() {
@@ -34,18 +42,13 @@ fn main() {
         println!("cargo:rustc-cfg=awslc");
         println!("cargo:rustc-env=VEY_OPENSSL_VARIANT=AWS-LC");
     } else {
+        if let Ok(version) = env::var("DEP_OPENSSL_VERSION_NUMBER") {
+            let version = u64::from_str_radix(&version, 16).unwrap();
+            assert!(
+                version >= MIN_OPENSSL_VERSION,
+                "vey-openssl requires OpenSSL >= 3.5.0 (found version 0x{version:x})"
+            );
+        }
         println!("cargo:rustc-env=VEY_OPENSSL_VARIANT=OpenSSL");
-    }
-
-    if let Ok(version) = env::var("DEP_OPENSSL_VERSION_NUMBER") {
-        // this will require a dependency on openssl-sys crate
-        let version = u64::from_str_radix(&version, 16).unwrap();
-
-        if version >= 0x3_00_00_00_0 {
-            println!("cargo:rustc-cfg=ossl300");
-        }
-        if version >= 0x3_05_00_00_0 {
-            println!("cargo:rustc-cfg=ossl350");
-        }
     }
 }

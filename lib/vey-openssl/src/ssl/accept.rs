@@ -16,21 +16,21 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::time::Sleep;
 
 use super::{ConvertSslError, SslErrorAction, SslIoWrapper, SslStream};
-#[cfg(ossl300)]
+#[cfg(not(any(libressl, boringssl, awslc)))]
 use crate::async_pool::AsyncWorkerHandle;
 use crate::private_key::ExternalKeySlot;
 
 pub struct SslAcceptor<S: AsyncRead + AsyncWrite + Unpin + Send> {
     inner: Option<ssl::SslStream<SslIoWrapper<S>>>,
     external_key: ExternalKeySlot,
-    #[cfg(ossl300)]
+    #[cfg(not(any(libressl, boringssl, awslc)))]
     async_worker: Option<AsyncWorkerHandle>,
     sleep_future: Pin<Box<Sleep>>,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> Drop for SslAcceptor<S> {
     fn drop(&mut self) {
-        #[cfg(ossl300)]
+        #[cfg(not(any(libressl, boringssl, awslc)))]
         self.abort_paused_external_key(io::Error::new(
             io::ErrorKind::Interrupted,
             "ssl acceptor dropped",
@@ -40,13 +40,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Drop for SslAcceptor<S> {
 
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> SslAcceptor<S> {
     pub fn new(ssl: Ssl, stream: S, timeout: Duration) -> Result<Self, ErrorStack> {
-        #[cfg(ossl300)]
+        #[cfg(not(any(libressl, boringssl, awslc)))]
         let async_worker = AsyncWorkerHandle::for_ssl(&ssl);
         let sleep_future = tokio::time::sleep(timeout);
         ssl::SslStream::new(ssl, SslIoWrapper::new(stream)).map(|inner| SslAcceptor {
             inner: Some(inner),
             external_key: ExternalKeySlot::default(),
-            #[cfg(ossl300)]
+            #[cfg(not(any(libressl, boringssl, awslc)))]
             async_worker,
             sleep_future: Box::pin(sleep_future),
         })
@@ -57,19 +57,19 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SslAcceptor<S> {
         inner: ssl::SslStream<SslIoWrapper<S>>,
         timeout: Duration,
     ) -> Result<Self, ErrorStack> {
-        #[cfg(ossl300)]
+        #[cfg(not(any(libressl, boringssl, awslc)))]
         let async_worker = AsyncWorkerHandle::for_ssl(inner.ssl());
         let sleep_future = tokio::time::sleep(timeout);
         Ok(SslAcceptor {
             inner: Some(inner),
             external_key: ExternalKeySlot::default(),
-            #[cfg(ossl300)]
+            #[cfg(not(any(libressl, boringssl, awslc)))]
             async_worker,
             sleep_future: Box::pin(sleep_future),
         })
     }
 
-    #[cfg(ossl300)]
+    #[cfg(not(any(libressl, boringssl, awslc)))]
     fn abort_paused_external_key(&mut self, err: io::Error) {
         if !self.external_key.has_paused_job() {
             return;
@@ -94,7 +94,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SslAcceptor<S> {
     }
 
     pub fn poll_accept(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        #[cfg(ossl300)]
+        #[cfg(not(any(libressl, boringssl, awslc)))]
         if self.async_worker.is_none() {
             if let Err(e) = self.external_key.check_same_thread() {
                 return Poll::Ready(Err(e));
@@ -109,7 +109,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SslAcceptor<S> {
         match Pin::new(&mut self.sleep_future).poll(cx) {
             Poll::Pending => {}
             Poll::Ready(_) => {
-                #[cfg(ossl300)]
+                #[cfg(not(any(libressl, boringssl, awslc)))]
                 self.abort_paused_external_key(io::Error::new(
                     io::ErrorKind::TimedOut,
                     "ssl accept timed out",
@@ -133,7 +133,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SslAcceptor<S> {
 
             let res = {
                 let external_key = &mut self.external_key;
-                #[cfg(ossl300)]
+                #[cfg(not(any(libressl, boringssl, awslc)))]
                 {
                     if let Some(worker) = &self.async_worker {
                         worker.run(|| external_key.enter_scope(|| inner.accept()))
@@ -141,7 +141,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SslAcceptor<S> {
                         external_key.enter_scope(|| inner.accept())
                     }
                 }
-                #[cfg(not(ossl300))]
+                #[cfg(any(libressl, boringssl, awslc))]
                 {
                     external_key.enter_scope(|| inner.accept())
                 }
@@ -158,7 +158,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SslAcceptor<S> {
                         }
                         return Poll::Pending;
                     }
-                    #[cfg(ossl300)]
+                    #[cfg(not(any(libressl, boringssl, awslc)))]
                     ErrorCode::WANT_ASYNC => {
                         if self.external_key.is_running() {
                             continue;

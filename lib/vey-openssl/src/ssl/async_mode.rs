@@ -5,24 +5,20 @@
  */
 
 use std::os::fd::RawFd;
-#[cfg(ossl300)]
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::{io, ptr};
 
-#[cfg(ossl300)]
 use atomic_waker::AtomicWaker;
-use libc::c_int;
-#[cfg(ossl300)]
-use libc::c_void;
+use libc::{c_int, c_void};
 use openssl::error::ErrorStack;
-use openssl::foreign_types::ForeignTypeRef;
-use openssl::ssl::{SslMode, SslRef};
-#[cfg(ossl300)]
+use openssl::foreign_types::{ForeignType, ForeignTypeRef};
+use openssl::ssl::{self, Ssl, SslMode, SslRef};
 use openssl_sys::SSL;
 use tokio::io::Interest;
 use tokio::io::unix::AsyncFd;
 
+use super::SslIoWrapper;
 use crate::ffi;
 use crate::poll_fd::poll_readable;
 use crate::retry::RetryLater;
@@ -30,9 +26,7 @@ use crate::retry::RetryLater;
 pub trait SslAsyncModeExt {
     fn is_async(&self) -> bool;
     fn waiting_for_async(&self) -> bool;
-    #[cfg(ossl300)]
     fn async_status(&self) -> c_int;
-    #[cfg(ossl300)]
     fn set_async_engine_waker(&self, waker: &Arc<AtomicWaker>) -> Result<(), ErrorStack>;
     fn get_changed_fds(&self) -> Result<(Vec<RawFd>, Vec<RawFd>), ErrorStack>;
 }
@@ -46,12 +40,10 @@ impl SslAsyncModeExt for SslRef {
         unsafe { ffi::SSL_waiting_for_async(self.as_ptr()) == 1 }
     }
 
-    #[cfg(ossl300)]
     fn async_status(&self) -> c_int {
         unsafe { ffi::SSL_get_async_status(self.as_ptr()) }
     }
 
-    #[cfg(ossl300)]
     fn set_async_engine_waker(&self, waker: &Arc<AtomicWaker>) -> Result<(), ErrorStack> {
         let r = unsafe { ffi::SSL_set_async_callback(self.as_ptr(), Some(async_engine_wake)) };
         if r != 1 {
@@ -104,27 +96,12 @@ impl SslAsyncModeExt for SslRef {
 
 pub(crate) struct AsyncEnginePoller {
     tracked_fds: Vec<AsyncFd<RawFd>>,
-    #[cfg(ossl300)]
     atomic_waker: Arc<AtomicWaker>,
     poll_pending: bool,
     retry: RetryLater,
 }
 
 impl AsyncEnginePoller {
-    #[cfg(not(ossl300))]
-    pub(crate) fn new(ssl: &SslRef) -> Result<Option<Self>, ErrorStack> {
-        if ssl.is_async() {
-            Ok(Some(AsyncEnginePoller {
-                tracked_fds: Vec::with_capacity(1),
-                poll_pending: false,
-                retry: RetryLater::default(),
-            }))
-        } else {
-            Ok(None)
-        }
-    }
-
-    #[cfg(ossl300)]
     pub(crate) fn new(ssl: &SslRef) -> Result<Option<Self>, ErrorStack> {
         if !ssl.is_async() {
             return Ok(None);
@@ -145,7 +122,6 @@ impl AsyncEnginePoller {
         self.poll_pending
     }
 
-    #[cfg(ossl300)]
     pub(crate) fn set_cx(&self, cx: &mut Context<'_>) {
         self.atomic_waker.register(cx.waker());
     }
@@ -176,18 +152,6 @@ impl AsyncEnginePoller {
         self.retry.poll(cx)
     }
 
-    #[cfg(not(ossl300))]
-    pub(crate) fn poll_ready(
-        &mut self,
-        ssl: &SslRef,
-        cx: &mut Context<'_>,
-    ) -> Poll<io::Result<()>> {
-        self.poll_pending = false;
-
-        self.poll_ready_by_fds(ssl, cx)
-    }
-
-    #[cfg(ossl300)]
     pub(crate) fn poll_ready(
         &mut self,
         ssl: &SslRef,
@@ -217,24 +181,20 @@ impl AsyncEnginePoller {
     }
 }
 
-#[cfg(ossl300)]
 extern "C" fn async_engine_wake(_ssl: *mut SSL, arg: *mut c_void) -> c_int {
     let waker = unsafe { arg.cast::<AtomicWaker>().as_ref().unwrap() };
     waker.wake();
     0
 }
 
-#[cfg(ossl300)]
 pub(crate) struct NullIo;
 
-#[cfg(ossl300)]
 impl io::Read for NullIo {
     fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
         Err(io::Error::from(io::ErrorKind::BrokenPipe))
     }
 }
 
-#[cfg(ossl300)]
 impl io::Write for NullIo {
     fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
         Err(io::Error::from(io::ErrorKind::BrokenPipe))
@@ -249,13 +209,9 @@ impl io::Write for NullIo {
 /// swapping its BIO to `NullIo` so the underlying stream `S` can be dropped
 /// immediately without requiring `S: 'static`, while the `SSL` object stays alive
 /// on its pinned worker thread until the hardware job finishes.
-#[cfg(ossl300)]
 pub(crate) fn detach_ssl_for_drain<S>(
-    inner: &mut Option<openssl::ssl::SslStream<super::SslIoWrapper<S>>>,
-) -> Option<openssl::ssl::SslStream<NullIo>> {
-    use openssl::foreign_types::ForeignType;
-    use openssl::ssl::{self, Ssl};
-
+    inner: &mut Option<ssl::SslStream<SslIoWrapper<S>>>,
+) -> Option<ssl::SslStream<NullIo>> {
     let stream = inner.take()?;
     let ssl_ptr = stream.ssl().as_ptr();
     if unsafe { ffi::SSL_up_ref(ssl_ptr) } != 1 {

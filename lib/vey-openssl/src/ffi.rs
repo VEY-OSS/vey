@@ -5,9 +5,7 @@
 
 #![allow(unused)]
 
-use std::ptr;
-
-use libc::{c_int, c_long, c_void};
+use libc::{c_int, c_void};
 use openssl_sys::{SSL, SSL_CTX};
 
 pub const ASYNC_ERR: c_int = 0;
@@ -27,11 +25,9 @@ pub enum ASYNC_JOB {}
 pub enum ASYNC_WAIT_CTX {}
 
 #[allow(non_camel_case_types)]
-#[cfg(ossl300)]
 pub type ASYNC_callback_fn = Option<unsafe extern "C" fn(arg: *mut c_void) -> c_int>;
 
 #[allow(non_camel_case_types)]
-#[cfg(ossl300)]
 pub type SSL_async_callback_fn =
     Option<unsafe extern "C" fn(s: *mut SSL, arg: *mut c_void) -> c_int>;
 
@@ -89,21 +85,17 @@ unsafe extern "C" {
         numdelfds: *mut usize,
     ) -> c_int;
     pub fn ASYNC_WAIT_CTX_clear_fd(ctx: *mut ASYNC_WAIT_CTX, key: *const c_void) -> c_int;
-    #[cfg(ossl300)]
     pub fn ASYNC_WAIT_CTX_get_callback(
         ctx: *mut ASYNC_WAIT_CTX,
         callback: *mut ASYNC_callback_fn,
         callback_arg: *mut *mut c_void,
     ) -> c_int;
-    #[cfg(ossl300)]
     pub fn ASYNC_WAIT_CTX_set_callback(
         ctx: *mut ASYNC_WAIT_CTX,
         callback: ASYNC_callback_fn,
         callback_arg: *mut c_void,
     ) -> c_int;
-    #[cfg(ossl300)]
     pub fn ASYNC_WAIT_CTX_set_status(ctx: *mut ASYNC_WAIT_CTX, status: c_int) -> c_int;
-    #[cfg(ossl300)]
     pub fn ASYNC_WAIT_CTX_get_status(ctx: *mut ASYNC_WAIT_CTX) -> c_int;
 
     pub fn SSL_waiting_for_async(s: *mut SSL) -> c_int;
@@ -116,14 +108,9 @@ unsafe extern "C" {
         delfd: *mut c_int,
         numdelfds: *mut usize,
     ) -> c_int;
-    #[cfg(ossl300)]
     pub fn SSL_CTX_set_async_callback(ctx: *mut SSL_CTX, callback: SSL_async_callback_fn) -> c_int;
-    #[cfg(ossl300)]
     pub fn SSL_CTX_set_async_callback_arg(ctx: *mut SSL_CTX, arg: *mut c_void) -> c_int;
-    #[cfg(ossl300)]
     pub fn SSL_set_async_callback(s: *mut SSL, callback: SSL_async_callback_fn) -> c_int;
-    #[cfg(ossl300)]
     pub fn SSL_set_async_callback_arg(s: *mut SSL, arg: *mut c_void) -> c_int;
-    #[cfg(ossl300)]
     pub fn SSL_get_async_status(s: *mut SSL) -> c_int;
 }

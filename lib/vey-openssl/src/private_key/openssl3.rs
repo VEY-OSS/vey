@@ -340,25 +340,11 @@ fn detect_key_kind(pubkey: &PKey<Public>) -> Option<KeyKind> {
         Id::RSA => Some(KeyKind::Rsa),
         Id::EC => Some(KeyKind::Ec),
         Id::ED25519 => Some(KeyKind::Ed25519),
-        _ => {
-            #[cfg(ossl350)]
-            {
-                if let Some(param) = pubkey.ml_dsa_param() {
-                    return match param {
-                        openssl::pkey::MlDsaParam::MlDsa44 => {
-                            Some(KeyKind::MlDsa(MlDsaParam::MlDsa44))
-                        }
-                        openssl::pkey::MlDsaParam::MlDsa65 => {
-                            Some(KeyKind::MlDsa(MlDsaParam::MlDsa65))
-                        }
-                        openssl::pkey::MlDsaParam::MlDsa87 => {
-                            Some(KeyKind::MlDsa(MlDsaParam::MlDsa87))
-                        }
-                    };
-                }
-            }
-            None
-        }
+        _ => pubkey.ml_dsa_param().map(|param| match param {
+            openssl::pkey::MlDsaParam::MlDsa44 => KeyKind::MlDsa(MlDsaParam::MlDsa44),
+            openssl::pkey::MlDsaParam::MlDsa65 => KeyKind::MlDsa(MlDsaParam::MlDsa65),
+            openssl::pkey::MlDsaParam::MlDsa87 => KeyKind::MlDsa(MlDsaParam::MlDsa87),
+        }),
     }
 }
 

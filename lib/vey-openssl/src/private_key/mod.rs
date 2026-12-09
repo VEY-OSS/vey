@@ -18,7 +18,7 @@ pub(crate) use slot::ExternalKeySlot;
 
 #[cfg(any(boringssl, awslc))]
 mod boringssl;
-#[cfg(ossl300)]
+#[cfg(not(any(libressl, boringssl, awslc)))]
 mod openssl3;
 
 /// Identifier of an external private key, defaulting to the 20-byte SHA-1
@@ -156,7 +156,7 @@ impl SslContextPrivateKeyExt for SslContextBuilder {
         &mut self,
         provider: Arc<dyn PrivateKeyProvider>,
     ) -> Result<(), ErrorStack> {
-        #[cfg(ossl300)]
+        #[cfg(not(any(libressl, boringssl, awslc)))]
         {
             openssl3::set_private_key_provider(self, provider)
         }
@@ -164,7 +164,7 @@ impl SslContextPrivateKeyExt for SslContextBuilder {
         {
             boringssl::set_private_key_provider(self, provider)
         }
-        #[cfg(not(any(ossl300, boringssl, awslc)))]
+        #[cfg(libressl)]
         {
             let _ = provider;
             Err(ErrorStack::get())
@@ -176,7 +176,7 @@ impl SslContextPrivateKeyExt for SslContextBuilder {
         leaf_cert: &X509Ref,
         key_id: PrivateKeyId,
     ) -> Result<(), ErrorStack> {
-        #[cfg(ossl300)]
+        #[cfg(not(any(libressl, boringssl, awslc)))]
         {
             openssl3::set_external_certificate(self, leaf_cert, key_id)
         }
@@ -184,7 +184,7 @@ impl SslContextPrivateKeyExt for SslContextBuilder {
         {
             boringssl::set_external_certificate(self, leaf_cert, key_id)
         }
-        #[cfg(not(any(ossl300, boringssl, awslc)))]
+        #[cfg(libressl)]
         {
             let _ = (leaf_cert, key_id);
             Err(ErrorStack::get())

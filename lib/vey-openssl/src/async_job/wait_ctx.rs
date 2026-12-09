@@ -6,8 +6,10 @@
 
 use std::os::fd::RawFd;
 use std::ptr;
+use std::sync::Arc;
 
-use libc::c_int;
+use atomic_waker::AtomicWaker;
+use libc::{c_int, c_void};
 use openssl::error::ErrorStack;
 use openssl::foreign_types::foreign_type;
 
@@ -81,38 +83,25 @@ impl AsyncWaitCtx {
 
         Ok((add_fds.into_iter().collect(), del_fds.into_iter().collect()))
     }
+
+    pub fn set_callback(&self, waker: &Arc<AtomicWaker>) -> Result<(), ErrorStack> {
+        let r = unsafe {
+            ffi::ASYNC_WAIT_CTX_set_callback(
+                self.0,
+                Some(wake),
+                Arc::as_ptr(waker).cast::<c_void>().cast_mut(),
+            )
+        };
+        (r == 1).ok_or_else(ErrorStack::get)
+    }
+
+    pub fn get_callback_status(&self) -> c_int {
+        unsafe { ffi::ASYNC_WAIT_CTX_get_status(self.0) }
+    }
 }
 
-#[cfg(ossl300)]
-mod ossl3 {
-    use std::sync::Arc;
-
-    use atomic_waker::AtomicWaker;
-    use libc::{c_int, c_void};
-    use openssl::error::ErrorStack;
-
-    use super::{AsyncWaitCtx, ffi};
-
-    impl AsyncWaitCtx {
-        pub fn set_callback(&self, waker: &Arc<AtomicWaker>) -> Result<(), ErrorStack> {
-            let r = unsafe {
-                ffi::ASYNC_WAIT_CTX_set_callback(
-                    self.0,
-                    Some(wake),
-                    Arc::as_ptr(waker).cast::<c_void>().cast_mut(),
-                )
-            };
-            (r == 1).ok_or_else(ErrorStack::get)
-        }
-
-        pub fn get_callback_status(&self) -> c_int {
-            unsafe { ffi::ASYNC_WAIT_CTX_get_status(self.0) }
-        }
-    }
-
-    extern "C" fn wake(arg: *mut c_void) -> c_int {
-        let waker = unsafe { arg.cast::<AtomicWaker>().as_ref().unwrap() };
-        waker.wake();
-        0
-    }
+extern "C" fn wake(arg: *mut c_void) -> c_int {
+    let waker = unsafe { arg.cast::<AtomicWaker>().as_ref().unwrap() };
+    waker.wake();
+    0
 }

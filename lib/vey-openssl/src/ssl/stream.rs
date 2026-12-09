@@ -58,7 +58,7 @@ impl<S> SslStream<S> {
 
     fn set_cx(&mut self, cx: &mut Context<'_>) {
         self.inner.get_mut().set_cx(cx);
-        #[cfg(all(feature = "async-job", ossl300))]
+        #[cfg(feature = "async-job")]
         if let Some(async_engine) = &self.async_engine {
             async_engine.set_cx(cx);
         }

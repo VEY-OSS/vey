@@ -16,11 +16,9 @@ compile_error!("async-job feature is only supported with OpenSSL or Tongsuo");
 #[cfg(feature = "async-job")]
 mod async_mode;
 #[cfg(feature = "async-job")]
-use async_mode::AsyncEnginePoller;
-#[cfg(feature = "async-job")]
 pub use async_mode::SslAsyncModeExt;
-#[cfg(all(feature = "async-job", ossl300))]
-use async_mode::{NullIo, detach_ssl_for_drain};
+#[cfg(feature = "async-job")]
+use async_mode::{AsyncEnginePoller, NullIo, detach_ssl_for_drain};
 
 mod stream;
 pub use stream::SslStream;

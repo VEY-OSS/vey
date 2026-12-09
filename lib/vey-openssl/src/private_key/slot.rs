@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::io;
 use std::ptr;
 use std::task::{Context, Poll};
-#[cfg(ossl300)]
+#[cfg(not(any(libressl, boringssl, awslc)))]
 use std::thread::ThreadId;
 
 use super::PrivateKeyOperation;
@@ -31,12 +31,12 @@ enum SlotState {
     Running {
         op: Box<dyn PrivateKeyOperation>,
         buf: Vec<u8>,
-        #[cfg(ossl300)]
+        #[cfg(not(any(libressl, boringssl, awslc)))]
         job_thread: Option<ThreadId>,
     },
     Completed {
         result: io::Result<Vec<u8>>,
-        #[cfg(ossl300)]
+        #[cfg(not(any(libressl, boringssl, awslc)))]
         job_thread: Option<ThreadId>,
     },
 }
@@ -59,7 +59,7 @@ impl ExternalKeySlot {
         matches!(self.state, SlotState::Running { .. })
     }
 
-    #[cfg(ossl300)]
+    #[cfg(not(any(libressl, boringssl, awslc)))]
     #[inline]
     pub(crate) fn has_paused_job(&self) -> bool {
         match &self.state {
@@ -70,7 +70,7 @@ impl ExternalKeySlot {
         }
     }
 
-    #[cfg(ossl300)]
+    #[cfg(not(any(libressl, boringssl, awslc)))]
     pub(crate) fn check_same_thread(&self) -> io::Result<()> {
         let tid = match &self.state {
             SlotState::Idle => return Ok(()),
@@ -88,7 +88,7 @@ impl ExternalKeySlot {
         Ok(())
     }
 
-    #[cfg(ossl300)]
+    #[cfg(not(any(libressl, boringssl, awslc)))]
     pub(crate) fn is_on_paused_thread(&self) -> bool {
         let tid = match &self.state {
             SlotState::Idle => None,
@@ -99,7 +99,7 @@ impl ExternalKeySlot {
         matches!(tid, Some(expected) if expected == std::thread::current().id())
     }
 
-    #[cfg(ossl300)]
+    #[cfg(not(any(libressl, boringssl, awslc)))]
     pub(crate) fn abort_paused(&mut self, err: io::Error) {
         let job_thread = match &self.state {
             SlotState::Idle => None,
@@ -129,7 +129,7 @@ impl ExternalKeySlot {
                     match prev {
                         SlotState::Running {
                             mut buf,
-                            #[cfg(ossl300)]
+                            #[cfg(not(any(libressl, boringssl, awslc)))]
                             job_thread,
                             ..
                         } => {
@@ -149,7 +149,7 @@ impl ExternalKeySlot {
                             };
                             self.state = SlotState::Completed {
                                 result,
-                                #[cfg(ossl300)]
+                                #[cfg(not(any(libressl, boringssl, awslc)))]
                                 job_thread,
                             };
                         }
@@ -180,7 +180,7 @@ impl ExternalKeySlot {
         Ok(())
     }
 
-    #[cfg(ossl300)]
+    #[cfg(not(any(libressl, boringssl, awslc)))]
     pub(crate) fn start_paused(
         &mut self,
         op: Box<dyn PrivateKeyOperation>,
@@ -200,7 +200,7 @@ impl ExternalKeySlot {
         Ok(())
     }
 
-    #[cfg(any(ossl300, boringssl, awslc))]
+    #[cfg(not(libressl))]
     pub(crate) fn take_completed(&mut self) -> Option<io::Result<Vec<u8>>> {
         if matches!(self.state, SlotState::Completed { .. }) {
             let prev = std::mem::replace(&mut self.state, SlotState::Idle);
@@ -212,7 +212,7 @@ impl ExternalKeySlot {
     }
 }
 
-#[cfg(any(ossl300, boringssl, awslc))]
+#[cfg(not(libressl))]
 pub(crate) fn with_current_slot<R>(f: impl FnOnce(&mut ExternalKeySlot) -> R) -> Option<R> {
     let ptr = CURRENT_SLOT.with(Cell::get);
     if ptr.is_null() {

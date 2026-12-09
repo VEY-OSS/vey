@@ -553,7 +553,7 @@ async fn immediate_ready_operation_works() {
     assert_eq!(provider.sign_calls(), 1);
 }
 
-#[cfg(ossl300)]
+#[cfg(not(any(libressl, boringssl, awslc)))]
 #[tokio::test(flavor = "current_thread")]
 async fn dual_cert_rsa_and_ecdsa_routes_to_matching_key_id() {
     let (rsa_cert, rsa_key, rsa_id) = gen_rsa_cert();

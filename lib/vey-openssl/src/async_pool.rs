@@ -128,7 +128,7 @@ pub fn is_async_job_pool_initialized() -> bool {
     state.initialized
 }
 
-#[cfg(ossl300)]
+#[cfg(not(any(libressl, boringssl, awslc)))]
 mod imp {
     #[cfg(not(feature = "async-job"))]
     use std::collections::VecDeque;
@@ -652,5 +652,5 @@ mod imp {
     }
 }
 
-#[cfg(ossl300)]
+#[cfg(not(any(libressl, boringssl, awslc)))]
 pub(crate) use imp::AsyncWorkerHandle;
