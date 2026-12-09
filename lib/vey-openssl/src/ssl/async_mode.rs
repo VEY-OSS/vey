@@ -223,3 +223,49 @@ extern "C" fn async_engine_wake(_ssl: *mut SSL, arg: *mut c_void) -> c_int {
     waker.wake();
     0
 }
+
+#[cfg(ossl300)]
+pub(crate) struct NullIo;
+
+#[cfg(ossl300)]
+impl io::Read for NullIo {
+    fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
+        Err(io::Error::from(io::ErrorKind::BrokenPipe))
+    }
+}
+
+#[cfg(ossl300)]
+impl io::Write for NullIo {
+    fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+        Err(io::Error::from(io::ErrorKind::BrokenPipe))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Detach an `Ssl` with an in-flight hardware `ASYNC_JOB` from `inner` by
+/// swapping its BIO to `NullIo` so the underlying stream `S` can be dropped
+/// immediately without requiring `S: 'static`, while the `SSL` object stays alive
+/// on its pinned worker thread until the hardware job finishes.
+#[cfg(ossl300)]
+pub(crate) fn detach_ssl_for_drain<S>(
+    inner: &mut Option<openssl::ssl::SslStream<super::SslIoWrapper<S>>>,
+) -> Option<openssl::ssl::SslStream<NullIo>> {
+    use openssl::foreign_types::ForeignType;
+    use openssl::ssl::{self, Ssl};
+
+    let stream = inner.take()?;
+    let ssl_ptr = stream.ssl().as_ptr();
+    if unsafe { ffi::SSL_up_ref(ssl_ptr) } != 1 {
+        return None;
+    }
+    let owned_ssl = unsafe { Ssl::from_ptr(ssl_ptr) };
+    let drain_stream = ssl::SslStream::new(owned_ssl, NullIo).ok()?;
+    // `SslStream::new` called `SSL_set_bio`, freeing the old BIO holding
+    // `SslIoWrapper<S>`. Dropping `stream` now decrements the SSL refcount
+    // back to 1 and frees the old `BioMethod`.
+    drop(stream);
+    Some(drain_stream)
+}

@@ -23,6 +23,8 @@ use thiserror::Error;
 use tokio::time::Sleep;
 
 use super::AsyncWaitCtx;
+#[cfg(ossl300)]
+use crate::async_pool::AsyncWorkerHandle;
 use crate::ffi;
 use crate::retry::RetryLater;
 
@@ -72,6 +74,8 @@ struct TaskState<T: AsyncOperation> {
     wait_ctx: AsyncWaitCtx, // should be dropped before atomic_waker
     #[cfg(ossl300)]
     atomic_waker: Arc<AtomicWaker>,
+    #[cfg(ossl300)]
+    async_worker: Option<AsyncWorkerHandle>,
     action: Box<UnsafeCell<Action<T>>>,
     retry: RetryLater,
 }
@@ -84,14 +88,11 @@ struct TaskState<T: AsyncOperation> {
 /// **the same OS thread** that started it. Job pools are also per-thread
 /// (`ASYNC_init_thread` / `ASYNC_cleanup_thread`).
 ///
-/// Therefore this future must:
-/// - be created and polled only on a Tokio **current-thread** runtime (see
-///   [`TokioAsyncOperation::build_async_task`](crate::async_job::TokioAsyncOperation::build_async_task));
-/// - never migrate to another thread while a job is in flight.
-///
-/// Prefer constructing via [`TokioAsyncOperation::build_async_task`], which asserts
-/// `RuntimeFlavor::CurrentThread`. Polling from a multi-thread runtime or after
-/// thread migration is undefined behavior with respect to OpenSSL.
+/// On a Tokio **current-thread** runtime, this future executes inline on the
+/// caller's thread with zero dispatch overhead. On OpenSSL 3+ under a
+/// **multi-threaded** Tokio runtime, [`TokioAsyncOperation::build_async_task`]
+/// automatically pins the `ASYNC_JOB` to a worker thread from the internal
+/// async-job pool (configured via [`crate::set_async_job_pool_config`]).
 pub struct OpensslAsyncTask<T: AsyncOperation> {
     state: Option<TaskState<T>>,
     sleep_future: Pin<Box<Sleep>>,
@@ -99,18 +100,31 @@ pub struct OpensslAsyncTask<T: AsyncOperation> {
 
 /// Drains an in-flight OpenSSL `ASYNC_JOB` after a timeout.
 ///
-/// Must be polled on the **same** current-thread runtime (same OS thread) that
-/// started the job. See [`OpensslAsyncTask`] concurrency notes.
+/// On a current-thread runtime this must be polled on the same thread that
+/// started the job; on OpenSSL 3+ with a multi-threaded runtime it carries the
+/// pinned worker handle and can be awaited from any runtime thread.
 pub struct OpensslAsyncCleanup<T: AsyncOperation> {
     state: TaskState<T>,
 }
 
-// SAFETY: OpenSSL ASYNC_JOBs are thread-affine. These types are not logically
-// Send for in-flight jobs; `Send` exists so they can appear in async signatures
-// that require it. Callers must keep polling on the creating current-thread
-// runtime (enforced for the usual path by TokioAsyncOperation::build_async_task).
+// SAFETY: OpenSSL ASYNC_JOBs are thread-affine. On current-thread runtimes the
+// caller keeps polling on the creating thread; on OpenSSL 3+ multi-threaded
+// runtimes `TaskState::async_worker` pins every `ASYNC_start_job` call to the
+// same OS worker thread.
 unsafe impl<T: AsyncOperation + Send> Send for OpensslAsyncTask<T> {}
 unsafe impl<T: AsyncOperation + Send> Send for OpensslAsyncCleanup<T> {}
+
+#[cfg(ossl300)]
+struct StartJobParams {
+    job: *mut *mut ffi::ASYNC_JOB,
+    wait_ctx: *mut ffi::ASYNC_WAIT_CTX,
+    action: *mut c_void,
+}
+
+#[cfg(ossl300)]
+// SAFETY: Used only when `async_worker` is set (which requires `T: Send` and
+// `T::Output: Send`) and the caller blocks in `worker.run` until finished.
+unsafe impl Send for StartJobParams {}
 
 impl<T: AsyncOperation> TaskState<T> {
     #[cfg(not(ossl300))]
@@ -128,7 +142,7 @@ impl<T: AsyncOperation> TaskState<T> {
     }
 
     #[cfg(ossl300)]
-    fn new(operation: T) -> Result<Self, ErrorStack> {
+    fn new(operation: T, async_worker: Option<AsyncWorkerHandle>) -> Result<Self, ErrorStack> {
         let atomic_waker = Arc::new(AtomicWaker::new());
         let wait_ctx = AsyncWaitCtx::new()?;
         wait_ctx.set_callback(&atomic_waker)?;
@@ -136,6 +150,7 @@ impl<T: AsyncOperation> TaskState<T> {
             job: ptr::null_mut(),
             wait_ctx,
             atomic_waker,
+            async_worker,
             action: Box::new(UnsafeCell::new(Action {
                 operation,
                 result: Err(anyhow!("not run yet")),
@@ -145,6 +160,33 @@ impl<T: AsyncOperation> TaskState<T> {
     }
 
     fn start_job(&mut self, ret: &mut c_int) -> c_int {
+        #[cfg(ossl300)]
+        if let Some(worker) = &self.async_worker {
+            let params = StartJobParams {
+                job: &mut self.job,
+                wait_ctx: self.wait_ctx.as_ptr(),
+                action: self.action.get().cast(),
+            };
+            let (status, out_ret) = worker.run(move || {
+                let params = params;
+                let mut local_ret: c_int = 0;
+                let mut param = params.action;
+                let status = unsafe {
+                    ffi::ASYNC_start_job(
+                        params.job,
+                        params.wait_ctx,
+                        &mut local_ret,
+                        Some(start_job::<T>),
+                        ptr::from_mut(&mut param).cast(),
+                        size_of::<*mut Action<T>>(),
+                    )
+                };
+                (status, local_ret)
+            });
+            *ret = out_ret;
+            return status;
+        }
+
         let mut param = self.action.get();
         unsafe {
             ffi::ASYNC_start_job(
@@ -261,9 +303,22 @@ impl<T: AsyncOperation> TaskState<T> {
 }
 
 impl<T: AsyncOperation> OpensslAsyncTask<T> {
+    #[cfg(not(ossl300))]
     pub(crate) fn new(operation: T, timeout: Duration) -> Result<Self, ErrorStack> {
         Ok(OpensslAsyncTask {
             state: Some(TaskState::new(operation)?),
+            sleep_future: Box::pin(tokio::time::sleep(timeout)),
+        })
+    }
+
+    #[cfg(ossl300)]
+    pub(crate) fn new(
+        operation: T,
+        timeout: Duration,
+        async_worker: Option<AsyncWorkerHandle>,
+    ) -> Result<Self, ErrorStack> {
+        Ok(OpensslAsyncTask {
+            state: Some(TaskState::new(operation, async_worker)?),
             sleep_future: Box::pin(tokio::time::sleep(timeout)),
         })
     }

@@ -12,15 +12,19 @@ use std::time::Duration;
 use openssl::error::ErrorStack;
 use tokio::io::Interest;
 use tokio::io::unix::AsyncFd;
+#[cfg(not(ossl300))]
 use tokio::runtime::{Handle, RuntimeFlavor};
 
 use super::{AsyncOperation, OpensslAsyncTask, SyncOperation};
+#[cfg(ossl300)]
+use crate::async_pool::AsyncWorkerHandle;
 use crate::poll_fd::poll_readable;
 
 /// Tokio-backed OpenSSL async operation (FD wait via [`AsyncFd`]).
 ///
-/// Construct only through [`Self::build_async_task`], which requires a
-/// `current_thread` runtime. See [`OpensslAsyncTask`] for the threading contract.
+/// On a `current_thread` runtime this runs inline with zero thread dispatch
+/// overhead. On OpenSSL 3+ under a multi-threaded runtime it automatically pins
+/// the `ASYNC_JOB` to a worker thread from the internal async-job pool.
 pub struct TokioAsyncOperation<T> {
     sync_op: T,
     tracked_fds: Vec<AsyncFd<RawFd>>,
@@ -28,34 +32,39 @@ pub struct TokioAsyncOperation<T> {
 
 impl<T> TokioAsyncOperation<T>
 where
-    T: SyncOperation,
+    T: SyncOperation + Send,
+    T::Output: Send,
 {
-    /// Build an [`OpensslAsyncTask`] on the current Tokio **current-thread** runtime.
+    /// Build an [`OpensslAsyncTask`] on the current Tokio runtime.
     ///
     /// `timeout` is enforced inside the task: after it elapses the future returns
     /// [`OpensslAsyncOutput::TimedOut`](super::OpensslAsyncOutput::TimedOut) with
     /// an optional cleanup handle to drain any in-flight `ASYNC_JOB`.
     /// Do not wrap the returned future in `tokio::time::timeout`.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the current runtime is multi-threaded. OpenSSL `ASYNC_JOB`s are
-    /// thread-affine and must not migrate across worker threads.
     pub fn build_async_task(
         sync_op: T,
         timeout: Duration,
     ) -> Result<OpensslAsyncTask<TokioAsyncOperation<T>>, ErrorStack> {
+        #[cfg(not(ossl300))]
         assert_eq!(
             Handle::current().runtime_flavor(),
             RuntimeFlavor::CurrentThread,
-            "OpensslAsyncTask requires a current_thread Tokio runtime"
+            "OpensslAsyncTask requires a current_thread Tokio runtime on OpenSSL < 3.0"
         );
 
         let async_op = TokioAsyncOperation {
             sync_op,
             tracked_fds: Vec::with_capacity(1),
         };
-        OpensslAsyncTask::new(async_op, timeout)
+        #[cfg(ossl300)]
+        {
+            let async_worker = AsyncWorkerHandle::for_current_runtime();
+            OpensslAsyncTask::new(async_op, timeout, async_worker)
+        }
+        #[cfg(not(ossl300))]
+        {
+            OpensslAsyncTask::new(async_op, timeout)
+        }
     }
 }
 

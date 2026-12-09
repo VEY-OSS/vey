@@ -76,4 +76,4 @@ route = ["resolve", "dep:ahash", "dep:radix_trie", "dep:indexmap"]
 async-log = ["dep:kanal", "dep:slog"]
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt", "io-util", "net"] }
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "io-util", "net"] }

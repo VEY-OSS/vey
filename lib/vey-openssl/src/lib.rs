@@ -6,6 +6,12 @@
 
 mod ffi;
 
+pub mod async_pool;
+pub use async_pool::{
+    AsyncJobPoolConfig, async_job_pool_config, is_async_job_pool_initialized,
+    set_async_job_pool_config,
+};
+
 #[cfg(feature = "async-job")]
 mod poll_fd;
 #[cfg(feature = "async-job")]

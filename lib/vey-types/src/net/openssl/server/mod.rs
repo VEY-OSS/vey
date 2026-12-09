@@ -537,7 +537,7 @@ mod tests {
         assert!(builder.build().is_err());
     }
 
-    #[tokio::test(flavor = "current_thread")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn external_private_key_provider_completes_tls_handshake_with_alpn() {
         use std::io;
         use std::task::{Context, Poll};

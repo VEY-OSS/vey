@@ -213,7 +213,7 @@ impl OpensslAcceptTask {
         stream: S,
     ) -> anyhow::Result<SslStream<S>>
     where
-        S: AsyncRead + AsyncWrite + Unpin,
+        S: AsyncRead + AsyncWrite + Unpin + Send,
     {
         host.check_rate_limit()
             .map_err(|_| anyhow!("host level rate limit reached"))?;

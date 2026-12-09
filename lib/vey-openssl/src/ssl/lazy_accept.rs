@@ -47,7 +47,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SslLazyAcceptor<S> {
         future::poll_fn(|cx| self.poll_accept(cx)).await
     }
 
-    pub fn into_acceptor(self, timeout: Duration) -> Result<SslAcceptor<S>, ErrorStack> {
+    pub fn into_acceptor(self, timeout: Duration) -> Result<SslAcceptor<S>, ErrorStack>
+    where
+        S: Send,
+    {
         SslAcceptor::with_inner(self.inner, timeout)
     }
 

@@ -107,6 +107,7 @@ unsafe extern "C" {
     pub fn ASYNC_WAIT_CTX_get_status(ctx: *mut ASYNC_WAIT_CTX) -> c_int;
 
     pub fn SSL_waiting_for_async(s: *mut SSL) -> c_int;
+    pub fn SSL_up_ref(s: *mut SSL) -> c_int;
     pub fn SSL_get_all_async_fds(s: *mut SSL, fd: *mut c_int, numfds: *mut usize) -> c_int;
     pub fn SSL_get_changed_async_fds(
         s: *mut SSL,
