@@ -3,9 +3,12 @@
  * SPDX-FileCopyrightText: 2026 VEY-OSS Developers.
  */
 
+#![cfg(all(feature = "async-job", not(libressl)))]
+
 use std::collections::HashMap;
 use std::future::Future;
 use std::io;
+#[cfg(async_engine)]
 use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -29,11 +32,14 @@ use openssl::x509::{X509, X509NameBuilder};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::oneshot;
 
+#[cfg(async_engine)]
 use vey_openssl::{
-    AsyncJobPoolConfig, DecryptRequest, PrivateKeyId, PrivateKeyOperation, PrivateKeyProvider,
-    RsaDecryptPadding, SignHash, SignRequest, SslAcceptor, SslConnector as VeySslConnector,
-    SslContextPrivateKeyExt, async_job_pool_config, is_async_job_pool_initialized,
+    AsyncJobPoolConfig, async_job_pool_config, is_async_job_pool_initialized,
     set_async_job_pool_config,
+};
+use vey_openssl::{
+    DecryptRequest, PrivateKeyId, PrivateKeyOperation, PrivateKeyProvider, RsaDecryptPadding,
+    SignHash, SignRequest, SslAcceptor, SslConnector as VeySslConnector, SslContextPrivateKeyExt,
 };
 
 struct ChannelOp {
@@ -349,6 +355,7 @@ fn current_thread_zero_overhead_and_multi_thread_pool_lifecycle() {
     let ec_ctx = Arc::new(ec_builder.build().into_context());
 
     // Phase 1: Running on a current_thread runtime must NOT initialize the pool.
+    #[cfg(async_engine)]
     assert!(!is_async_job_pool_initialized());
     let current_rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -359,19 +366,23 @@ fn current_thread_zero_overhead_and_multi_thread_pool_lifecycle() {
             .await
             .unwrap();
     });
+    #[cfg(async_engine)]
     assert!(
         !is_async_job_pool_initialized(),
         "current_thread runtime should run inline without starting the async-job pool"
     );
 
     // Phase 2: Configure the global pool before first multi-thread use.
-    let mut cfg = AsyncJobPoolConfig::new();
-    cfg.set_thread_number(NonZeroUsize::new(2).unwrap());
-    cfg.set_thread_name_prefix("vey-mt-test");
-    cfg.set_async_job_max_size(64);
-    cfg.set_async_job_init_size(2);
-    set_async_job_pool_config(cfg.clone()).unwrap();
-    assert_eq!(async_job_pool_config(), cfg);
+    #[cfg(async_engine)]
+    {
+        let mut cfg = AsyncJobPoolConfig::new();
+        cfg.set_thread_number(NonZeroUsize::new(2).unwrap());
+        cfg.set_thread_name_prefix("vey-mt-test");
+        cfg.set_async_job_max_size(64);
+        cfg.set_async_job_init_size(2);
+        set_async_job_pool_config(cfg.clone()).unwrap();
+        assert_eq!(async_job_pool_config(), cfg);
+    }
 
     // Phase 3: Run concurrent handshakes across a 4-thread work-stealing runtime.
     let multi_rt = tokio::runtime::Builder::new_multi_thread()
@@ -403,21 +414,13 @@ fn current_thread_zero_overhead_and_multi_thread_pool_lifecycle() {
     });
     assert_eq!(provider.calls(), 25);
 
-    #[cfg(not(any(libressl, boringssl, awslc)))]
+    #[cfg(async_engine)]
     {
         assert!(is_async_job_pool_initialized());
         let extra_cfg = AsyncJobPoolConfig::new();
         assert!(
             set_async_job_pool_config(extra_cfg).is_err(),
             "reconfiguring after pool initialization must return Err"
-        );
-    }
-
-    #[cfg(any(libressl, boringssl, awslc))]
-    {
-        assert!(
-            !is_async_job_pool_initialized(),
-            "BoringSSL/AWS-LC does not need the OpenSSL async-job thread pool"
         );
     }
 

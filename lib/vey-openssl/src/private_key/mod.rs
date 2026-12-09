@@ -13,7 +13,9 @@ use openssl::pkey::{HasPublic, PKeyRef};
 use openssl::ssl::SslContextBuilder;
 use openssl::x509::{X509Pubkey, X509Ref};
 
+#[cfg(not(libressl))]
 mod slot;
+#[cfg(not(libressl))]
 pub(crate) use slot::ExternalKeySlot;
 
 #[cfg(any(boringssl, awslc))]

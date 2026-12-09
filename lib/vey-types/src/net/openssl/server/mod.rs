@@ -18,6 +18,7 @@ use openssl::x509::X509;
 use openssl::x509::store::X509StoreBuilder;
 use smallvec::SmallVec;
 
+#[cfg(feature = "openssl-async-job")]
 use vey_openssl::{PrivateKeyProvider, SslContextPrivateKeyExt};
 
 use super::{OpensslCertificatePair, OpensslTlcpCertificatePair};
@@ -36,6 +37,11 @@ pub use session::{OpensslServerSessionCache, OpensslSessionIdContext};
 
 const MINIMAL_ACCEPT_TIMEOUT: Duration = Duration::from_millis(100);
 const DEFAULT_ACCEPT_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[cfg(feature = "openssl-async-job")]
+type PrivateKeyProviderHandle = Arc<dyn PrivateKeyProvider>;
+#[cfg(not(feature = "openssl-async-job"))]
+type PrivateKeyProviderHandle = ();
 
 #[derive(Clone)]
 pub struct OpensslServerConfig {
@@ -132,6 +138,7 @@ impl OpensslServerConfigBuilder {
         self.accept_timeout = timeout;
     }
 
+    #[cfg(feature = "openssl-async-job")]
     pub fn has_external_private_key(&self) -> bool {
         self.cert_pairs.iter().any(|p| p.is_external_private_key())
     }
@@ -139,16 +146,23 @@ impl OpensslServerConfigBuilder {
     fn apply_private_key_provider(
         &self,
         ssl_builder: &mut SslAcceptorBuilder,
-        private_key_provider: Option<Arc<dyn PrivateKeyProvider>>,
+        private_key_provider: Option<PrivateKeyProviderHandle>,
     ) -> anyhow::Result<()> {
-        if let Some(provider) = private_key_provider {
-            ssl_builder
-                .set_private_key_provider(provider)
-                .map_err(|e| anyhow!("failed to set private key provider: {e}"))?;
-        } else if self.has_external_private_key() {
-            return Err(anyhow!(
-                "external private key configured without a PrivateKeyProvider"
-            ));
+        #[cfg(feature = "openssl-async-job")]
+        {
+            if let Some(provider) = private_key_provider {
+                ssl_builder
+                    .set_private_key_provider(provider)
+                    .map_err(|e| anyhow!("failed to set private key provider: {e}"))?;
+            } else if self.has_external_private_key() {
+                return Err(anyhow!(
+                    "external private key configured without a PrivateKeyProvider"
+                ));
+            }
+        }
+        #[cfg(not(feature = "openssl-async-job"))]
+        {
+            let _ = (ssl_builder, private_key_provider);
         }
         Ok(())
     }
@@ -157,7 +171,7 @@ impl OpensslServerConfigBuilder {
     fn build_tls_acceptor(
         &self,
         id_ctx: &mut OpensslSessionIdContext,
-        private_key_provider: Option<Arc<dyn PrivateKeyProvider>>,
+        private_key_provider: Option<PrivateKeyProviderHandle>,
     ) -> anyhow::Result<SslAcceptorBuilder> {
         use openssl::ssl::SslMethod;
 
@@ -177,7 +191,7 @@ impl OpensslServerConfigBuilder {
     fn build_tls_acceptor(
         &self,
         id_ctx: &mut OpensslSessionIdContext,
-        private_key_provider: Option<Arc<dyn PrivateKeyProvider>>,
+        private_key_provider: Option<PrivateKeyProviderHandle>,
     ) -> anyhow::Result<SslAcceptorBuilder> {
         let mut ssl_builder =
             SslAcceptor::tongsuo_tls().map_err(|e| anyhow!("failed to build ssl context: {e}"))?;
@@ -214,7 +228,7 @@ impl OpensslServerConfigBuilder {
     fn build_acceptor(
         &self,
         id_ctx: &mut OpensslSessionIdContext,
-        private_key_provider: Option<Arc<dyn PrivateKeyProvider>>,
+        private_key_provider: Option<PrivateKeyProviderHandle>,
     ) -> anyhow::Result<SslAcceptorBuilder> {
         if self.tlcp_cert_pairs.is_empty() {
             return self.build_tls_acceptor(id_ctx, private_key_provider);
@@ -246,16 +260,16 @@ impl OpensslServerConfigBuilder {
     fn build_acceptor(
         &self,
         id_ctx: &mut OpensslSessionIdContext,
-        private_key_provider: Option<Arc<dyn PrivateKeyProvider>>,
+        private_key_provider: Option<PrivateKeyProviderHandle>,
     ) -> anyhow::Result<SslAcceptorBuilder> {
         self.build_tls_acceptor(id_ctx, private_key_provider)
     }
 
-    pub fn build_with_private_key_provider(
+    fn build_server(
         &self,
         alpn_protocols: Option<Vec<AlpnProtocol>>,
         ticketer: Option<Arc<RollingTicketer<OpensslTicketKey>>>,
-        private_key_provider: Option<Arc<dyn PrivateKeyProvider>>,
+        private_key_provider: Option<PrivateKeyProviderHandle>,
     ) -> anyhow::Result<OpensslServerConfig> {
         let mut id_ctx = OpensslSessionIdContext::new()
             .map_err(|e| anyhow!("failed to create session id context builder: {e}"))?;
@@ -346,13 +360,24 @@ impl OpensslServerConfigBuilder {
         })
     }
 
+    #[cfg(feature = "openssl-async-job")]
+    #[inline]
+    pub fn build_with_private_key_provider(
+        &self,
+        alpn_protocols: Option<Vec<AlpnProtocol>>,
+        ticketer: Option<Arc<RollingTicketer<OpensslTicketKey>>>,
+        private_key_provider: Option<Arc<dyn PrivateKeyProvider>>,
+    ) -> anyhow::Result<OpensslServerConfig> {
+        self.build_server(alpn_protocols, ticketer, private_key_provider)
+    }
+
     #[inline]
     pub fn build_with_alpn_protocols(
         &self,
         alpn_protocols: Option<Vec<AlpnProtocol>>,
         ticketer: Option<Arc<RollingTicketer<OpensslTicketKey>>>,
     ) -> anyhow::Result<OpensslServerConfig> {
-        self.build_with_private_key_provider(alpn_protocols, ticketer, None)
+        self.build_server(alpn_protocols, ticketer, None)
     }
 
     #[inline]
@@ -510,6 +535,7 @@ mod tests {
         assert_eq!(selected.as_deref(), Some(&b"h2"[..]));
     }
 
+    #[cfg(feature = "openssl-async-job")]
     #[test]
     fn external_private_key_without_provider_returns_error() {
         let pkey = PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
@@ -537,6 +563,7 @@ mod tests {
         assert!(builder.build().is_err());
     }
 
+    #[cfg(feature = "openssl-async-job")]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn external_private_key_provider_completes_tls_handshake_with_alpn() {
         use std::io;

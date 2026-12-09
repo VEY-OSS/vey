@@ -7,30 +7,30 @@
 use std::future::poll_fn;
 use std::io;
 use std::pin::Pin;
-#[cfg(feature = "async-job")]
+#[cfg(async_engine)]
 use std::task::ready;
 use std::task::{Context, Poll};
 
 use openssl::ssl::{self, ErrorCode, SslRef};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
-#[cfg(feature = "async-job")]
+#[cfg(async_engine)]
 use super::AsyncEnginePoller;
 use super::{ConvertSslError, SslErrorAction, SslIoWrapper};
 
 pub struct SslStream<S> {
     inner: ssl::SslStream<SslIoWrapper<S>>,
-    #[cfg(feature = "async-job")]
+    #[cfg(async_engine)]
     async_engine: Option<AsyncEnginePoller>,
 }
 
 impl<S> SslStream<S> {
-    #[cfg(not(feature = "async-job"))]
+    #[cfg(not(async_engine))]
     pub(crate) fn new(inner: ssl::SslStream<SslIoWrapper<S>>) -> Self {
         SslStream { inner }
     }
 
-    #[cfg(feature = "async-job")]
+    #[cfg(async_engine)]
     pub(crate) fn new(
         inner: ssl::SslStream<SslIoWrapper<S>>,
         async_engine: Option<AsyncEnginePoller>,
@@ -58,13 +58,13 @@ impl<S> SslStream<S> {
 
     fn set_cx(&mut self, cx: &mut Context<'_>) {
         self.inner.get_mut().set_cx(cx);
-        #[cfg(feature = "async-job")]
+        #[cfg(async_engine)]
         if let Some(async_engine) = &self.async_engine {
             async_engine.set_cx(cx);
         }
     }
 
-    #[cfg(feature = "async-job")]
+    #[cfg(async_engine)]
     fn poll_async_engine(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         if let Some(async_engine) = &mut self.async_engine {
             async_engine.poll_ready(self.inner.ssl(), cx)
@@ -99,9 +99,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SslStream<S> {
                         }
                     }
                     ErrorCode::WANT_WRITE => return Poll::Pending,
-                    #[cfg(feature = "async-job")]
+                    #[cfg(async_engine)]
                     ErrorCode::WANT_ASYNC => ready!(self.poll_async_engine(cx))?,
-                    #[cfg(feature = "async-job")]
+                    #[cfg(async_engine)]
                     ErrorCode::WANT_ASYNC_JOB => {
                         if let Some(async_engine) = &mut self.async_engine {
                             ready!(async_engine.poll_retry_later(cx));
@@ -143,9 +143,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SslStream<S> {
                         }
                     }
                     ErrorCode::WANT_WRITE => return Poll::Pending,
-                    #[cfg(feature = "async-job")]
+                    #[cfg(async_engine)]
                     ErrorCode::WANT_ASYNC => ready!(self.poll_async_engine(cx))?,
-                    #[cfg(feature = "async-job")]
+                    #[cfg(async_engine)]
                     ErrorCode::WANT_ASYNC_JOB => {
                         if let Some(async_engine) = &mut self.async_engine {
                             ready!(async_engine.poll_retry_later(cx));
@@ -183,9 +183,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SslStream<S> {
                         }
                     }
                     ErrorCode::WANT_WRITE => return Poll::Pending,
-                    #[cfg(feature = "async-job")]
+                    #[cfg(async_engine)]
                     ErrorCode::WANT_ASYNC => ready!(self.poll_async_engine(cx))?,
-                    #[cfg(feature = "async-job")]
+                    #[cfg(async_engine)]
                     ErrorCode::WANT_ASYNC_JOB => {
                         if let Some(async_engine) = &mut self.async_engine {
                             ready!(async_engine.poll_retry_later(cx));
@@ -203,7 +203,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SslStream<S> {
         }
     }
 
-    #[cfg(not(feature = "async-job"))]
+    #[cfg(not(async_engine))]
     fn poll_shutdown_unpin(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         self.set_cx(cx);
 
@@ -222,7 +222,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SslStream<S> {
         self.inner.get_mut().get_pin_mut().poll_shutdown(cx)
     }
 
-    #[cfg(feature = "async-job")]
+    #[cfg(async_engine)]
     fn poll_shutdown_unpin(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         self.set_cx(cx);
 

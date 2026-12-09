@@ -8,7 +8,7 @@ use anyhow::anyhow;
 use openssl::pkey::{PKey, Private};
 use openssl::ssl::SslContextBuilder;
 use openssl::x509::X509;
-
+#[cfg(feature = "openssl-async-job")]
 use vey_openssl::{PrivateKeyId, SslContextPrivateKeyExt};
 
 use super::OpensslSessionIdContext;
@@ -18,6 +18,7 @@ pub struct OpensslCertificatePair {
     leaf_cert: Vec<u8>,
     chain_certs: Vec<Vec<u8>>,
     key: Vec<u8>,
+    #[cfg(feature = "openssl-async-job")]
     external_key: Option<PrivateKeyId>,
 }
 
@@ -26,7 +27,12 @@ impl OpensslCertificatePair {
         if self.leaf_cert.is_empty() {
             return Err(anyhow!("no certificate set"));
         }
+        #[cfg(feature = "openssl-async-job")]
         if self.key.is_empty() && self.external_key.is_none() {
+            return Err(anyhow!("no private key set"));
+        }
+        #[cfg(not(feature = "openssl-async-job"))]
+        if self.key.is_empty() {
             return Err(anyhow!("no private key set"));
         }
         Ok(())
@@ -44,10 +50,12 @@ impl OpensslCertificatePair {
         &self.key
     }
 
+    #[cfg(feature = "openssl-async-job")]
     pub fn external_private_key(&self) -> Option<&PrivateKeyId> {
         self.external_key.as_ref()
     }
 
+    #[cfg(feature = "openssl-async-job")]
     pub fn is_external_private_key(&self) -> bool {
         self.external_key.is_some()
     }
@@ -85,15 +93,20 @@ impl OpensslCertificatePair {
             .private_key_to_der()
             .map_err(|e| anyhow!("failed to encode private key: {e}"))?;
         self.key = key_der;
-        self.external_key = None;
+        #[cfg(feature = "openssl-async-job")]
+        {
+            self.external_key = None;
+        }
         Ok(())
     }
 
+    #[cfg(feature = "openssl-async-job")]
     pub fn set_external_private_key(&mut self, key_id: PrivateKeyId) {
         self.key.clear();
         self.external_key = Some(key_id);
     }
 
+    #[cfg(feature = "openssl-async-job")]
     pub fn enable_external_private_key(&mut self) -> anyhow::Result<PrivateKeyId> {
         if self.leaf_cert.is_empty() {
             return Err(anyhow!("no certificate set"));
@@ -110,6 +123,7 @@ impl OpensslCertificatePair {
         &self,
         ssl_builder: &mut SslContextBuilder,
     ) -> anyhow::Result<()> {
+        #[cfg(feature = "openssl-async-job")]
         if self.external_key.is_some() {
             return Err(anyhow!(
                 "external private key is not supported on client ssl context"
@@ -133,18 +147,18 @@ impl OpensslCertificatePair {
             .add_cert(&leaf_cert)
             .map_err(|e| anyhow!("failed to add cert to session id context: {e}"))?;
 
+        #[cfg(feature = "openssl-async-job")]
         if let Some(key_id) = &self.external_key {
             ssl_builder
                 .set_external_certificate(&leaf_cert, key_id.clone())
                 .map_err(|e| anyhow!("failed to set external certificate: {e}"))?;
             self.add_chain_certs(ssl_builder)?;
-            Ok(())
-        } else {
-            ssl_builder
-                .set_certificate(&leaf_cert)
-                .map_err(|e| anyhow!("failed to set certificate: {e}"))?;
-            self.add_to_ssl_context(ssl_builder)
+            return Ok(());
         }
+        ssl_builder
+            .set_certificate(&leaf_cert)
+            .map_err(|e| anyhow!("failed to set certificate: {e}"))?;
+        self.add_to_ssl_context(ssl_builder)
     }
 
     fn add_chain_certs(&self, ssl_builder: &mut SslContextBuilder) -> anyhow::Result<()> {

@@ -24,7 +24,7 @@ impl<S> SslIoWrapper<S> {
         self.waker = Some(cx.waker().clone());
     }
 
-    #[cfg(not(any(libressl, boringssl, awslc)))]
+    #[cfg(async_engine)]
     #[inline]
     pub(crate) fn set_noop_waker(&mut self) {
         self.waker = Some(Waker::noop().clone());

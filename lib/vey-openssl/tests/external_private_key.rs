@@ -3,6 +3,8 @@
  * SPDX-FileCopyrightText: 2026 VEY-OSS Developers.
  */
 
+#![cfg(all(feature = "async-job", not(libressl)))]
+
 use std::collections::HashMap;
 use std::future::Future;
 use std::io;
