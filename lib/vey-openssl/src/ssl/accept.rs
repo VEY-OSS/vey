@@ -79,13 +79,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SslAcceptor<S> {
             };
             inner.get_mut().set_cx(cx);
 
-            let res = {
-                #[cfg(all(feature = "async-job", any(boringssl, awslc)))]
-                {
+            let res = cfg_select! {
+                all(feature = "async-job", any(boringssl, awslc)) => {
                     self.external_key.enter_scope(|| inner.accept())
                 }
-                #[cfg(not(all(feature = "async-job", any(boringssl, awslc))))]
-                {
+                _ => {
                     inner.accept()
                 }
             };

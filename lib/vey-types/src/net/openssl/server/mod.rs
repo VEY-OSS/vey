@@ -148,21 +148,21 @@ impl OpensslServerConfigBuilder {
         ssl_builder: &mut SslAcceptorBuilder,
         private_key_provider: Option<PrivateKeyProviderHandle>,
     ) -> anyhow::Result<()> {
-        #[cfg(feature = "openssl-async-job")]
-        {
-            if let Some(provider) = private_key_provider {
-                ssl_builder
-                    .set_private_key_provider(provider)
-                    .map_err(|e| anyhow!("failed to set private key provider: {e}"))?;
-            } else if self.has_external_private_key() {
-                return Err(anyhow!(
-                    "external private key configured without a PrivateKeyProvider"
-                ));
+        cfg_select! {
+            feature = "openssl-async-job" => {
+                if let Some(provider) = private_key_provider {
+                    ssl_builder
+                        .set_private_key_provider(provider)
+                        .map_err(|e| anyhow!("failed to set private key provider: {e}"))?;
+                } else if self.has_external_private_key() {
+                    return Err(anyhow!(
+                        "external private key configured without a PrivateKeyProvider"
+                    ));
+                }
             }
-        }
-        #[cfg(not(feature = "openssl-async-job"))]
-        {
-            let _ = (ssl_builder, private_key_provider);
+            _ => {
+                let _ = (ssl_builder, private_key_provider);
+            }
         }
         Ok(())
     }
@@ -325,12 +325,16 @@ impl OpensslServerConfigBuilder {
                         .map_err(|e| anyhow!("[#{i}] failed to push to ca name stack: {e}"))?;
                 }
             }
-            #[cfg(not(libressl))]
-            ssl_builder
-                .set_verify_cert_store(store_builder.build())
-                .map_err(|e| anyhow!("failed to set verify ca certs: {e}"))?;
-            #[cfg(libressl)]
-            ssl_builder.set_cert_store(store_builder.build());
+            cfg_select! {
+                libressl => {
+                    ssl_builder.set_cert_store(store_builder.build());
+                }
+                _ => {
+                    ssl_builder
+                        .set_verify_cert_store(store_builder.build())
+                        .map_err(|e| anyhow!("failed to set verify ca certs: {e}"))?;
+                }
+            }
             if !subject_stack.is_empty() {
                 ssl_builder.set_client_ca_list(subject_stack);
             }

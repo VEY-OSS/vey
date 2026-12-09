@@ -27,13 +27,17 @@ impl OpensslCertificatePair {
         if self.leaf_cert.is_empty() {
             return Err(anyhow!("no certificate set"));
         }
-        #[cfg(feature = "openssl-async-job")]
-        if self.key.is_empty() && self.external_key.is_none() {
-            return Err(anyhow!("no private key set"));
-        }
-        #[cfg(not(feature = "openssl-async-job"))]
-        if self.key.is_empty() {
-            return Err(anyhow!("no private key set"));
+        cfg_select! {
+            feature = "openssl-async-job" => {
+                if self.key.is_empty() && self.external_key.is_none() {
+                    return Err(anyhow!("no private key set"));
+                }
+            }
+            _ => {
+                if self.key.is_empty() {
+                    return Err(anyhow!("no private key set"));
+                }
+            }
         }
         Ok(())
     }

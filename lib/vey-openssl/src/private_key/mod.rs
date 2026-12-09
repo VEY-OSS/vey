@@ -162,18 +162,17 @@ impl SslContextPrivateKeyExt for SslContextBuilder {
         &mut self,
         provider: Arc<dyn PrivateKeyProvider>,
     ) -> Result<(), ErrorStack> {
-        #[cfg(async_engine)]
-        {
-            openssl3::set_private_key_provider(self, provider)
-        }
-        #[cfg(any(boringssl, awslc))]
-        {
-            boringssl::set_private_key_provider(self, provider)
-        }
-        #[cfg(libressl)]
-        {
-            let _ = provider;
-            Err(ErrorStack::get())
+        cfg_select! {
+            async_engine => {
+                openssl3::set_private_key_provider(self, provider)
+            }
+            any(boringssl, awslc) => {
+                boringssl::set_private_key_provider(self, provider)
+            }
+            _ => {
+                let _ = provider;
+                Err(ErrorStack::get())
+            }
         }
     }
 
@@ -182,18 +181,17 @@ impl SslContextPrivateKeyExt for SslContextBuilder {
         leaf_cert: &X509Ref,
         key_id: PrivateKeyId,
     ) -> Result<(), ErrorStack> {
-        #[cfg(async_engine)]
-        {
-            openssl3::set_external_certificate(self, leaf_cert, key_id)
-        }
-        #[cfg(any(boringssl, awslc))]
-        {
-            boringssl::set_external_certificate(self, leaf_cert, key_id)
-        }
-        #[cfg(libressl)]
-        {
-            let _ = (leaf_cert, key_id);
-            Err(ErrorStack::get())
+        cfg_select! {
+            async_engine => {
+                openssl3::set_external_certificate(self, leaf_cert, key_id)
+            }
+            any(boringssl, awslc) => {
+                boringssl::set_external_certificate(self, leaf_cert, key_id)
+            }
+            _ => {
+                let _ = (leaf_cert, key_id);
+                Err(ErrorStack::get())
+            }
         }
     }
 }
