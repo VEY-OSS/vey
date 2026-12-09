@@ -8,7 +8,6 @@ use std::sync::Arc;
 use anyhow::anyhow;
 use bytes::BytesMut;
 use log::debug;
-use openssl::ssl::Ssl;
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 use tokio::time::Instant;
@@ -17,7 +16,7 @@ use vey_codec::tls::{
     ClientHello, ExtensionType, HandshakeCoalescer, Record, RecordHeader, RecordParseError,
 };
 use vey_io_ext::OnceBufReader;
-use vey_openssl::{SslAcceptor, SslStream};
+use vey_openssl::{SslAcceptor, SslContextExt, SslStream};
 use vey_types::net::{Host, TlsServerName};
 use vey_types::route::HostMatch;
 
@@ -137,7 +136,9 @@ impl TlsAcceptTask {
         clt_r_buf: BytesMut,
     ) -> ServerTaskResult<SslStream<OnceBufReader<TcpStream>>> {
         let tls_config = host.tls_server();
-        let ssl = Ssl::new(&tls_config.ssl_context)
+        let ssl = tls_config
+            .ssl_context
+            .new_ssl(self.ctx.server_config.tls_no_async_mode)
             .map_err(|_| ServerTaskError::InternalServerError("failed to create tls ssl"))?;
         let stream = OnceBufReader::new(stream, clt_r_buf);
         let ssl_acceptor = SslAcceptor::new(ssl, stream, tls_config.accept_timeout)

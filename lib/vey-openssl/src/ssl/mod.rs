@@ -7,6 +7,9 @@ mod error;
 pub use error::SslError;
 use error::{ConvertSslError, SslErrorAction};
 
+use openssl::error::ErrorStack;
+use openssl::ssl::{Ssl, SslContext};
+
 mod wrapper;
 use wrapper::SslIoWrapper;
 
@@ -32,6 +35,38 @@ pub use lazy_accept::SslLazyAcceptor;
 #[cfg_attr(async_engine, path = "async_connect.rs")]
 mod connect;
 pub use connect::SslConnector;
+
+/// Create an SSL object from this context.
+///
+/// With the OpenSSL or Tongsuo ASYNC engine, `tls_no_async_mode == false` also
+/// sets `SslMode::ASYNC`.
+pub trait SslContextExt {
+    fn new_ssl(&self, tls_no_async_mode: bool) -> Result<Ssl, ErrorStack>;
+}
+
+impl SslContextExt for SslContext {
+    fn new_ssl(
+        &self,
+        #[cfg_attr(not(async_engine), allow(unused_variables))] tls_no_async_mode: bool,
+    ) -> Result<Ssl, ErrorStack> {
+        cfg_select! {
+            async_engine => {
+                {
+                    use openssl::ssl::SslMode;
+
+                    let mut ssl = Ssl::new(self)?;
+                    if !tls_no_async_mode {
+                        ssl.set_mode(SslMode::ASYNC);
+                    }
+                    Ok(ssl)
+                }
+            }
+            _ => {
+                Ssl::new(self)
+            }
+        }
+    }
+}
 
 mod types;
 pub use types::SslInfoCallbackWhere;

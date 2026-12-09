@@ -91,6 +91,7 @@ pub(crate) struct HttpExposeServerConfig {
     pub(crate) enable_tls_server: bool,
     pub(crate) global_tls_server: Option<OpensslServerConfigBuilder>,
     pub(crate) tls_ticketer: Option<TlsTicketConfig>,
+    pub(crate) tls_no_async_mode: bool,
     pub(crate) client_hello_recv_timeout: Duration,
 }
 
@@ -130,6 +131,7 @@ impl HttpExposeServerConfig {
             enable_tls_server: false,
             global_tls_server: None,
             tls_ticketer: None,
+            tls_no_async_mode: false,
             client_hello_recv_timeout: Duration::from_secs(1),
         }
     }
@@ -326,6 +328,10 @@ impl HttpExposeServerConfig {
                 let ticketer = TlsTicketConfig::parse_yaml(v, Some(lookup_dir))
                     .context(format!("invalid tls ticket config value for key {k}"))?;
                 self.tls_ticketer = Some(ticketer);
+                Ok(())
+            }
+            "tls_no_async_mode" => {
+                self.tls_no_async_mode = vey_yaml::value::as_bool(v)?;
                 Ok(())
             }
             "client_hello_recv_timeout" => {

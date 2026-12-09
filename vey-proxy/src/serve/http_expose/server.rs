@@ -12,7 +12,6 @@ use arc_swap::{ArcSwap, ArcSwapOption};
 use async_trait::async_trait;
 use bytes::BytesMut;
 use log::debug;
-use openssl::ssl::Ssl;
 #[cfg(feature = "quic")]
 use quinn::Connection;
 use slog::Logger;
@@ -30,7 +29,7 @@ use vey_daemon::listen::{
 };
 use vey_daemon::server::{BaseServer, ClientConnectionInfo, ServerReloadCommand};
 use vey_io_ext::{AsyncStream, IdleWheel, OnceBufReader};
-use vey_openssl::{SslAcceptor, SslStream};
+use vey_openssl::{SslAcceptor, SslContextExt, SslStream};
 use vey_types::acl::{AclAction, AclNetworkRule};
 use vey_types::metrics::NodeName;
 use vey_types::net::{
@@ -284,7 +283,10 @@ impl HttpExposeServer {
             return;
         };
 
-        let Ok(ssl) = Ssl::new(&tls_config.ssl_context) else {
+        let Ok(ssl) = tls_config
+            .ssl_context
+            .new_ssl(self.config.tls_no_async_mode)
+        else {
             self.listen_stats.add_failed();
             return;
         };

@@ -11,7 +11,6 @@ use anyhow::{Context, anyhow};
 use arc_swap::ArcSwap;
 use async_trait::async_trait;
 use log::debug;
-use openssl::ssl::Ssl;
 #[cfg(feature = "quic")]
 use quinn::Connection;
 use tokio::net::TcpStream;
@@ -24,7 +23,7 @@ use vey_daemon::listen::{
 };
 use vey_daemon::server::{BaseServer, ClientConnectionInfo, ServerReloadCommand};
 use vey_io_ext::haproxy::{ProxyProtocolV1Reader, ProxyProtocolV2Reader};
-use vey_openssl::{SslAcceptor, SslStream};
+use vey_openssl::{SslAcceptor, SslContextExt, SslStream};
 use vey_types::acl::{AclAction, AclNetworkRule};
 use vey_types::metrics::NodeName;
 use vey_types::net::{
@@ -159,7 +158,11 @@ impl UsualTlsPort {
     }
 
     async fn run_task(&self, mut stream: TcpStream, mut cc_info: ClientConnectionInfo) {
-        let Ok(ssl) = Ssl::new(&self.tls_server_config.ssl_context) else {
+        let Ok(ssl) = self
+            .tls_server_config
+            .ssl_context
+            .new_ssl(self.config.tls_no_async_mode)
+        else {
             self.listen_stats.add_dropped();
             return;
         };

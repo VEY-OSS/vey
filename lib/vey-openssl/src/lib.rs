@@ -36,7 +36,9 @@ mod ssl;
 pub use ssl::SslAsyncModeExt;
 #[cfg(not(libressl))]
 pub use ssl::SslLazyAcceptor;
-pub use ssl::{SslAcceptor, SslConnector, SslError, SslInfoCallbackWhere, SslStream};
+pub use ssl::{
+    SslAcceptor, SslConnector, SslContextExt, SslError, SslInfoCallbackWhere, SslStream,
+};
 
 const OPENSSL_VARIANT: Option<&str> = option_env!("VEY_OPENSSL_VARIANT");
 

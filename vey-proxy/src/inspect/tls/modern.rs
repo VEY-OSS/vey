@@ -5,11 +5,10 @@
  */
 
 use anyhow::anyhow;
-use openssl::ssl::Ssl;
 
 use vey_dpi::{Protocol, ProtocolInspector};
 use vey_io_ext::OnceBufReader;
-use vey_openssl::{SslAcceptor, SslConnector};
+use vey_openssl::{SslAcceptor, SslConnector, SslContextExt};
 use vey_types::net::{AlpnProtocol, Host, TlsCertUsage, TlsServiceType};
 
 use super::{ParsedClientHello, TlsInterceptIo, TlsInterceptObject, TlsInterceptionError};
@@ -38,8 +37,12 @@ where
             ups_w,
         } = self.io.take().unwrap();
 
-        let mut clt_ssl =
-            Ssl::new(&self.tls_interception.server_config.ssl_context).map_err(|e| {
+        let mut clt_ssl = self
+            .tls_interception
+            .server_config
+            .ssl_context
+            .new_ssl(self.tls_interception.tls_no_async_mode)
+            .map_err(|e| {
                 TlsInterceptionError::InternalOpensslServerError(anyhow!(
                     "failed to get new SSL state: {e}"
                 ))

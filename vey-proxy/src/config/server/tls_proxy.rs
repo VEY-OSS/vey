@@ -54,6 +54,7 @@ pub(crate) struct TlsProxyServerConfig {
     pub(crate) tcp_misc_opts: TcpMiscSockOpts,
     pub(crate) extra_metrics_tags: Option<Arc<MetricTagMap>>,
     pub(crate) tls_ticketer: Option<TlsTicketConfig>,
+    pub(crate) tls_no_async_mode: bool,
     pub(crate) client_hello_recv_timeout: Duration,
 }
 
@@ -79,6 +80,7 @@ impl TlsProxyServerConfig {
             tcp_misc_opts: Default::default(),
             extra_metrics_tags: None,
             tls_ticketer: None,
+            tls_no_async_mode: false,
             client_hello_recv_timeout: Duration::from_secs(1),
         }
     }
@@ -193,6 +195,10 @@ impl TlsProxyServerConfig {
                 let ticketer = TlsTicketConfig::parse_yaml(v, Some(lookup_dir))
                     .context(format!("invalid tls ticket config value for key {k}"))?;
                 self.tls_ticketer = Some(ticketer);
+                Ok(())
+            }
+            "tls_no_async_mode" => {
+                self.tls_no_async_mode = vey_yaml::value::as_bool(v)?;
                 Ok(())
             }
             "client_hello_recv_timeout" => {

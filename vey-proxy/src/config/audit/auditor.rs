@@ -39,6 +39,7 @@ pub(crate) struct AuditorConfig {
     pub(crate) tls_ticketer: Option<TlsTicketConfig>,
     pub(crate) tls_interception_client: OpensslInterceptionClientConfigBuilder,
     pub(crate) tls_interception_server: OpensslInterceptionServerConfigBuilder,
+    pub(crate) tls_no_async_mode: bool,
     pub(crate) tls_stream_dump: Option<StreamDumpConfig>,
     pub(crate) log_uri_max_chars: usize,
     pub(crate) server_id: Option<HttpServerId>,
@@ -78,6 +79,7 @@ impl AuditorConfig {
             tls_ticketer: None,
             tls_interception_client: Default::default(),
             tls_interception_server: Default::default(),
+            tls_no_async_mode: false,
             tls_stream_dump: None,
             log_uri_max_chars: 1024,
             server_id: None,
@@ -172,6 +174,10 @@ impl AuditorConfig {
                         "invalid tls interception server config value for key {k}"
                     ))?;
                 self.tls_interception_server = builder;
+                Ok(())
+            }
+            "tls_no_async_mode" => {
+                self.tls_no_async_mode = vey_yaml::value::as_bool(v)?;
                 Ok(())
             }
             "tls_stream_dump" => {

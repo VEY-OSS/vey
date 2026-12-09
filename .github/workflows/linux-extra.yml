@@ -102,6 +102,7 @@ jobs:
         component:
           - vey-keyless
           - vey-gateway
+          - vey-proxy
     steps:
       - name: Checkout sources
         uses: actions/checkout@v7
@@ -115,7 +116,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install capnproto libssl-dev
+          sudo apt-get install capnproto libc-ares-dev libssl-dev python3-dev
       - name: Cargo clean
         run: cargo clean
       - name: Cargo build

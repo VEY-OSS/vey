@@ -136,4 +136,5 @@ vendored-tongsuo = ["openssl/tongsuo", "openssl-probe", "vey-cert-agent/tongsuo"
 vendored-boringssl = ["openssl/boringssl", "openssl-probe"]
 vendored-aws-lc = ["openssl/aws-lc", "openssl-probe"]
 vendored-aws-lc-fips = ["openssl/aws-lc-fips", "openssl-probe"]
+openssl-async-job = ["vey-openssl/async-job", "vey-daemon/openssl-async-job", "vey-types/openssl-async-job"]
 vendored-c-ares = ["c-ares", "vey-resolver/vendored-c-ares"]

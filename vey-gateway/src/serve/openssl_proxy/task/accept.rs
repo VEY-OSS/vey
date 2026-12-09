@@ -21,7 +21,7 @@ use vey_codec::tls::{
 };
 use vey_daemon::stat::task::TcpStreamConnectionStats;
 use vey_io_ext::{LimitedStream, OnceBufReader};
-use vey_openssl::{SslAcceptor, SslStream};
+use vey_openssl::{SslAcceptor, SslContextExt, SslStream};
 use vey_types::limit::GaugeSemaphorePermit;
 use vey_types::net::{Host, TlsServerName};
 use vey_types::route::HostMatch;
@@ -248,23 +248,7 @@ impl OpensslAcceptTask {
             .map_err(|e| anyhow!("failed to accept ssl handshake: {e}"))
     }
 
-    #[cfg(not(feature = "openssl-async-job"))]
     fn build_ssl(&self, ssl_ctx: &SslContext) -> Result<Ssl, ErrorStack> {
-        Ssl::new(ssl_ctx)
-    }
-
-    #[cfg(feature = "openssl-async-job")]
-    fn build_ssl(&self, ssl_ctx: &SslContext) -> Result<Ssl, ErrorStack> {
-        use openssl::ssl::SslMode;
-        use tokio::runtime::{Handle, RuntimeFlavor};
-
-        let mut ssl = Ssl::new(ssl_ctx)?;
-        if self.ctx.server_config.tls_no_async_mode {
-            return Ok(ssl);
-        }
-        if Handle::current().runtime_flavor() == RuntimeFlavor::CurrentThread {
-            ssl.set_mode(SslMode::ASYNC);
-        }
-        Ok(ssl)
+        ssl_ctx.new_ssl(self.ctx.server_config.tls_no_async_mode)
     }
 }

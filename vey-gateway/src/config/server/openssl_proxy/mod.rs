@@ -62,7 +62,6 @@ pub(crate) struct OpensslProxyServerConfig {
     pub(crate) tcp_copy: StreamCopyConfig,
     pub(crate) tcp_misc_opts: TcpMiscSockOpts,
     pub(crate) tls_ticketer: Option<TlsTicketConfig>,
-    #[cfg(feature = "openssl-async-job")]
     pub(crate) tls_no_async_mode: bool,
     pub(crate) spawn_task_unconstrained: bool,
 }
@@ -90,7 +89,6 @@ impl OpensslProxyServerConfig {
             tcp_copy: Default::default(),
             tcp_misc_opts: Default::default(),
             tls_ticketer: None,
-            #[cfg(feature = "openssl-async-job")]
             tls_no_async_mode: false,
             spawn_task_unconstrained: false,
         }
@@ -231,7 +229,6 @@ impl OpensslProxyServerConfig {
                 self.tls_ticketer = Some(ticketer);
                 Ok(())
             }
-            #[cfg(feature = "openssl-async-job")]
             "tls_no_async_mode" => {
                 self.tls_no_async_mode = vey_yaml::value::as_bool(v)?;
                 Ok(())

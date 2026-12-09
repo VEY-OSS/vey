@@ -87,6 +87,7 @@ pub(crate) struct TlsInterceptionContext {
     pub(super) cert_agent: Arc<CertAgentHandle>,
     pub(super) client_config: Arc<OpensslInterceptionClientConfig>,
     pub(super) server_config: Arc<OpensslInterceptionServerConfig>,
+    pub(super) tls_no_async_mode: bool,
     stream_dumper: Arc<Vec<StreamDumper>>,
 }
 
@@ -96,6 +97,7 @@ impl TlsInterceptionContext {
         client_config: OpensslInterceptionClientConfig,
         server_config: OpensslInterceptionServerConfig,
         dump_config: Option<StreamDumpConfig>,
+        tls_no_async_mode: bool,
     ) -> anyhow::Result<Self> {
         let mut stream_dumper = Vec::new();
         if let Some(dump) = dump_config {
@@ -124,6 +126,7 @@ impl TlsInterceptionContext {
             cert_agent: Arc::new(cert_agent),
             client_config: Arc::new(client_config),
             server_config: Arc::new(server_config),
+            tls_no_async_mode,
             stream_dumper: Arc::new(stream_dumper),
         })
     }
