@@ -491,7 +491,7 @@ fn current_thread_zero_overhead_and_multi_thread_pool_lifecycle() {
 
     // Phase 5: Verify OpensslAsyncTask (including simulated QAT ASYNC_pause_job +
     // async callback wakeup and timeout cleanup) works on a multi-thread runtime.
-    #[cfg(all(feature = "async-job", not(any(libressl, boringssl, awslc))))]
+    #[cfg(async_engine)]
     {
         use libc::{c_int, c_void};
         use vey_openssl::async_job::{OpensslAsyncOutput, SyncOperation, TokioAsyncOperation};

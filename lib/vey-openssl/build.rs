@@ -17,10 +17,10 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(boringssl)");
     println!("cargo:rustc-check-cfg=cfg(awslc)");
     println!("cargo:rustc-check-cfg=cfg(awslc_fips)");
-    // OpenSSL/Tongsuo ASYNC_JOB engine. The `async-job` feature itself is
-    // backend-agnostic and always exports the external private-key API.
+    // ASYNC_JOB engine, present on OpenSSL and Tongsuo when `async-job` is on.
     println!("cargo:rustc-check-cfg=cfg(async_engine)");
 
+    let mut async_engine = false;
     if env::var("DEP_OPENSSL_LIBRESSL").is_ok() {
         println!("cargo:rustc-cfg=libressl");
         println!("cargo:rustc-env=VEY_OPENSSL_VARIANT=LibreSSL");
@@ -34,6 +34,7 @@ fn main() {
         }
         println!("cargo:rustc-cfg=tongsuo");
         println!("cargo:rustc-env=VEY_OPENSSL_VARIANT=Tongsuo");
+        async_engine = true;
     } else if env::var("DEP_OPENSSL_BORINGSSL").is_ok() {
         println!("cargo:rustc-cfg=boringssl");
         println!("cargo:rustc-env=VEY_OPENSSL_VARIANT=BoringSSL");
@@ -53,14 +54,10 @@ fn main() {
             );
         }
         println!("cargo:rustc-env=VEY_OPENSSL_VARIANT=OpenSSL");
+        async_engine = true;
     }
 
-    let async_job = env::var("CARGO_FEATURE_ASYNC_JOB").is_ok();
-    let other_backend = env::var("DEP_OPENSSL_LIBRESSL").is_ok()
-        || env::var("DEP_OPENSSL_BORINGSSL").is_ok()
-        || env::var("DEP_OPENSSL_AWSLC").is_ok()
-        || env::var("DEP_OPENSSL_AWSLC_FIPS").is_ok();
-    if async_job && !other_backend {
+    if async_engine && env::var("CARGO_FEATURE_ASYNC_JOB").is_ok() {
         println!("cargo:rustc-cfg=async_engine");
     }
 }

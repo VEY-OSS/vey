@@ -13,6 +13,10 @@ use openssl::pkey::{HasPublic, PKeyRef};
 use openssl::ssl::SslContextBuilder;
 use openssl::x509::{X509Pubkey, X509Ref};
 
+// `async-job` enables these crates for the OpenSSL ASYNC engine. Name them in
+// this module so the feature keeps them in use on every backend.
+use {anyhow as _, atomic_waker as _, thiserror as _};
+
 #[cfg(not(libressl))]
 mod slot;
 #[cfg(not(libressl))]
@@ -20,7 +24,7 @@ pub(crate) use slot::ExternalKeySlot;
 
 #[cfg(any(boringssl, awslc))]
 mod boringssl;
-#[cfg(not(any(libressl, boringssl, awslc)))]
+#[cfg(async_engine)]
 mod openssl3;
 
 /// Identifier of an external private key, defaulting to the 20-byte SHA-1
@@ -158,7 +162,7 @@ impl SslContextPrivateKeyExt for SslContextBuilder {
         &mut self,
         provider: Arc<dyn PrivateKeyProvider>,
     ) -> Result<(), ErrorStack> {
-        #[cfg(not(any(libressl, boringssl, awslc)))]
+        #[cfg(async_engine)]
         {
             openssl3::set_private_key_provider(self, provider)
         }
@@ -178,7 +182,7 @@ impl SslContextPrivateKeyExt for SslContextBuilder {
         leaf_cert: &X509Ref,
         key_id: PrivateKeyId,
     ) -> Result<(), ErrorStack> {
-        #[cfg(not(any(libressl, boringssl, awslc)))]
+        #[cfg(async_engine)]
         {
             openssl3::set_external_certificate(self, leaf_cert, key_id)
         }

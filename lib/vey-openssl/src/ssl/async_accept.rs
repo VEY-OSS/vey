@@ -269,7 +269,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SslAcceptor<S> {
     ///   - https://github.com/openssl/openssl/discussions/23158
     pub async fn accept(mut self) -> io::Result<SslStream<S>> {
         poll_fn(|cx| self.poll_accept(cx)).await?;
-        Ok(SslStream::new(
+        Ok(SslStream::with_async_engine(
             self.inner.take().unwrap(),
             self.async_engine.take(),
         ))

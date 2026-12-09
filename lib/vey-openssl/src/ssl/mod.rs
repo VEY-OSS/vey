@@ -20,7 +20,6 @@ use async_mode::{AsyncEnginePoller, NullIo, detach_ssl_for_drain};
 mod stream;
 pub use stream::SslStream;
 
-#[cfg_attr(not(async_engine), path = "accept.rs")]
 #[cfg_attr(async_engine, path = "async_accept.rs")]
 mod accept;
 pub use accept::SslAcceptor;
@@ -30,7 +29,6 @@ mod lazy_accept;
 #[cfg(not(libressl))]
 pub use lazy_accept::SslLazyAcceptor;
 
-#[cfg_attr(not(async_engine), path = "connect.rs")]
 #[cfg_attr(async_engine, path = "async_connect.rs")]
 mod connect;
 pub use connect::SslConnector;

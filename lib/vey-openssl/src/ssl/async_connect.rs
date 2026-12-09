@@ -118,7 +118,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SslConnector<S> {
 
     pub async fn connect(mut self) -> io::Result<SslStream<S>> {
         future::poll_fn(|cx| self.poll_connect(cx)).await?;
-        Ok(SslStream::new(
+        Ok(SslStream::with_async_engine(
             self.inner.take().unwrap(),
             self.async_engine.take(),
         ))

@@ -25,13 +25,17 @@ pub struct SslStream<S> {
 }
 
 impl<S> SslStream<S> {
-    #[cfg(not(async_engine))]
+    #[cfg_attr(async_engine, allow(dead_code))]
     pub(crate) fn new(inner: ssl::SslStream<SslIoWrapper<S>>) -> Self {
-        SslStream { inner }
+        SslStream {
+            inner,
+            #[cfg(async_engine)]
+            async_engine: None,
+        }
     }
 
     #[cfg(async_engine)]
-    pub(crate) fn new(
+    pub(crate) fn with_async_engine(
         inner: ssl::SslStream<SslIoWrapper<S>>,
         async_engine: Option<AsyncEnginePoller>,
     ) -> Self {
@@ -203,34 +207,17 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SslStream<S> {
         }
     }
 
-    #[cfg(not(async_engine))]
     fn poll_shutdown_unpin(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         self.set_cx(cx);
 
-        if let Err(e) = self.inner.shutdown() {
-            match e.code() {
-                ErrorCode::ZERO_RETURN => {}
-                ErrorCode::WANT_READ | ErrorCode::WANT_WRITE => return Poll::Pending,
-                _ => {
-                    return Poll::Ready(Err(e
-                        .into_io_error()
-                        .unwrap_or_else(|e| e.build_io_error(SslErrorAction::Shutdown))));
-                }
-            }
-        }
-
-        self.inner.get_mut().get_pin_mut().poll_shutdown(cx)
-    }
-
-    #[cfg(async_engine)]
-    fn poll_shutdown_unpin(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        self.set_cx(cx);
-
+        #[allow(clippy::never_loop)]
         while let Err(e) = self.inner.shutdown() {
             match e.code() {
                 ErrorCode::ZERO_RETURN => break,
                 ErrorCode::WANT_READ | ErrorCode::WANT_WRITE => return Poll::Pending,
+                #[cfg(async_engine)]
                 ErrorCode::WANT_ASYNC => ready!(self.poll_async_engine(cx))?,
+                #[cfg(async_engine)]
                 ErrorCode::WANT_ASYNC_JOB => {
                     if let Some(async_engine) = &mut self.async_engine {
                         ready!(async_engine.poll_retry_later(cx));

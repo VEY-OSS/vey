@@ -13,9 +13,8 @@ const DEFAULT_THREAD_NAME_PREFIX: &str = "openssl-async";
 /// `ASYNC_JOB` operations (external private keys or hardware async engines such
 /// as QAT) are driven from a multi-threaded Tokio runtime.
 ///
-/// On a `current_thread` Tokio runtime (and on BoringSSL / AWS-LC where no
-/// `ASYNC_JOB` fiber is used), handshakes run inline on the caller's thread
-/// without initializing or touching this pool.
+/// On a `current_thread` Tokio runtime, handshakes run inline on the caller's
+/// thread without initializing this pool.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AsyncJobPoolConfig {
     thread_number: NonZeroUsize,
@@ -128,24 +127,16 @@ pub fn is_async_job_pool_initialized() -> bool {
     state.initialized
 }
 
-#[cfg(not(any(libressl, boringssl, awslc)))]
 mod imp {
-    #[cfg(not(feature = "async-job"))]
-    use std::collections::VecDeque;
-    #[cfg(feature = "async-job")]
     use std::future::Future;
     use std::panic::{self, AssertUnwindSafe};
-    #[cfg(feature = "async-job")]
     use std::pin::Pin;
-    #[cfg(not(feature = "async-job"))]
-    use std::sync::Condvar;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex, OnceLock, mpsc};
     use std::thread::{self, JoinHandle, Thread, ThreadId};
 
     use openssl::ssl::{SslMode, SslRef};
     use tokio::runtime::{Handle, RuntimeFlavor};
-    #[cfg(feature = "async-job")]
     use tokio::sync::mpsc as tokio_mpsc;
 
     use super::{AsyncJobPoolConfig, CONFIG_STATE};
@@ -222,47 +213,6 @@ mod imp {
         completion.caller.unpark();
     }
 
-    #[cfg(not(feature = "async-job"))]
-    struct WorkerQueue {
-        tasks: Mutex<(VecDeque<SyncTask>, bool)>,
-        condvar: Condvar,
-    }
-
-    #[cfg(not(feature = "async-job"))]
-    impl WorkerQueue {
-        fn new() -> Self {
-            WorkerQueue {
-                tasks: Mutex::new((VecDeque::new(), false)),
-                condvar: Condvar::new(),
-            }
-        }
-
-        fn push(&self, task: SyncTask) -> bool {
-            let mut guard = self
-                .tasks
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if guard.1 {
-                return false;
-            }
-            guard.0.push_back(task);
-            drop(guard);
-            self.condvar.notify_one();
-            true
-        }
-
-        fn close(&self) {
-            let mut guard = self
-                .tasks
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            guard.1 = true;
-            drop(guard);
-            self.condvar.notify_all();
-        }
-    }
-
-    #[cfg(feature = "async-job")]
     enum WorkerMsg {
         Sync(SyncTask),
         Drain(Pin<Box<dyn Future<Output = ()> + Send>>),
@@ -270,9 +220,6 @@ mod imp {
 
     struct Worker {
         thread_id: ThreadId,
-        #[cfg(not(feature = "async-job"))]
-        queue: Arc<WorkerQueue>,
-        #[cfg(feature = "async-job")]
         sender: Mutex<Option<tokio_mpsc::UnboundedSender<WorkerMsg>>>,
         join_handle: Mutex<Option<JoinHandle<()>>>,
     }
@@ -288,97 +235,44 @@ mod imp {
             let max_size = config.async_job_max_size;
             let init_size = config.async_job_init_size;
             let (ready_tx, ready_rx) = mpsc::sync_channel::<ThreadId>(1);
+            let (tx, mut rx) = tokio_mpsc::unbounded_channel::<WorkerMsg>();
+            let join_handle = builder
+                .spawn(move || {
+                    init_openssl_async_thread(max_size, init_size);
 
-            #[cfg(not(feature = "async-job"))]
-            {
-                let queue = Arc::new(WorkerQueue::new());
-                let worker_queue = queue.clone();
-                let join_handle = builder
-                    .spawn(move || {
-                        init_openssl_async_thread(max_size, init_size);
-                        let _ = ready_tx.send(thread::current().id());
+                    let rt = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .expect("failed to build openssl async worker runtime");
+                    let local = tokio::task::LocalSet::new();
 
-                        loop {
-                            let task = {
-                                let mut guard = worker_queue
-                                    .tasks
-                                    .lock()
-                                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                                loop {
-                                    if let Some(task) = guard.0.pop_front() {
-                                        break Some(task);
-                                    }
-                                    if guard.1 {
-                                        break None;
-                                    }
-                                    guard = worker_queue
-                                        .condvar
-                                        .wait(guard)
-                                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                                }
-                            };
-                            match task {
-                                Some(task) => task.execute(),
-                                None => break,
+                    let _ = ready_tx.send(thread::current().id());
+
+                    rt.block_on(local.run_until(async move {
+                        while let Some(msg) = rx.recv().await {
+                            handle_worker_msg(msg);
+                            while let Ok(msg) = rx.try_recv() {
+                                handle_worker_msg(msg);
                             }
                         }
+                    }));
+                    // Drive any remaining in-flight hardware drain tasks to completion
+                    // before tearing down this thread's OpenSSL ASYNC_JOB pool.
+                    rt.block_on(local);
 
-                        cleanup_openssl_async_thread();
-                    })
-                    .expect("failed to spawn openssl async worker thread");
-
-                let thread_id = ready_rx
-                    .recv()
-                    .expect("openssl async worker thread exited during startup");
-
-                Arc::new(Worker {
-                    thread_id,
-                    queue,
-                    join_handle: Mutex::new(Some(join_handle)),
+                    cleanup_openssl_async_thread();
                 })
-            }
+                .expect("failed to spawn openssl async worker thread");
 
-            #[cfg(feature = "async-job")]
-            {
-                let (tx, mut rx) = tokio_mpsc::unbounded_channel::<WorkerMsg>();
-                let join_handle = builder
-                    .spawn(move || {
-                        init_openssl_async_thread(max_size, init_size);
+            let thread_id = ready_rx
+                .recv()
+                .expect("openssl async worker thread exited during startup");
 
-                        let rt = tokio::runtime::Builder::new_current_thread()
-                            .enable_all()
-                            .build()
-                            .expect("failed to build openssl async worker runtime");
-                        let local = tokio::task::LocalSet::new();
-
-                        let _ = ready_tx.send(thread::current().id());
-
-                        rt.block_on(local.run_until(async move {
-                            while let Some(msg) = rx.recv().await {
-                                handle_worker_msg(msg);
-                                while let Ok(msg) = rx.try_recv() {
-                                    handle_worker_msg(msg);
-                                }
-                            }
-                        }));
-                        // Drive any remaining in-flight hardware drain tasks to completion
-                        // before tearing down this thread's OpenSSL ASYNC_JOB pool.
-                        rt.block_on(local);
-
-                        cleanup_openssl_async_thread();
-                    })
-                    .expect("failed to spawn openssl async worker thread");
-
-                let thread_id = ready_rx
-                    .recv()
-                    .expect("openssl async worker thread exited during startup");
-
-                Arc::new(Worker {
-                    thread_id,
-                    sender: Mutex::new(Some(tx)),
-                    join_handle: Mutex::new(Some(join_handle)),
-                })
-            }
+            Arc::new(Worker {
+                thread_id,
+                sender: Mutex::new(Some(tx)),
+                join_handle: Mutex::new(Some(join_handle)),
+            })
         }
 
         fn run<F, R>(&self, f: F) -> R
@@ -401,9 +295,6 @@ mod imp {
                 data: (&mut payload as *mut TaskPayload<F, R>).cast(),
             };
 
-            #[cfg(not(feature = "async-job"))]
-            let sent = self.queue.push(task);
-            #[cfg(feature = "async-job")]
             let sent = {
                 let guard = self
                     .sender
@@ -436,7 +327,6 @@ mod imp {
             }
         }
 
-        #[cfg(feature = "async-job")]
         fn spawn_drain<Fut>(&self, fut: Fut) -> bool
         where
             Fut: Future<Output = ()> + Send + 'static,
@@ -451,16 +341,11 @@ mod imp {
         }
 
         fn shutdown(&self) {
-            #[cfg(not(feature = "async-job"))]
-            self.queue.close();
-            #[cfg(feature = "async-job")]
-            {
-                let mut guard = self
-                    .sender
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                guard.take();
-            }
+            let mut guard = self
+                .sender
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.take();
 
             if let Some(handle) = self
                 .join_handle
@@ -473,7 +358,6 @@ mod imp {
         }
     }
 
-    #[cfg(feature = "async-job")]
     fn handle_worker_msg(msg: WorkerMsg) {
         match msg {
             WorkerMsg::Sync(task) => task.execute(),
@@ -569,7 +453,6 @@ mod imp {
             }
         }
 
-        #[cfg(feature = "async-job")]
         pub(crate) fn for_current_runtime() -> Option<Self> {
             if !Self::is_current_thread_runtime() {
                 Some(global_pool().acquire())
@@ -587,7 +470,6 @@ mod imp {
             self.worker.run(f)
         }
 
-        #[cfg(feature = "async-job")]
         pub(crate) fn spawn_drain<Fut>(&self, fut: Fut) -> bool
         where
             Fut: Future<Output = ()> + Send + 'static,
@@ -652,5 +534,4 @@ mod imp {
     }
 }
 
-#[cfg(not(any(libressl, boringssl, awslc)))]
 pub(crate) use imp::AsyncWorkerHandle;

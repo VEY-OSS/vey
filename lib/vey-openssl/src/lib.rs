@@ -6,11 +6,6 @@
 
 mod ffi;
 
-// OpenSSL's ASYNC engine is the only backend that calls these crates. Other
-// backends still turn on `async-job` for the external private-key API.
-#[cfg(all(feature = "async-job", not(async_engine)))]
-use {anyhow as _, atomic_waker as _, thiserror as _};
-
 #[cfg(async_engine)]
 pub mod async_pool;
 #[cfg(async_engine)]
