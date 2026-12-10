@@ -14,12 +14,13 @@ openssl-sys.workspace = true
 openssl.workspace = true
 tokio = { workspace = true, features = ["net", "rt", "time"] }
 anyhow = { workspace = true, optional = true }
+log = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }
 atomic-waker = { workspace = true, optional = true }
 
 [features]
 default = []
-async-job = ["dep:anyhow", "dep:thiserror", "dep:atomic-waker", "tokio/sync"]
+async-job = ["dep:anyhow", "dep:log", "dep:thiserror", "dep:atomic-waker", "tokio/sync"]
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "io-util", "sync", "rt", "rt-multi-thread"] }

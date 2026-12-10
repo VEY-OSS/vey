@@ -6,21 +6,20 @@
 
 mod ffi;
 
-#[cfg(async_engine)]
+#[cfg(feature = "async-job")]
+#[cfg_attr(async_engine, path = "async_job/mod.rs")]
+#[cfg_attr(not(async_engine), path = "no_async_engine/async_job.rs")]
+pub mod async_job;
+
+#[cfg(feature = "async-job")]
+#[cfg_attr(async_engine, path = "async_pool.rs")]
+#[cfg_attr(not(async_engine), path = "no_async_engine/async_pool.rs")]
 pub mod async_pool;
-#[cfg(async_engine)]
-pub use async_pool::{
-    AsyncJobPoolConfig, async_job_pool_config, is_async_job_pool_initialized,
-    set_async_job_pool_config,
-};
 
 #[cfg(async_engine)]
 mod poll_fd;
 #[cfg(async_engine)]
 mod retry;
-
-#[cfg(async_engine)]
-pub mod async_job;
 
 // Non-blocking external private keys are enabled by `async-job` on every backend.
 #[cfg(feature = "async-job")]

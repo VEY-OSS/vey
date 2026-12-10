@@ -126,6 +126,56 @@ Maximum number of I/O events processed per runtime tick.
 
 **default**: ``1024``, Tokio default value
 
+openssl_async_job_thread_number
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+**optional**, **type**: non-zero usize
+
+Thread count of the OpenSSL async-job pool. Parsing this key writes the
+process-wide pool configuration. Threads are created on the first handshake
+that needs them from a multi-thread main runtime. Each pool thread is a
+current-thread runtime and calls ``ASYNC_init_thread``.
+
+Without the OpenSSL ASYNC engine the key is ignored and a warning is logged.
+
+**default**: ``min(logical CPU count, 4)``
+
+A current-thread main runtime (``thread_number: 0``) runs async jobs on that
+thread and does not start this pool.
+
+.. availability::
+
+   Built with the ``openssl-async-job`` feature. ``vey-proxy`` and
+   ``vey-gateway`` enable it through that feature.
+
+openssl_async_job_init_size
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+**optional**, **type**: usize
+
+Number of ``ASYNC_JOB`` objects pre-created on each pool thread.
+Passed as ``init_size`` to ``ASYNC_init_thread``.
+
+**default**: ``0``
+
+.. availability::
+
+   Built with the ``openssl-async-job`` feature.
+
+openssl_async_job_max_size
+^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+**optional**, **type**: usize
+
+Maximum number of ``ASYNC_JOB`` objects on each pool thread.
+``0`` means no limit. Passed as ``max_size`` to ``ASYNC_init_thread``.
+
+**default**: ``0``
+
+.. availability::
+
+   Built with the ``openssl-async-job`` feature.
+
 Daemon Quit Control
 -------------------
 

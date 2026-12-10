@@ -3497,6 +3497,7 @@ dependencies = [
  "atomic-waker",
  "bitflags",
  "libc",
+ "log",
  "thiserror",
  "tokio",
  "variant-ssl",

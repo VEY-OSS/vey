@@ -87,7 +87,7 @@ struct TaskState<T: AsyncOperation> {
 /// caller's thread with zero dispatch overhead. Under a **multi-threaded** Tokio
 /// runtime, [`TokioAsyncOperation::build_async_task`](crate::async_job::TokioAsyncOperation::build_async_task)
 /// automatically pins the `ASYNC_JOB` to a worker thread from the internal
-/// async-job pool (configured via [`crate::set_async_job_pool_config`]).
+/// async-job pool.
 pub struct OpensslAsyncTask<T: AsyncOperation> {
     state: Option<TaskState<T>>,
     sleep_future: Pin<Box<Sleep>>,

@@ -15,7 +15,7 @@ use openssl::x509::{X509Pubkey, X509Ref};
 
 // `async-job` enables these crates for the OpenSSL ASYNC engine. Name them in
 // this module so the feature keeps them in use on every backend.
-use {anyhow as _, atomic_waker as _, thiserror as _};
+use {anyhow as _, atomic_waker as _, log as _, thiserror as _};
 
 #[cfg(not(libressl))]
 mod slot;

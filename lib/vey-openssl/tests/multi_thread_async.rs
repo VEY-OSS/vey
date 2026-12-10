@@ -33,9 +33,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::oneshot;
 
 #[cfg(async_engine)]
-use vey_openssl::{
-    AsyncJobPoolConfig, async_job_pool_config, is_async_job_pool_initialized,
-    set_async_job_pool_config,
+use vey_openssl::async_pool::{
+    set_async_job_pool_init_size, set_async_job_pool_max_size, set_async_job_pool_thread_number,
 };
 use vey_openssl::{
     DecryptRequest, PrivateKeyId, PrivateKeyOperation, PrivateKeyProvider, RsaDecryptPadding,
@@ -355,8 +354,6 @@ fn current_thread_zero_overhead_and_multi_thread_pool_lifecycle() {
     let ec_ctx = Arc::new(ec_builder.build().into_context());
 
     // Phase 1: Running on a current_thread runtime must NOT initialize the pool.
-    #[cfg(async_engine)]
-    assert!(!is_async_job_pool_initialized());
     let current_rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -366,22 +363,12 @@ fn current_thread_zero_overhead_and_multi_thread_pool_lifecycle() {
             .await
             .unwrap();
     });
-    #[cfg(async_engine)]
-    assert!(
-        !is_async_job_pool_initialized(),
-        "current_thread runtime should run inline without starting the async-job pool"
-    );
-
     // Phase 2: Configure the global pool before first multi-thread use.
     #[cfg(async_engine)]
     {
-        let mut cfg = AsyncJobPoolConfig::new();
-        cfg.set_thread_number(NonZeroUsize::new(2).unwrap());
-        cfg.set_thread_name_prefix("vey-mt-test");
-        cfg.set_async_job_max_size(64);
-        cfg.set_async_job_init_size(2);
-        set_async_job_pool_config(cfg.clone()).unwrap();
-        assert_eq!(async_job_pool_config(), cfg);
+        set_async_job_pool_thread_number(NonZeroUsize::new(2).unwrap()).unwrap();
+        set_async_job_pool_max_size(64).unwrap();
+        set_async_job_pool_init_size(2).unwrap();
     }
 
     // Phase 3: Run concurrent handshakes across a 4-thread work-stealing runtime.
@@ -415,14 +402,10 @@ fn current_thread_zero_overhead_and_multi_thread_pool_lifecycle() {
     assert_eq!(provider.calls(), 25);
 
     #[cfg(async_engine)]
-    {
-        assert!(is_async_job_pool_initialized());
-        let extra_cfg = AsyncJobPoolConfig::new();
-        assert!(
-            set_async_job_pool_config(extra_cfg).is_err(),
-            "reconfiguring after pool initialization must return Err"
-        );
-    }
+    assert!(
+        set_async_job_pool_thread_number(NonZeroUsize::new(1).unwrap()).is_err(),
+        "reconfiguring after pool initialization must return Err"
+    );
 
     // Phase 4: Verify timeout & cross-thread Drop cancellation on multi-thread runtime.
     let hang_provider = AsyncMockProvider::hanging(vec![(rsa_id.clone(), rsa_key)]);

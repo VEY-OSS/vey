@@ -16,7 +16,7 @@ const DEFAULT_THREAD_NAME_PREFIX: &str = "openssl-async";
 /// On a `current_thread` Tokio runtime, handshakes run inline on the caller's
 /// thread without initializing this pool.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AsyncJobPoolConfig {
+struct AsyncJobPoolConfig {
     thread_number: NonZeroUsize,
     thread_name_prefix: String,
     thread_stack_size: Option<usize>,
@@ -31,7 +31,7 @@ impl Default for AsyncJobPoolConfig {
 }
 
 impl AsyncJobPoolConfig {
-    pub fn new() -> Self {
+    fn new() -> Self {
         let default_threads = std::thread::available_parallelism()
             .map(|n| n.get().min(DEFAULT_MAX_THREADS))
             .unwrap_or(1);
@@ -44,43 +44,15 @@ impl AsyncJobPoolConfig {
         }
     }
 
-    pub fn thread_number(&self) -> NonZeroUsize {
-        self.thread_number
-    }
-
-    pub fn set_thread_number(&mut self, num: NonZeroUsize) {
+    fn set_thread_number(&mut self, num: NonZeroUsize) {
         self.thread_number = num;
     }
 
-    pub fn thread_name_prefix(&self) -> &str {
-        &self.thread_name_prefix
-    }
-
-    pub fn set_thread_name_prefix(&mut self, prefix: impl Into<String>) {
-        self.thread_name_prefix = prefix.into();
-    }
-
-    pub fn thread_stack_size(&self) -> Option<usize> {
-        self.thread_stack_size
-    }
-
-    pub fn set_thread_stack_size(&mut self, size: usize) {
-        self.thread_stack_size = Some(size);
-    }
-
-    pub fn async_job_max_size(&self) -> usize {
-        self.async_job_max_size
-    }
-
-    pub fn set_async_job_max_size(&mut self, size: usize) {
+    fn set_async_job_max_size(&mut self, size: usize) {
         self.async_job_max_size = size;
     }
 
-    pub fn async_job_init_size(&self) -> usize {
-        self.async_job_init_size
-    }
-
-    pub fn set_async_job_init_size(&mut self, size: usize) {
+    fn set_async_job_init_size(&mut self, size: usize) {
         self.async_job_init_size = size;
     }
 }
@@ -95,36 +67,32 @@ static CONFIG_STATE: Mutex<ConfigState> = Mutex::new(ConfigState {
     initialized: false,
 });
 
-/// Configure the global OpenSSL async-job worker pool before it is lazily
-/// initialized.
-///
-/// Returns `Err(config)` if the pool has already been started.
-pub fn set_async_job_pool_config(config: AsyncJobPoolConfig) -> Result<(), AsyncJobPoolConfig> {
+fn update_pending_pool_config(update: impl FnOnce(&mut AsyncJobPoolConfig)) -> anyhow::Result<()> {
     let mut state = CONFIG_STATE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if state.initialized {
-        return Err(config);
+        anyhow::bail!("openssl async job pool is already initialized");
     }
-    state.config = Some(config);
+    update(state.config.get_or_insert_with(AsyncJobPoolConfig::new));
     Ok(())
 }
 
-/// Return the active (or pending) configuration for the OpenSSL async-job
-/// worker pool.
-pub fn async_job_pool_config() -> AsyncJobPoolConfig {
-    let state = CONFIG_STATE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    state.config.clone().unwrap_or_default()
+/// Set the thread count of the pending global OpenSSL async-job pool.
+pub fn set_async_job_pool_thread_number(num: NonZeroUsize) -> anyhow::Result<()> {
+    update_pending_pool_config(|config| config.set_thread_number(num))
 }
 
-/// Return whether the global OpenSSL async-job worker pool has been started.
-pub fn is_async_job_pool_initialized() -> bool {
-    let state = CONFIG_STATE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    state.initialized
+/// Set `ASYNC_init_thread` `init_size` on the pending global pool.
+pub fn set_async_job_pool_init_size(size: usize) -> anyhow::Result<()> {
+    update_pending_pool_config(|config| config.set_async_job_init_size(size))
+}
+
+/// Set `ASYNC_init_thread` `max_size` on the pending global pool.
+///
+/// `0` means no limit.
+pub fn set_async_job_pool_max_size(size: usize) -> anyhow::Result<()> {
+    update_pending_pool_config(|config| config.set_async_job_max_size(size))
 }
 
 mod imp {
@@ -379,13 +347,13 @@ mod imp {
         }
     }
 
-    pub(crate) struct AsyncJobPool {
+    struct AsyncJobPool {
         workers: Vec<Arc<Worker>>,
         next: AtomicUsize,
     }
 
     impl AsyncJobPool {
-        pub(crate) fn new(config: &AsyncJobPoolConfig) -> Self {
+        fn new(config: &AsyncJobPoolConfig) -> Self {
             let count = config.thread_number.get();
             let mut workers = Vec::with_capacity(count);
             for i in 0..count {
@@ -397,7 +365,7 @@ mod imp {
             }
         }
 
-        pub(crate) fn acquire(&self) -> AsyncWorkerHandle {
+        fn acquire(&self) -> AsyncWorkerHandle {
             let idx = self.next.fetch_add(1, Ordering::Relaxed) % self.workers.len();
             AsyncWorkerHandle {
                 worker: self.workers[idx].clone(),
@@ -405,7 +373,7 @@ mod imp {
         }
 
         #[cfg(test)]
-        pub(crate) fn worker_count(&self) -> usize {
+        fn worker_count(&self) -> usize {
             self.workers.len()
         }
     }
@@ -440,7 +408,7 @@ mod imp {
     }
 
     impl AsyncWorkerHandle {
-        pub(crate) fn is_current_thread_runtime() -> bool {
+        fn is_current_thread_runtime() -> bool {
             Handle::try_current().is_ok_and(|h| h.runtime_flavor() == RuntimeFlavor::CurrentThread)
         }
 
@@ -478,7 +446,7 @@ mod imp {
         }
 
         #[cfg(test)]
-        pub(crate) fn thread_id(&self) -> ThreadId {
+        fn thread_id(&self) -> ThreadId {
             self.worker.thread_id
         }
     }
@@ -494,7 +462,7 @@ mod imp {
         fn pool_respects_configured_thread_count_and_prefix() {
             let mut cfg = AsyncJobPoolConfig::new();
             cfg.set_thread_number(NonZeroUsize::new(2).unwrap());
-            cfg.set_thread_name_prefix("test-ossl-async");
+            cfg.thread_name_prefix = "test-ossl-async".to_string();
 
             let pool = AsyncJobPool::new(&cfg);
             assert_eq!(pool.worker_count(), 2);
