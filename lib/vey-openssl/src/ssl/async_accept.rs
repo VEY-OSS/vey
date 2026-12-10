@@ -17,7 +17,7 @@ use tokio::time::Sleep;
 
 use super::{
     AsyncEnginePoller, ConvertSslError, NullIo, SslAsyncModeExt, SslErrorAction, SslIoWrapper,
-    SslStream, detach_ssl_for_drain,
+    SslStream,
 };
 use crate::async_pool::AsyncWorkerHandle;
 use crate::private_key::ExternalKeySlot;
@@ -110,7 +110,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SslAcceptor<S> {
             return;
         }
         let inner = &mut self.inner;
-        let Some(drain_stream) = worker.run(|| detach_ssl_for_drain(inner)) else {
+        let Some(drain_stream) = worker.run(|| super::async_mode::detach_ssl_for_drain(inner))
+        else {
             return;
         };
         if let Some(async_engine) = self.async_engine.take() {

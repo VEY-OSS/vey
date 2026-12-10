@@ -3,12 +3,12 @@
  * SPDX-FileCopyrightText: 2023-2025 ByteDance and/or its affiliates.
  */
 
+use openssl::error::ErrorStack;
+use openssl::ssl::{Ssl, SslContext};
+
 mod error;
 pub use error::SslError;
 use error::{ConvertSslError, SslErrorAction};
-
-use openssl::error::ErrorStack;
-use openssl::ssl::{Ssl, SslContext};
 
 mod wrapper;
 use wrapper::SslIoWrapper;
@@ -18,7 +18,7 @@ mod async_mode;
 #[cfg(async_engine)]
 pub use async_mode::SslAsyncModeExt;
 #[cfg(async_engine)]
-use async_mode::{AsyncEnginePoller, NullIo, detach_ssl_for_drain};
+use async_mode::{AsyncEnginePoller, NullIo};
 
 mod stream;
 pub use stream::SslStream;

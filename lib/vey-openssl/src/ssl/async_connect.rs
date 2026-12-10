@@ -14,7 +14,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 use super::{
     AsyncEnginePoller, ConvertSslError, NullIo, SslAsyncModeExt, SslErrorAction, SslIoWrapper,
-    SslStream, detach_ssl_for_drain,
+    SslStream,
 };
 use crate::async_pool::AsyncWorkerHandle;
 
@@ -55,7 +55,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SslConnector<S> {
             return;
         }
         let inner = &mut self.inner;
-        let Some(drain_stream) = worker.run(|| detach_ssl_for_drain(inner)) else {
+        let Some(drain_stream) = worker.run(|| super::async_mode::detach_ssl_for_drain(inner))
+        else {
             return;
         };
         if let Some(async_engine) = self.async_engine.take() {
