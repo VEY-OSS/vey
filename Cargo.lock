@@ -3413,6 +3413,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "vey-keyless-protocol"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "thiserror",
+ "tokio",
+ "vey-codec",
+]
+
+[[package]]
 name = "vey-macros"
 version = "0.1.0"
 dependencies = [
