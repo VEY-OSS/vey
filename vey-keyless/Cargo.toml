@@ -32,7 +32,7 @@ futures-util.workspace = true
 arc-swap.workspace = true
 serde_json.workspace = true
 snmalloc = { workspace = true, optional = true }
-vey-codec.workspace = true
+vey-keyless-protocol.workspace = true
 vey-daemon = { workspace = true, features = ["register", "event-log"] }
 vey-macros.workspace = true
 vey-yaml = { workspace = true, features = ["histogram", "openssl", "rustls"] }

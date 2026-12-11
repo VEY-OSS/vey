@@ -4,7 +4,7 @@
  * SPDX-FileCopyrightText: 2026 VEY-OSS Developers.
  */
 
-use thiserror::Error;
+pub(crate) use vey_keyless_protocol::KeylessResponseErrorCode;
 
 pub(crate) mod cloudflare;
 
@@ -53,36 +53,6 @@ impl KeylessDataResponse {
     pub(crate) fn finalize_payload(&mut self, payload_len: usize) {
         self.payload.truncate(payload_len);
     }
-}
-
-#[allow(unused)]
-#[derive(Clone, Copy, Debug, Error)]
-#[repr(u8)]
-pub(crate) enum KeylessResponseErrorCode {
-    #[error("no error")]
-    NoError = 0,
-    #[error("cryptography failure")]
-    CryptographyFailure = 1,
-    #[error("no matching certificate ID")]
-    KeyNotFound = 2,
-    #[error("I/O read failure")]
-    ReadError = 3,
-    #[error("unsupported version incorrect")]
-    VersionMismatch = 4,
-    #[error("use of unknown opcode in request")]
-    BadOpCode = 5,
-    #[error("use of unexpected opcode in request")]
-    UnexpectedOpCode = 6,
-    #[error("malformed message")]
-    FormatError = 7,
-    #[error("memory or other internal error")]
-    InternalError = 8,
-    #[error("certificate not found")]
-    CertNotFound = 9,
-    #[error("sealing key expired")]
-    Expired = 10,
-    #[error("the remote keyserver was not configured correctly")]
-    RemoteConfiguration = 11,
 }
 
 #[derive(Clone, Copy)]
