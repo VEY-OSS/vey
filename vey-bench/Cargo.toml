@@ -56,6 +56,7 @@ vey-histogram.workspace = true
 vey-tls-cert.workspace = true
 vey-openssl.workspace = true
 vey-hickory-client.workspace = true
+vey-keyless-protocol.workspace = true
 vey-rustls-provider.workspace = true
 vey-jemalloc = { workspace = true, optional = true }
 vey-mimalloc = { workspace = true, optional = true }

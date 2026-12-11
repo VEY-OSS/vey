@@ -17,7 +17,9 @@ use rustc_hash::FxHashMap;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::time::{Instant, Sleep};
 
-use super::{KeylessLocalError, KeylessRequest, KeylessResponse, KeylessResponseError};
+use vey_keyless_protocol::{
+    KeylessLocalError, KeylessRequest, KeylessResponse, KeylessResponseError, READ_BUF_CAPACITY,
+};
 
 struct ResponseValue {
     data: Option<KeylessResponse>,
@@ -335,7 +337,7 @@ impl MultiplexTransfer {
         });
 
         tokio::spawn(async move {
-            let mut buf: Vec<u8> = Vec::with_capacity(1024);
+            let mut buf: Vec<u8> = Vec::with_capacity(READ_BUF_CAPACITY);
             loop {
                 match KeylessResponse::read(&mut r, &mut buf).await {
                     Ok(r) => {
@@ -352,7 +354,7 @@ impl MultiplexTransfer {
                     }
                     Err(e) => {
                         shared.req_queue.close();
-                        shared.set_rsp_error(e);
+                        shared.set_rsp_error(e.into());
                         shared.clean_pending_req();
                         if let Some(waker) = shared.take_write_waker() {
                             waker.wake(); // tell the writer to quit

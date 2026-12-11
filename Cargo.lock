@@ -2681,6 +2681,7 @@ dependencies = [
  "vey-http",
  "vey-io-ext",
  "vey-jemalloc",
+ "vey-keyless-protocol",
  "vey-mimalloc",
  "vey-openssl",
  "vey-runtime",
@@ -3365,7 +3366,6 @@ dependencies = [
  "variant-ssl",
  "variant-ssl-sys",
  "vey-build-env",
- "vey-codec",
  "vey-compat",
  "vey-crypto-mb",
  "vey-daemon",
@@ -3373,6 +3373,7 @@ dependencies = [
  "vey-io-ext",
  "vey-jemalloc",
  "vey-keyless-proto",
+ "vey-keyless-protocol",
  "vey-macros",
  "vey-mimalloc",
  "vey-openssl",
@@ -3384,6 +3385,28 @@ dependencies = [
  "vey-std-ext",
  "vey-tls-cert",
  "vey-tls-ticket",
+ "vey-types",
+ "vey-yaml",
+]
+
+[[package]]
+name = "vey-keyless-client"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "kanal",
+ "log",
+ "rustc-hash",
+ "saphyr",
+ "thiserror",
+ "tokio",
+ "variant-ssl",
+ "vey-io-ext",
+ "vey-keyless-protocol",
+ "vey-openssl",
+ "vey-socket",
+ "vey-tls-cert",
  "vey-types",
  "vey-yaml",
 ]
@@ -3410,6 +3433,16 @@ version = "0.1.0"
 dependencies = [
  "capnp",
  "capnpc",
+]
+
+[[package]]
+name = "vey-keyless-protocol"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "thiserror",
+ "tokio",
+ "vey-codec",
 ]
 
 [[package]]

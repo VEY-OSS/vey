@@ -51,6 +51,8 @@ members = [
     "lib/vey-jemalloc",
     "lib/vey-journal",
     "lib/vey-json",
+    "lib/vey-keyless-client",
+    "lib/vey-keyless-protocol",
     "lib/vey-macros",
     "lib/vey-mimalloc",
     "lib/vey-msgpack",
@@ -252,6 +254,7 @@ vey-ip-locate = { version = "0.3", path = "lib/vey-ip-locate" }
 vey-jemalloc = { version = "0.1", path = "lib/vey-jemalloc" }
 vey-journal = { version = "0.4", path = "lib/vey-journal" }
 vey-json = { version = "0.5", path = "lib/vey-json" }
+vey-keyless-protocol = { version = "0.1", path = "lib/vey-keyless-protocol" }
 vey-macros = { version = "0.1", path = "lib/vey-macros" }
 vey-mimalloc = { version = "0.1", path = "lib/vey-mimalloc" }
 vey-msgpack = { version = "0.4", path = "lib/vey-msgpack" }
