@@ -9,10 +9,11 @@ use std::sync::Arc;
 use anyhow::anyhow;
 use tokio::time::Instant;
 
+use vey_keyless_protocol::{KeylessRequest, KeylessRequestBuilder};
+
 use super::{
     BenchTaskContext, KeylessCloudflareArgs, KeylessConnectionPool, KeylessHistogramRecorder,
-    KeylessRequest, KeylessRequestBuilder, KeylessResponse, KeylessRuntimeStats, MultiplexTransfer,
-    SimplexTransfer,
+    KeylessRuntimeStats, MultiplexTransfer, SimplexTransfer,
 };
 use crate::opts::ProcArgs;
 use crate::target::BenchError;
@@ -50,8 +51,8 @@ impl KeylessCloudflareTaskContext {
         histogram_recorder: KeylessHistogramRecorder,
         pool: Option<Arc<KeylessConnectionPool>>,
     ) -> anyhow::Result<Self> {
-        let request_builder =
-            KeylessRequestBuilder::new(args.global.subject_key_id(), args.global.action)?;
+        let opcode = args.global.action.cloudflare_opcode()?;
+        let request_builder = KeylessRequestBuilder::with_ski(args.global.subject_key_id(), opcode);
         let request_message = request_builder.build(&args.global.payload)?;
         Ok(KeylessCloudflareTaskContext {
             args: Arc::clone(args),
@@ -136,17 +137,18 @@ impl KeylessCloudflareTaskContext {
         }
     }
 
-    async fn do_run_multiplex(
-        &self,
-        handle: &MultiplexTransfer,
-    ) -> anyhow::Result<KeylessResponse> {
+    async fn do_run_multiplex(&self, handle: &MultiplexTransfer) -> anyhow::Result<Vec<u8>> {
         match tokio::time::timeout(
             self.args.timeout,
             handle.send_request(self.request_message.clone()),
         )
         .await
         {
-            Ok(Ok(rsp)) => Ok(rsp),
+            Ok(Ok(rsp)) => {
+                let id = rsp.id();
+                rsp.into_data()
+                    .map_err(|e| anyhow!("{}/{id} error: {e}", handle.local_addr()))
+            }
             Ok(Err(id)) => match handle.fetch_error() {
                 Some(e) => Err(anyhow!("{}/{id} error: {e}", handle.local_addr())),
                 None => Err(anyhow!(
@@ -161,14 +163,14 @@ impl KeylessCloudflareTaskContext {
     async fn do_run_simplex(
         &mut self,
         connection: &mut SimplexTransfer,
-    ) -> anyhow::Result<KeylessResponse> {
+    ) -> anyhow::Result<Vec<u8>> {
         match tokio::time::timeout(
             self.args.timeout,
             connection.send_request(&mut self.request_message),
         )
         .await
         {
-            Ok(Ok(rsp)) => Ok(rsp),
+            Ok(Ok(data)) => Ok(data),
             Ok(Err(e)) => Err(anyhow!("{} error: {e}", connection.local_addr())),
             Err(_) => Err(anyhow!("{}: request timed out", connection.local_addr())),
         }
@@ -199,13 +201,13 @@ impl BenchTaskContext for KeylessCloudflareTaskContext {
                 .map_err(BenchError::Fatal)?;
 
             match self.do_run_simplex(&mut connection).await {
-                Ok(rsp) => {
+                Ok(data) => {
                     let total_time = time_started.elapsed();
                     self.simplex = Some(connection);
                     self.histogram_recorder.record_total_time(total_time);
                     self.args
                         .global
-                        .check_result(task_id, rsp.into_vec(), &self.proc_args)
+                        .check_result(task_id, data, &self.proc_args)
                         .map_err(BenchError::Task)
                 }
                 Err(e) => Err(BenchError::Task(e)),
@@ -217,12 +219,12 @@ impl BenchTaskContext for KeylessCloudflareTaskContext {
                 .map_err(BenchError::Fatal)?;
 
             match self.do_run_multiplex(&handle).await {
-                Ok(rsp) => {
+                Ok(data) => {
                     let total_time = time_started.elapsed();
                     self.histogram_recorder.record_total_time(total_time);
                     self.args
                         .global
-                        .check_result(task_id, rsp.into_vec(), &self.proc_args)
+                        .check_result(task_id, data, &self.proc_args)
                         .map_err(BenchError::Task)
                 }
                 Err(e) => {

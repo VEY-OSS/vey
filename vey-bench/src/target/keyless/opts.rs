@@ -17,6 +17,7 @@ use openssl::pkey_ctx::PkeyCtx;
 use openssl::rsa::Padding;
 use openssl::sign::{Signer, Verifier};
 
+use vey_keyless_protocol::KeylessOpCode;
 use vey_tls_cert::ext::PublicKeyExt;
 
 use crate::ProcArgs;
@@ -156,6 +157,69 @@ pub(crate) enum KeylessAction {
     Decrypt,
     RsaPrivateEncrypt(KeylessRsaPadding),
     RsaPublicDecrypt(KeylessRsaPadding),
+}
+
+impl KeylessAction {
+    pub(super) fn cloudflare_opcode(self) -> anyhow::Result<KeylessOpCode> {
+        match self {
+            KeylessAction::RsaDecrypt(KeylessRsaPadding::Pkcs1) => Ok(KeylessOpCode::RsaDecrypt),
+            KeylessAction::RsaDecrypt(KeylessRsaPadding::None) => Ok(KeylessOpCode::RsaDecryptRaw),
+            KeylessAction::RsaDecrypt(padding) => {
+                Err(anyhow!("unsupported rsa padding type {padding:?}"))
+            }
+            KeylessAction::RsaSign(KeylessSignDigest::Md5Sha1, KeylessRsaPadding::Pkcs1) => {
+                Ok(KeylessOpCode::RsaSignMd5Sha1)
+            }
+            KeylessAction::RsaSign(KeylessSignDigest::Sha1, KeylessRsaPadding::Pkcs1) => {
+                Ok(KeylessOpCode::RsaSignSha1)
+            }
+            KeylessAction::RsaSign(KeylessSignDigest::Sha224, KeylessRsaPadding::Pkcs1) => {
+                Ok(KeylessOpCode::RsaSignSha224)
+            }
+            KeylessAction::RsaSign(KeylessSignDigest::Sha256, KeylessRsaPadding::Pkcs1) => {
+                Ok(KeylessOpCode::RsaSignSha256)
+            }
+            KeylessAction::RsaSign(KeylessSignDigest::Sha256, KeylessRsaPadding::Pss) => {
+                Ok(KeylessOpCode::RsaPssSignSha256)
+            }
+            KeylessAction::RsaSign(KeylessSignDigest::Sha384, KeylessRsaPadding::Pkcs1) => {
+                Ok(KeylessOpCode::RsaSignSha384)
+            }
+            KeylessAction::RsaSign(KeylessSignDigest::Sha384, KeylessRsaPadding::Pss) => {
+                Ok(KeylessOpCode::RsaPssSignSha384)
+            }
+            KeylessAction::RsaSign(KeylessSignDigest::Sha512, KeylessRsaPadding::Pkcs1) => {
+                Ok(KeylessOpCode::RsaSignSha512)
+            }
+            KeylessAction::RsaSign(KeylessSignDigest::Sha512, KeylessRsaPadding::Pss) => {
+                Ok(KeylessOpCode::RsaPssSignSha512)
+            }
+            KeylessAction::RsaSign(digest, padding) => Err(anyhow!(
+                "unsupported rsa sign using digest {digest:?} padding {padding:?}"
+            )),
+            KeylessAction::EcdsaSign(KeylessSignDigest::Md5Sha1) => {
+                Ok(KeylessOpCode::EcdsaSignMd5Sha1)
+            }
+            KeylessAction::EcdsaSign(KeylessSignDigest::Sha1) => Ok(KeylessOpCode::EcdsaSignSha1),
+            KeylessAction::EcdsaSign(KeylessSignDigest::Sha224) => {
+                Ok(KeylessOpCode::EcdsaSignSha224)
+            }
+            KeylessAction::EcdsaSign(KeylessSignDigest::Sha256) => {
+                Ok(KeylessOpCode::EcdsaSignSha256)
+            }
+            KeylessAction::EcdsaSign(KeylessSignDigest::Sha384) => {
+                Ok(KeylessOpCode::EcdsaSignSha384)
+            }
+            KeylessAction::EcdsaSign(KeylessSignDigest::Sha512) => {
+                Ok(KeylessOpCode::EcdsaSignSha512)
+            }
+            KeylessAction::Ed25519Sign => Ok(KeylessOpCode::Ed25519Sign),
+            KeylessAction::MlDsa44Sign => Ok(KeylessOpCode::MlDsa44Sign),
+            KeylessAction::MlDsa65Sign => Ok(KeylessOpCode::MlDsa65Sign),
+            KeylessAction::MlDsa87Sign => Ok(KeylessOpCode::MlDsa87Sign),
+            _ => Err(anyhow!("unsupported action: {self:?}")),
+        }
+    }
 }
 
 /// Pure ML-DSA signature lengths (FIPS 204). `PKey::size` is `EVP_PKEY_size`.

@@ -9,8 +9,9 @@ use futures_util::FutureExt;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 
 use vey_io_ext::LimitedWriteExt;
-
-use super::{KeylessLocalError, KeylessRequest, KeylessResponse, KeylessResponseError};
+use vey_keyless_protocol::{
+    KeylessLocalError, KeylessRequest, KeylessResponse, KeylessResponseError, READ_BUF_CAPACITY,
+};
 
 pub(crate) struct SimplexTransfer {
     reader: Box<dyn AsyncRead + Send + Sync + Unpin>,
@@ -30,7 +31,7 @@ impl SimplexTransfer {
             reader: Box::new(reader),
             writer: Box::new(writer),
             next_req_id: 0,
-            read_buf: Vec::with_capacity(1024),
+            read_buf: Vec::with_capacity(READ_BUF_CAPACITY),
             local_addr,
         }
     }
@@ -48,7 +49,7 @@ impl SimplexTransfer {
     pub(crate) async fn send_request(
         &mut self,
         req: &mut KeylessRequest,
-    ) -> Result<KeylessResponse, KeylessResponseError> {
+    ) -> Result<Vec<u8>, KeylessResponseError> {
         req.set_id(self.next_req_id);
         self.next_req_id = self.next_req_id.wrapping_add(1);
 
@@ -57,6 +58,7 @@ impl SimplexTransfer {
             .await
             .map_err(KeylessLocalError::WriteFailed)?;
 
-        KeylessResponse::read(&mut self.reader, &mut self.read_buf).await
+        let rsp = KeylessResponse::read(&mut self.reader, &mut self.read_buf).await?;
+        rsp.into_data()
     }
 }

@@ -2681,6 +2681,7 @@ dependencies = [
  "vey-http",
  "vey-io-ext",
  "vey-jemalloc",
+ "vey-keyless-protocol",
  "vey-mimalloc",
  "vey-openssl",
  "vey-runtime",
