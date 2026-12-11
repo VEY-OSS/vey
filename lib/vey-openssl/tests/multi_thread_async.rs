@@ -402,10 +402,7 @@ fn current_thread_zero_overhead_and_multi_thread_pool_lifecycle() {
     assert_eq!(provider.calls(), 25);
 
     #[cfg(async_engine)]
-    assert!(
-        set_async_job_pool_thread_number(NonZeroUsize::new(1).unwrap()).is_err(),
-        "reconfiguring after pool initialization must return Err"
-    );
+    set_async_job_pool_thread_number(NonZeroUsize::new(1).unwrap()).unwrap();
 
     // Phase 4: Verify timeout & cross-thread Drop cancellation on multi-thread runtime.
     let hang_provider = AsyncMockProvider::hanging(vec![(rsa_id.clone(), rsa_key)]);
