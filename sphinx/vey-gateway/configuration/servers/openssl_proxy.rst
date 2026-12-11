@@ -76,8 +76,7 @@ tls_no_async_mode
 
 **optional**, **type**: bool
 
-Set to ``true`` to disable the OpenSSL async engine when the
-``openssl-async-job`` feature is enabled.
+Set to ``true`` to disable async mode for OpenSSL hardware engines.
 
 **default**: false
 

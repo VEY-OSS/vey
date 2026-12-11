@@ -120,7 +120,7 @@ module model fits together in real YAML rather than reading option-by-option ref
 - Passive peer health for weighted site upstreams and for resolved escaper addresses
 - User, user-site, and reverse-proxy site policy controls for ACLs, quotas, rate limits, speed limits, and expiration
 - Structured logs and StatsD-compatible metrics, including reverse-proxy site metrics, for downstream observability pipelines
-- Multiple TLS stacks and optional TLCP support for deployments that need them
+- Multiple TLS stacks and optional TLCP support for deployments that need them. OpenSSL and Tongsuo can use a hardware crypto engine
 
 ## Getting Started
 
@@ -145,7 +145,7 @@ Common capabilities include:
 - Protocol inspection, TLS/TLCP interception, and ICAP adaptation
 - Extensive TCP and UDP socket configuration
 - Rustls-based TLS server support
-- OpenSSL / BoringSSL / AWS-LC / Tongsuo based TLS server and client support
+- OpenSSL / BoringSSL / AWS-LC / Tongsuo based TLS server and client support. OpenSSL and Tongsuo can use a hardware crypto engine
 - Tongsuo-based TLCP server and client support (`GB/T 38636-2020`)
 
 #### Forward Proxy Servers

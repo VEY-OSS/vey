@@ -8,6 +8,14 @@ The optional ``runtime`` section in ``vey-gateway`` uses the shared
 :external+values:ref:`daemon runtime config <conf_value_daemon_runtime_config>`
 value type.
 
+The same section sizes the OpenSSL async-job pool for hardware engines. The
+keys are ``openssl_async_job_thread_number``, ``openssl_async_job_init_size``,
+and ``openssl_async_job_max_size``. The pool is created on the first handshake
+that needs it from a multi-thread main runtime, and each pool thread calls
+``ASYNC_init_thread``. A current-thread main runtime (``thread_number: 0``)
+runs async jobs on that thread. Without the OpenSSL ASYNC engine the keys are
+ignored and a warning is logged.
+
 If the optional ``worker`` section is present, it uses the shared
 :external+values:ref:`unaided runtime config <conf_value_unaided_runtime_config>`
 value type.

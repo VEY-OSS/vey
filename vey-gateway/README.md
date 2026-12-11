@@ -5,7 +5,7 @@ daemon in the Vey project. It is intended to grow into a broader programmable
 gateway framework for multiple frontend and upstream protocols.
 
 The current implementation focuses on TLS- and keyless-related traffic
-handling. Even in its current state, the daemon already provides structured
+handling. OpenSSL TLS can use a hardware crypto engine. Even in its current state, the daemon already provides structured
 logs, StatsD metrics, hot-reloadable runtime objects, and a modular
 server/backend/discover model.
 
@@ -27,7 +27,7 @@ then proxies the request to the selected target.
 
 The current implementation and documentation cover these server families:
 
-- `openssl_proxy` for OpenSSL-based TLS reverse proxying
+- `openssl_proxy` for OpenSSL-based TLS reverse proxying, including a hardware crypto engine
 - `rustls_proxy` for Rustls-based TLS reverse proxying
 - `keyless_proxy` for keyless protocol proxying
 - `plain_tcp_port` for TCP listener chaining

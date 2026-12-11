@@ -43,7 +43,7 @@ TPROXY 透明代理以及 TCP/UDP/TLS 流代理统一在一个支持热重载的
 - 内建安全审计引擎：支持任务采样、TLS/TLCP 拦截（配合 `vey-dcgen` 动态签发证书）、解密流量导出、流分流，以及 HTTP/1、HTTP/2、WebSocket、IMAP、SMTP 的 DPI 协议识别
 - 支持 ICAP（`REQMOD` / `RESPMOD`）集成，可用于内容审计、DLP 与应用层流量适配
 - 支持代理串联，以及按客户端 IP、目标主机、解析 IP、GeoIP 或外部选路 Agent 的动态出口路由
-- TLS 支持 OpenSSL、BoringSSL、AWS-LC、AWS-LC-FIPS、Tongsuo（含国密 TLCP）与 rustls
+- TLS 支持 OpenSSL、BoringSSL、AWS-LC、AWS-LC-FIPS、Tongsuo（含国密 TLCP）与 rustls。OpenSSL 与 Tongsuo 可以使用硬件加密引擎
 - 支持灵活认证（本地、LDAP、Lua、Python）、ACL、配额、限速限流及按用户细化的站点策略
 - 支持结构化任务/检测/拦截审计日志（journald、syslog、fluentd）与覆盖入口、出口、用户、用户站点及反向代理站点维度的 StatsD 指标
 
@@ -53,7 +53,7 @@ TPROXY 透明代理以及 TCP/UDP/TLS 流代理统一在一个支持热重载的
 ### vey-gateway
 
 一个仍在开发中的通用反向代理 / 网关守护进程。它被设计成可支持多种前端协议与上游协议的可编程网关框架，目前已经支持
-TLS 与 keyless 相关的流量处理能力。
+TLS 与 keyless 相关的流量处理能力。OpenSSL TLS 可以使用硬件加密引擎。
 
 [详细介绍](vey-gateway/README.md) |
 [参考文档](https://vey.readthedocs.io/projects/gateway/en/latest/)

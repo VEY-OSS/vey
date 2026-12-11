@@ -2,6 +2,9 @@ CHANGELOG
 
 Release notes for `vey-proxy`, ordered from newest to oldest.
 
+v1.15.4:
+ - Feature: OpenSSL and Tongsuo can use a hardware crypto engine
+
 v1.15.3:
  - BUG FIX: a blocked UDP session stops even while packets are flowing
  - BUG FIX: a CONNECT-UDP datagram larger than the limit reports that datagram's length

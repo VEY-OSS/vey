@@ -45,7 +45,7 @@ ICAP アダプテーション、ストリームデツアー、復号トラフィ
 - 組み込みのセキュリティ監査：タスク単位サンプリング、TLS/TLCP インターセプト（`vey-dcgen` による動的証明書発行）、復号トラフィック出力、ストリームデツアー、HTTP/1・HTTP/2・WebSocket・IMAP・SMTP の DPI
 - コンテンツ検査や DLP 向けの ICAP（`REQMOD` / `RESPMOD`）連携
 - プロキシチェーンおよびクライアント IP・宛先ホスト・名前解決 IP・GeoIP・外部ルート選択エージェントによる動的出口ルーティング
-- OpenSSL / BoringSSL / AWS-LC / AWS-LC-FIPS / Tongsuo（TLCP 対応）/ rustls に対応したマルチスタック TLS
+- OpenSSL / BoringSSL / AWS-LC / AWS-LC-FIPS / Tongsuo（TLCP 対応）/ rustls に対応したマルチスタック TLS。OpenSSL と Tongsuo ではハードウェア暗号エンジンを利用できます
 - 柔軟な認証（ローカル、LDAP、Lua、Python）、ACL、クォータ、レート・帯域制限、ユーザー単位のサイトポリシー
 - 構造化監査・タスクログ（journald、syslog、fluentd）および入口・出口・ユーザー・ユーザーサイト・リバースプロキシサイト単位の StatsD
   メトリクス
@@ -57,7 +57,7 @@ ICAP アダプテーション、ストリームデツアー、復号トラフィ
 
 開発進行中の汎用リバースプロキシ / ゲートウェイデーモンです。複数のフロントエンド / 上流プロトコルに対応する
 プログラマブルなゲートウェイ基盤として設計されており、現時点では TLS および keyless 関連のトラフィック処理を
-サポートしています。
+サポートしています。OpenSSL TLS ではハードウェア暗号エンジンを利用できます。
 
 [README](vey-gateway/README.md) |
 [リファレンスドキュメント](https://vey.readthedocs.io/projects/gateway/en/latest/)

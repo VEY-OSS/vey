@@ -53,7 +53,7 @@ per-site policies, and StatsD observability.
 - ICAP (`REQMOD` / `RESPMOD`) integration for content inspection, DLP, and application-layer adaptation
 - Proxy chaining and dynamic egress routing by client IP, target host, resolved IP, GeoIP, or external route-query
   agents
-- Multi-stack TLS based on OpenSSL, BoringSSL, AWS-LC, AWS-LC-FIPS, Tongsuo (with TLCP), or rustls
+- Multi-stack TLS based on OpenSSL, BoringSSL, AWS-LC, AWS-LC-FIPS, Tongsuo (with TLCP), or rustls. OpenSSL and Tongsuo can use a hardware crypto engine
 - Pluggable authentication (local, LDAP, Lua, Python), ACLs, quotas, rate/bandwidth limits, and per-user site policies
 - Structured task, inspect, and intercept audit logs (`journald`, `syslog`, `fluentd`) plus StatsD metrics across
   ingress, egress, user, user-site, and reverse-proxy site dimensions
@@ -66,7 +66,7 @@ per-site policies, and StatsD observability.
 A work-in-progress general-purpose reverse proxy and gateway daemon. It is
 designed as a programmable gateway framework for multiple frontend and
 upstream protocols. The current implementation supports TLS- and
-keyless-related traffic handling.
+keyless-related traffic handling. OpenSSL TLS can use a hardware crypto engine.
 
 [README](vey-gateway/README.md) |
 [Reference Doc](https://vey.readthedocs.io/projects/gateway/en/latest/)
