@@ -3389,6 +3389,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "vey-keyless-client"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "kanal",
+ "log",
+ "rustc-hash",
+ "saphyr",
+ "thiserror",
+ "tokio",
+ "variant-ssl",
+ "vey-io-ext",
+ "vey-keyless-protocol",
+ "vey-openssl",
+ "vey-socket",
+ "vey-tls-cert",
+ "vey-types",
+ "vey-yaml",
+]
+
+[[package]]
 name = "vey-keyless-ctl"
 version = "0.1.0"
 dependencies = [

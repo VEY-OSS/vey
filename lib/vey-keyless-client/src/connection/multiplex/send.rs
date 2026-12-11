@@ -1,0 +1,256 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ * SPDX-FileCopyrightText: 2026 VEY-OSS Developers.
+ */
+
+use std::future;
+use std::io;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::anyhow;
+use tokio::io::{AsyncWrite, AsyncWriteExt};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast, oneshot};
+use tokio::time::Instant;
+
+use vey_keyless_protocol::KeylessLocalError;
+
+use super::StreamSharedState;
+use crate::config::MultiplexedConnectionConfig;
+use crate::error::KeylessClientError;
+use crate::pool::{
+    KeylessPoolRequest, KeylessPoolScaleHandle, KeylessPoolStats, KeylessReadyChannelGuard,
+};
+
+const WRITE_BATCH_MAX: usize = 32;
+
+pub(super) struct KeylessSendTask {
+    config: MultiplexedConnectionConfig,
+    stats: Arc<KeylessPoolStats>,
+    _ready_guard: KeylessReadyChannelGuard,
+    req_receiver: kanal::AsyncReceiver<KeylessPoolRequest>,
+    quit_notifier: broadcast::Receiver<()>,
+    shared_state: Arc<StreamSharedState>,
+    semaphore: Option<Arc<Semaphore>>,
+    message_id: u32,
+}
+
+impl KeylessSendTask {
+    pub(super) fn new(
+        config: MultiplexedConnectionConfig,
+        stats: Arc<KeylessPoolStats>,
+        ready_guard: KeylessReadyChannelGuard,
+        req_receiver: kanal::AsyncReceiver<KeylessPoolRequest>,
+        quit_notifier: broadcast::Receiver<()>,
+        shared_state: Arc<StreamSharedState>,
+    ) -> Self {
+        let semaphore = (config.max_concurrent_requests > 0)
+            .then(|| Arc::new(Semaphore::new(config.max_concurrent_requests)));
+        KeylessSendTask {
+            config,
+            stats,
+            _ready_guard: ready_guard,
+            req_receiver,
+            quit_notifier,
+            shared_state,
+            semaphore,
+            message_id: 0,
+        }
+    }
+
+    fn try_recv_with_permit(&self) -> Option<(KeylessPoolRequest, Option<OwnedSemaphorePermit>)> {
+        let permit = if let Some(sem) = &self.semaphore {
+            match sem.clone().try_acquire_owned() {
+                Ok(p) => Some(p),
+                Err(_) => return None,
+            }
+        } else {
+            None
+        };
+        match self.req_receiver.try_recv() {
+            Ok(Some(req)) => Some((req, permit)),
+            Ok(None) | Err(_) => None,
+        }
+    }
+
+    pub(super) async fn run<W>(
+        mut self,
+        mut writer: W,
+        mut reader_close_receiver: oneshot::Receiver<KeylessLocalError>,
+        idle_timeout: Duration,
+        min_idle_count: usize,
+        scale_handle: Option<KeylessPoolScaleHandle>,
+    ) -> anyhow::Result<()>
+    where
+        W: AsyncWrite + Unpin,
+    {
+        let mut request_count: usize = 0;
+        let max_request_count = self.config.max_request_count;
+        let has_alive_limit = !self.config.max_alive_time.is_zero();
+        let has_idle_limit = !idle_timeout.is_zero();
+
+        let mut alive_sleep = Box::pin(tokio::time::sleep(self.config.max_alive_time));
+        let mut idle_sleep = Box::pin(tokio::time::sleep(idle_timeout));
+
+        loop {
+            tokio::select! {
+                biased;
+
+                r = recv_with_permit(&self.semaphore, &self.req_receiver, scale_handle.as_ref()) => {
+                    match r {
+                        Ok((first_req, first_permit)) => {
+                            if first_req.is_expired() {
+                                if !first_req.rsp_sender.is_closed() {
+                                    self.stats.add_request_timeout();
+                                }
+                                first_req.fail_timeout();
+                                continue;
+                            }
+                            if has_idle_limit {
+                                idle_sleep.as_mut().reset(Instant::now() + idle_timeout);
+                            }
+
+                            self.write_request(&mut writer, first_req, first_permit)
+                                .await
+                                .map_err(|e| anyhow!("send keyless request failed: {e}"))?;
+                            request_count += 1;
+
+                            let mut batch = 1usize;
+                            while batch < WRITE_BATCH_MAX
+                                && (max_request_count == 0 || request_count < max_request_count)
+                            {
+                                let Some((req, permit)) = self.try_recv_with_permit() else {
+                                    break;
+                                };
+                                if req.is_expired() {
+                                    if !req.rsp_sender.is_closed() {
+                                        self.stats.add_request_timeout();
+                                    }
+                                    req.fail_timeout();
+                                    continue;
+                                }
+                                self.write_request(&mut writer, req, permit)
+                                    .await
+                                    .map_err(|e| anyhow!("send keyless request failed: {e}"))?;
+                                request_count += 1;
+                                batch += 1;
+                            }
+
+                            if let Err(e) = writer.flush().await {
+                                let _ = writer.shutdown().await;
+                                return Err(anyhow!("flush keyless request failed: {e}"));
+                            }
+
+                            if max_request_count > 0 && request_count >= max_request_count {
+                                let _ = writer.shutdown().await;
+                                return Ok(());
+                            }
+
+                            if let Some(sem) = &self.semaphore
+                                && sem.available_permits() == 0
+                                && !self.req_receiver.is_empty()
+                                && let Some(handle) = &scale_handle
+                            {
+                                handle.request_new_connection();
+                            }
+                        }
+                        Err(_) => {
+                            let _ = writer.shutdown().await;
+                            return Ok(());
+                        }
+                    }
+                }
+                _ = self.quit_notifier.recv() => {
+                    let _ = writer.shutdown().await;
+                    return Ok(());
+                }
+                r = &mut reader_close_receiver => {
+                    return match r {
+                        Ok(e) => Err(anyhow!("reader side closed with error: {e}")),
+                        Err(_) => Ok(()),
+                    };
+                }
+                _ = async {
+                    if has_alive_limit {
+                        alive_sleep.as_mut().await;
+                    } else {
+                        future::pending::<()>().await;
+                    }
+                } => {
+                    let _ = writer.shutdown().await;
+                    return Ok(());
+                }
+                _ = async {
+                    if has_idle_limit {
+                        idle_sleep.as_mut().await;
+                    } else {
+                        future::pending::<()>().await;
+                    }
+                } => {
+                    if self.stats.alive_connections() > min_idle_count {
+                        let _ = writer.shutdown().await;
+                        return Ok(());
+                    }
+                    idle_sleep.as_mut().reset(Instant::now() + idle_timeout);
+                }
+            }
+        }
+    }
+
+    async fn write_request<W>(
+        &mut self,
+        writer: &mut W,
+        mut data: KeylessPoolRequest,
+        permit: Option<OwnedSemaphorePermit>,
+    ) -> io::Result<()>
+    where
+        W: AsyncWrite + Unpin,
+    {
+        let id = self.message_id;
+        self.message_id = self.message_id.wrapping_add(1);
+        data.req.set_id(id);
+
+        self.shared_state.add_request(id, data.rsp_sender, permit);
+
+        match writer.write_all(data.req.as_bytes()).await {
+            Ok(_) => {
+                self.stats.add_request_sent();
+                Ok(())
+            }
+            Err(e) => {
+                self.stats.add_request_dropped();
+                if let Some(pending) = self.shared_state.fetch_request(id) {
+                    let kind = e.kind();
+                    pending.send_error(KeylessClientError::ProtocolError(
+                        KeylessLocalError::WriteFailed(io::Error::new(kind, e.to_string())),
+                    ));
+                }
+                let _ = writer.shutdown().await;
+                Err(e)
+            }
+        }
+    }
+}
+
+async fn recv_with_permit(
+    semaphore: &Option<Arc<Semaphore>>,
+    req_receiver: &kanal::AsyncReceiver<KeylessPoolRequest>,
+    scale_handle: Option<&KeylessPoolScaleHandle>,
+) -> Result<(KeylessPoolRequest, Option<OwnedSemaphorePermit>), kanal::ReceiveError> {
+    let permit = if let Some(sem) = semaphore {
+        if let Ok(p) = sem.clone().try_acquire_owned() {
+            Some(p)
+        } else {
+            if !req_receiver.is_empty()
+                && let Some(handle) = scale_handle
+            {
+                handle.request_new_connection();
+            }
+            sem.clone().acquire_owned().await.ok()
+        }
+    } else {
+        None
+    };
+    let req = req_receiver.recv().await?;
+    Ok((req, permit))
+}

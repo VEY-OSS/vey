@@ -1,0 +1,32 @@
+[package]
+name = "vey-keyless-client"
+version = "0.1.0"
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Cloudflare Keyless SSL client for VEY services"
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+kanal = { workspace = true, features = ["async"] }
+log.workspace = true
+rustc-hash.workspace = true
+saphyr = { workspace = true, optional = true }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+vey-io-ext = { workspace = true, features = ["openssl"] }
+vey-keyless-protocol.workspace = true
+vey-openssl.workspace = true
+vey-socket.workspace = true
+vey-types = { workspace = true, features = ["openssl"] }
+vey-yaml = { workspace = true, optional = true, features = ["openssl"] }
+
+[dev-dependencies]
+openssl.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+vey-tls-cert.workspace = true
+
+[features]
+default = []
+yaml = ["dep:vey-yaml", "dep:saphyr"]

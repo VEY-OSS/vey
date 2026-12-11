@@ -51,6 +51,7 @@ members = [
     "lib/vey-jemalloc",
     "lib/vey-journal",
     "lib/vey-json",
+    "lib/vey-keyless-client",
     "lib/vey-keyless-protocol",
     "lib/vey-macros",
     "lib/vey-mimalloc",
