@@ -104,7 +104,10 @@ impl RustlsClientConfigBuilder {
         &self,
         alpn_protocols: Option<Vec<AlpnProtocol>>,
     ) -> anyhow::Result<ClientConfig> {
-        let config_builder = ClientConfig::builder();
+        let config_builder =
+            ClientConfig::builder_with_provider(vey_rustls_provider::default_provider())
+                .with_safe_default_protocol_versions()
+                .map_err(|e| anyhow!("failed to set rustls protocol versions: {e}"))?;
 
         let mut root_store = RootCertStore::empty();
         if !self.no_default_ca_certs {

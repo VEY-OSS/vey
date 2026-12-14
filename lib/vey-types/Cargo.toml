@@ -46,6 +46,7 @@ rustls-native-certs = { version = "0.8", optional = true }
 openssl = { workspace = true, optional = true }
 openssl-sys = { workspace = true, optional = true }
 vey-openssl = { workspace = true, optional = true }
+vey-rustls-provider = { workspace = true, optional = true }
 lru = { workspace = true, optional = true }
 bytes = { workspace = true, optional = true }
 http = { workspace = true, optional = true }
@@ -65,10 +66,10 @@ auth-crypt = ["dep:openssl", "dep:blake3", "dep:hex"]
 auth-facts = ["dep:ip_network"]
 resolve = ["dep:ahash", "dep:radix_trie", "dep:fastrand"]
 quinn = ["dep:quinn", "dep:quinn-proto", "quic"]
-rustls = ["dep:rustls", "dep:rustls-pki-types", "dep:webpki-roots", "dep:rustls-native-certs", "dep:lru", "dep:ahash"]
-rustls-ring = ["rustls", "rustls/ring", "quinn?/rustls-ring"]
-rustls-aws-lc = ["rustls", "rustls/aws-lc-rs", "quinn?/rustls-aws-lc-rs"]
-rustls-aws-lc-fips = ["rustls", "rustls/fips", "quinn?/rustls-aws-lc-rs-fips"]
+rustls = ["dep:rustls", "dep:rustls-pki-types", "dep:webpki-roots", "dep:rustls-native-certs", "dep:lru", "dep:ahash", "dep:vey-rustls-provider"]
+rustls-ring = ["rustls", "rustls/ring", "vey-rustls-provider/rustls-ring", "quinn?/rustls-ring"]
+rustls-aws-lc = ["rustls", "rustls/aws-lc-rs", "vey-rustls-provider/rustls-aws-lc", "quinn?/rustls-aws-lc-rs"]
+rustls-aws-lc-fips = ["rustls", "rustls/fips", "vey-rustls-provider/rustls-aws-lc-fips", "quinn?/rustls-aws-lc-rs-fips"]
 openssl = ["dep:openssl", "dep:openssl-sys", "dep:vey-openssl", "dep:lru", "dep:bytes", "dep:ahash", "dep:brotli-decompressor"]
 openssl-async-job = ["openssl", "vey-openssl/async-job"]
 acl-rule = ["resolve", "dep:ahash", "dep:ip_network", "dep:ip_network_table", "dep:regex", "dep:radix_trie"]

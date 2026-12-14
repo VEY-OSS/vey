@@ -242,21 +242,12 @@ impl RedisClientConfig {
 mod tests {
     use std::net::IpAddr;
     use std::str::FromStr;
-    use std::sync::Once;
     use std::time::Duration;
 
     use rustls_pki_types::ServerName;
     use vey_types::net::{Host, RustlsClientConfigBuilder, UpstreamAddr};
 
     use super::*;
-
-    fn init_test_rustls_provider() {
-        static INIT: Once = Once::new();
-        INIT.call_once(|| {
-            vey_rustls_provider::install_default()
-                .expect("test rustls provider should install once");
-        });
-    }
 
     #[test]
     fn default_builder_uses_localhost_and_redis_port() {
@@ -292,7 +283,6 @@ mod tests {
 
     #[test]
     fn build_tls_config_uses_explicit_server_name() {
-        init_test_rustls_provider();
         let mut builder = RedisClientConfigBuilder::default();
         builder.set_tls_client(RustlsClientConfigBuilder::default());
         builder.set_tls_name(ServerName::try_from("redis.internal").unwrap());
@@ -307,7 +297,6 @@ mod tests {
 
     #[test]
     fn build_tls_config_derives_server_name_from_ip_host() {
-        init_test_rustls_provider();
         let mut builder = RedisClientConfigBuilder::new(UpstreamAddr::new(
             Host::Ip(IpAddr::from_str("10.0.0.5").unwrap()),
             6379,

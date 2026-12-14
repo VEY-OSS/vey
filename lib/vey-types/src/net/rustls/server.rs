@@ -123,7 +123,10 @@ impl RustlsServerConfigBuilder {
     where
         T: ProducesTickets + 'static,
     {
-        let config_builder = ServerConfig::builder();
+        let provider = vey_rustls_provider::default_provider();
+        let config_builder = ServerConfig::builder_with_provider(Arc::clone(&provider))
+            .with_safe_default_protocol_versions()
+            .map_err(|e| anyhow!("failed to set rustls protocol versions: {e}"))?;
         let config_builder = if self.client_auth {
             let mut root_store = RootCertStore::empty();
             if let Some(certs) = &self.client_auth_certs {
@@ -142,9 +145,10 @@ impl RustlsServerConfigBuilder {
                     })?;
                 }
             };
-            let client_verifier = WebPkiClientVerifier::builder(Arc::new(root_store))
-                .build()
-                .map_err(|e| anyhow!("failed to build client cert verifier: {e}"))?;
+            let client_verifier =
+                WebPkiClientVerifier::builder_with_provider(Arc::new(root_store), provider)
+                    .build()
+                    .map_err(|e| anyhow!("failed to build client cert verifier: {e}"))?;
             config_builder.with_client_cert_verifier(client_verifier)
         } else {
             config_builder.with_no_client_auth()
