@@ -13,7 +13,7 @@ use std::{mem, ptr, slice};
 use libc::size_t;
 use openssl::error::ErrorStack;
 use openssl::ex_data::Index;
-use openssl::foreign_types::{ForeignType, ForeignTypeRef};
+use openssl::foreign_types::ForeignType;
 use openssl::pkey::{Id, PKey, Private, Public};
 use openssl::rand::rand_bytes;
 use openssl::ssl::{SslContext, SslContextBuilder, SslMode};
