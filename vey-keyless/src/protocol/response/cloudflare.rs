@@ -10,8 +10,12 @@ impl KeylessResponse {
     /// Encode this response into the Cloudflare Keyless wire format.
     pub(crate) fn cloudflare_message(&self) -> Vec<u8> {
         match self {
-            KeylessResponse::Data(d) => vey_keyless_protocol::encode_data_response(d.id, &d.payload),
-            KeylessResponse::Pong(p) => vey_keyless_protocol::encode_pong_response(p.id, &p.payload),
+            KeylessResponse::Data(d) => {
+                vey_keyless_protocol::encode_data_response(d.id, &d.payload)
+            }
+            KeylessResponse::Pong(p) => {
+                vey_keyless_protocol::encode_pong_response(p.id, &p.payload)
+            }
             KeylessResponse::Error(e) => {
                 vey_keyless_protocol::encode_error_response(e.id, e.code.as_u8())
             }

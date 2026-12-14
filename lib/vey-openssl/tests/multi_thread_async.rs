@@ -3,7 +3,7 @@
  * SPDX-FileCopyrightText: 2026 VEY-OSS Developers.
  */
 
-#![cfg(all(feature = "async-job", not(libressl)))]
+#![cfg(async_engine)]
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -37,8 +37,9 @@ use vey_openssl::async_pool::{
     set_async_job_pool_init_size, set_async_job_pool_max_size, set_async_job_pool_thread_number,
 };
 use vey_openssl::{
-    DecryptRequest, PrivateKeyId, PrivateKeyOperation, PrivateKeyProvider, RsaDecryptPadding,
-    SignHash, SignRequest, SslAcceptor, SslConnector as VeySslConnector, SslContextPrivateKeyExt,
+    DecryptRequest, ExternalKeyProvider, ExternalPrivateKey, PrivateKeyId, PrivateKeyOperation,
+    RsaDecryptPadding, SignHash, SignRequest, SslAcceptor, SslConnector as VeySslConnector,
+    SslContextPrivateKeyExt,
 };
 
 struct ChannelOp {
@@ -186,12 +187,13 @@ fn perform_decrypt(key: &PKey<Private>, req: DecryptRequest<'_>) -> io::Result<V
     Ok(out)
 }
 
-impl PrivateKeyProvider for AsyncMockProvider {
+impl ExternalKeyProvider for AsyncMockProvider {
     fn start_sign(
         &self,
-        key_id: &PrivateKeyId,
+        key: &ExternalPrivateKey,
         req: SignRequest<'_>,
     ) -> io::Result<Box<dyn PrivateKeyOperation>> {
+        let key_id = key.ski();
         self.calls.fetch_add(1, Ordering::SeqCst);
         if self.hang {
             return Ok(Box::new(PendingForeverOp));
@@ -212,9 +214,10 @@ impl PrivateKeyProvider for AsyncMockProvider {
 
     fn start_decrypt(
         &self,
-        key_id: &PrivateKeyId,
+        key: &ExternalPrivateKey,
         req: DecryptRequest<'_>,
     ) -> io::Result<Box<dyn PrivateKeyOperation>> {
+        let key_id = key.ski();
         self.calls.fetch_add(1, Ordering::SeqCst);
         if self.hang {
             return Ok(Box::new(PendingForeverOp));
@@ -327,7 +330,7 @@ fn current_thread_zero_overhead_and_multi_thread_pool_lifecycle() {
     let (ec_cert, ec_key, ec_id) = gen_ecdsa_cert();
 
     let provider = AsyncMockProvider::new(
-        vec![(rsa_id.clone(), rsa_key.clone()), (ec_id.clone(), ec_key)],
+        vec![(rsa_id.clone(), rsa_key.clone()), (ec_id, ec_key)],
         Duration::from_millis(10),
     );
 
@@ -337,19 +340,19 @@ fn current_thread_zero_overhead_and_multi_thread_pool_lifecycle() {
         .set_cipher_list("AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256")
         .unwrap();
     rsa_builder
-        .set_private_key_provider(provider.clone())
+        .set_external_key_provider(provider.clone())
         .unwrap();
     rsa_builder
-        .set_external_certificate(&rsa_cert, rsa_id.clone())
+        .set_certificate_with_external_key(&rsa_cert, None)
         .unwrap();
     let rsa_ctx = Arc::new(rsa_builder.build().into_context());
 
     let mut ec_builder = OpensslAcceptor::mozilla_intermediate_v6(SslMethod::tls_server()).unwrap();
     ec_builder
-        .set_private_key_provider(provider.clone())
+        .set_external_key_provider(provider.clone())
         .unwrap();
     ec_builder
-        .set_external_certificate(&ec_cert, ec_id)
+        .set_certificate_with_external_key(&ec_cert, None)
         .unwrap();
     let ec_ctx = Arc::new(ec_builder.build().into_context());
 
@@ -405,14 +408,14 @@ fn current_thread_zero_overhead_and_multi_thread_pool_lifecycle() {
     set_async_job_pool_thread_number(NonZeroUsize::new(1).unwrap()).unwrap();
 
     // Phase 4: Verify timeout & cross-thread Drop cancellation on multi-thread runtime.
-    let hang_provider = AsyncMockProvider::hanging(vec![(rsa_id.clone(), rsa_key)]);
+    let hang_provider = AsyncMockProvider::hanging(vec![(rsa_id, rsa_key)]);
     let mut hang_builder =
         OpensslAcceptor::mozilla_intermediate_v6(SslMethod::tls_server()).unwrap();
     hang_builder
-        .set_private_key_provider(hang_provider)
+        .set_external_key_provider(hang_provider)
         .unwrap();
     hang_builder
-        .set_external_certificate(&rsa_cert, rsa_id)
+        .set_certificate_with_external_key(&rsa_cert, None)
         .unwrap();
     let hang_ctx = Arc::new(hang_builder.build().into_context());
 

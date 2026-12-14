@@ -115,6 +115,12 @@ pub fn as_openssl_certificate_pair(
                     .context("failed to set private key")?;
                 Ok(())
             }
+            "external_private_key" | "use_external_private_key" => {
+                let enable =
+                    super::as_bool(v).context(format!("invalid bool value for key {k}"))?;
+                pair.set_use_external_key(enable);
+                Ok(())
+            }
             _ => Err(anyhow!("invalid key {k}")),
         })?;
 

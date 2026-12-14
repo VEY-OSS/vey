@@ -7,7 +7,7 @@
 use std::future::poll_fn;
 use std::io;
 use std::pin::Pin;
-#[cfg(all(feature = "async-job", any(boringssl, awslc)))]
+#[cfg(any(boringssl, awslc))]
 use std::task::ready;
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -18,12 +18,12 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::time::Sleep;
 
 use super::{ConvertSslError, SslErrorAction, SslIoWrapper, SslStream};
-#[cfg(all(feature = "async-job", any(boringssl, awslc)))]
+#[cfg(any(boringssl, awslc))]
 use crate::private_key::ExternalKeySlot;
 
 pub struct SslAcceptor<S: AsyncRead + AsyncWrite + Unpin + Send> {
     inner: Option<ssl::SslStream<SslIoWrapper<S>>>,
-    #[cfg(all(feature = "async-job", any(boringssl, awslc)))]
+    #[cfg(any(boringssl, awslc))]
     external_key: ExternalKeySlot,
     sleep_future: Pin<Box<Sleep>>,
 }
@@ -33,7 +33,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SslAcceptor<S> {
         let sleep_future = tokio::time::sleep(timeout);
         ssl::SslStream::new(ssl, SslIoWrapper::new(stream)).map(|inner| SslAcceptor {
             inner: Some(inner),
-            #[cfg(all(feature = "async-job", any(boringssl, awslc)))]
+            #[cfg(any(boringssl, awslc))]
             external_key: ExternalKeySlot::default(),
             sleep_future: Box::pin(sleep_future),
         })
@@ -47,7 +47,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SslAcceptor<S> {
         let sleep_future = tokio::time::sleep(timeout);
         Ok(SslAcceptor {
             inner: Some(inner),
-            #[cfg(all(feature = "async-job", any(boringssl, awslc)))]
+            #[cfg(any(boringssl, awslc))]
             external_key: ExternalKeySlot::default(),
             sleep_future: Box::pin(sleep_future),
         })
@@ -64,12 +64,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SslAcceptor<S> {
             }
         }
 
-        #[cfg_attr(
-            not(all(feature = "async-job", any(boringssl, awslc))),
-            allow(clippy::never_loop)
-        )]
+        #[cfg_attr(not(any(boringssl, awslc)), allow(clippy::never_loop))]
         loop {
-            #[cfg(all(feature = "async-job", any(boringssl, awslc)))]
+            #[cfg(any(boringssl, awslc))]
             if self.external_key.is_running() {
                 ready!(self.external_key.poll_complete(cx));
             }
@@ -80,7 +77,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SslAcceptor<S> {
             inner.get_mut().set_cx(cx);
 
             let res = cfg_select! {
-                all(feature = "async-job", any(boringssl, awslc)) => {
+                any(boringssl, awslc) => {
                     self.external_key.enter_scope(|| inner.accept())
                 }
                 _ => {
@@ -92,7 +89,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SslAcceptor<S> {
                 Ok(_) => return Poll::Ready(Ok(())),
                 Err(e) => match e.code() {
                     ErrorCode::WANT_READ | ErrorCode::WANT_WRITE => return Poll::Pending,
-                    #[cfg(all(feature = "async-job", any(boringssl, awslc)))]
+                    #[cfg(any(boringssl, awslc))]
                     ErrorCode::WANT_PRIVATE_KEY_OPERATION => {
                         if self.external_key.is_running() {
                             continue;

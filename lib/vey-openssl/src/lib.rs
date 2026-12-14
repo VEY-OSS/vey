@@ -21,13 +21,13 @@ mod poll_fd;
 #[cfg(async_engine)]
 mod retry;
 
-// Non-blocking external private keys are enabled by `async-job` on every backend.
-#[cfg(feature = "async-job")]
+// External private keys are always defined. BoringSSL and AWS-LC implement them
+// directly. OpenSSL and Tongsuo implement them only with the `async-job` feature;
+// other backends keep the types and return an error from the context methods.
 pub mod private_key;
-#[cfg(feature = "async-job")]
 pub use private_key::{
-    DecryptRequest, MlDsaParam, PrivateKeyId, PrivateKeyOperation, PrivateKeyProvider,
-    RsaDecryptPadding, SignHash, SignRequest, SslContextPrivateKeyExt,
+    DecryptRequest, ExternalKeyProvider, ExternalPrivateKey, MlDsaParam, PrivateKeyId,
+    PrivateKeyOperation, RsaDecryptPadding, SignHash, SignRequest, SslContextPrivateKeyExt,
 };
 
 mod ssl;

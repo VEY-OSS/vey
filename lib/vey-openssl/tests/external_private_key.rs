@@ -3,7 +3,7 @@
  * SPDX-FileCopyrightText: 2026 VEY-OSS Developers.
  */
 
-#![cfg(all(feature = "async-job", not(libressl)))]
+#![cfg(any(async_engine, boringssl, awslc))]
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -31,8 +31,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::oneshot;
 
 use vey_openssl::{
-    DecryptRequest, PrivateKeyId, PrivateKeyOperation, PrivateKeyProvider, RsaDecryptPadding,
-    SignHash, SignRequest, SslAcceptor, SslConnector as VeySslConnector, SslContextPrivateKeyExt,
+    DecryptRequest, ExternalKeyProvider, ExternalPrivateKey, PrivateKeyId, PrivateKeyOperation,
+    RsaDecryptPadding, SignHash, SignRequest, SslAcceptor, SslConnector as VeySslConnector,
+    SslContextPrivateKeyExt,
 };
 
 struct ChannelOp {
@@ -214,12 +215,13 @@ fn perform_decrypt(key: &PKey<Private>, req: DecryptRequest<'_>) -> io::Result<V
     Ok(out)
 }
 
-impl PrivateKeyProvider for MockKeylessProvider {
+impl ExternalKeyProvider for MockKeylessProvider {
     fn start_sign(
         &self,
-        key_id: &PrivateKeyId,
+        key: &ExternalPrivateKey,
         req: SignRequest<'_>,
     ) -> io::Result<Box<dyn PrivateKeyOperation>> {
+        let key_id = key.ski();
         self.sign_calls.fetch_add(1, Ordering::SeqCst);
         self.used_key_ids.lock().unwrap().push(key_id.clone());
 
@@ -258,9 +260,10 @@ impl PrivateKeyProvider for MockKeylessProvider {
 
     fn start_decrypt(
         &self,
-        key_id: &PrivateKeyId,
+        key: &ExternalPrivateKey,
         req: DecryptRequest<'_>,
     ) -> io::Result<Box<dyn PrivateKeyOperation>> {
+        let key_id = key.ski();
         self.decrypt_calls.fetch_add(1, Ordering::SeqCst);
         self.used_key_ids.lock().unwrap().push(key_id.clone());
 
@@ -394,9 +397,9 @@ async fn rsa_tls13_async_sign() {
     );
 
     let mut builder = OpensslAcceptor::mozilla_intermediate_v6(SslMethod::tls_server()).unwrap();
-    builder.set_private_key_provider(provider.clone()).unwrap();
+    builder.set_external_key_provider(provider.clone()).unwrap();
     builder
-        .set_external_certificate(&cert, key_id.clone())
+        .set_certificate_with_external_key(&cert, None)
         .unwrap();
     let ctx = builder.build().into_context();
 
@@ -420,9 +423,9 @@ async fn rsa_tls12_ecdhe_async_sign() {
     );
 
     let mut builder = OpensslAcceptor::mozilla_intermediate_v6(SslMethod::tls_server()).unwrap();
-    builder.set_private_key_provider(provider.clone()).unwrap();
+    builder.set_external_key_provider(provider.clone()).unwrap();
     builder
-        .set_external_certificate(&cert, key_id.clone())
+        .set_certificate_with_external_key(&cert, None)
         .unwrap();
     let ctx = builder.build().into_context();
 
@@ -448,9 +451,9 @@ async fn rsa_tls12_static_rsa_async_decrypt() {
 
     let mut builder = OpensslAcceptor::mozilla_intermediate_v6(SslMethod::tls_server()).unwrap();
     builder.set_cipher_list("AES128-GCM-SHA256").unwrap();
-    builder.set_private_key_provider(provider.clone()).unwrap();
+    builder.set_external_key_provider(provider.clone()).unwrap();
     builder
-        .set_external_certificate(&cert, key_id.clone())
+        .set_certificate_with_external_key(&cert, None)
         .unwrap();
     let ctx = builder.build().into_context();
 
@@ -470,14 +473,14 @@ async fn rsa_tls12_static_rsa_async_decrypt() {
 async fn ecdsa_p256_tls13_and_tls12_async_sign() {
     let (cert, pkey, key_id) = gen_ecdsa_cert();
     let provider = MockKeylessProvider::new(
-        vec![(key_id.clone(), pkey)],
+        vec![(key_id, pkey)],
         ProviderMode::AsyncDelay(Duration::from_millis(15)),
     );
 
     let mut builder = OpensslAcceptor::mozilla_intermediate_v6(SslMethod::tls_server()).unwrap();
-    builder.set_private_key_provider(provider.clone()).unwrap();
+    builder.set_external_key_provider(provider.clone()).unwrap();
     builder
-        .set_external_certificate(&cert, key_id.clone())
+        .set_certificate_with_external_key(&cert, None)
         .unwrap();
     let ctx = builder.build().into_context();
 
@@ -508,9 +511,9 @@ async fn ed25519_tls13_async_sign() {
     );
 
     let mut builder = OpensslAcceptor::mozilla_intermediate_v6(SslMethod::tls_server()).unwrap();
-    builder.set_private_key_provider(provider.clone()).unwrap();
+    builder.set_external_key_provider(provider.clone()).unwrap();
     builder
-        .set_external_certificate(&cert, key_id.clone())
+        .set_certificate_with_external_key(&cert, None)
         .unwrap();
     let ctx = builder.build().into_context();
 
@@ -544,11 +547,13 @@ async fn ed25519_tls13_async_sign() {
 #[tokio::test(flavor = "current_thread")]
 async fn immediate_ready_operation_works() {
     let (cert, pkey, key_id) = gen_ecdsa_cert();
-    let provider = MockKeylessProvider::new(vec![(key_id.clone(), pkey)], ProviderMode::Immediate);
+    let provider = MockKeylessProvider::new(vec![(key_id, pkey)], ProviderMode::Immediate);
 
     let mut builder = OpensslAcceptor::mozilla_intermediate_v6(SslMethod::tls_server()).unwrap();
-    builder.set_private_key_provider(provider.clone()).unwrap();
-    builder.set_external_certificate(&cert, key_id).unwrap();
+    builder.set_external_key_provider(provider.clone()).unwrap();
+    builder
+        .set_certificate_with_external_key(&cert, None)
+        .unwrap();
     let ctx = builder.build().into_context();
 
     run_handshake(&ctx, |_| {}).await.unwrap();
@@ -566,12 +571,12 @@ async fn dual_cert_rsa_and_ecdsa_routes_to_matching_key_id() {
     );
 
     let mut builder = OpensslAcceptor::mozilla_intermediate_v6(SslMethod::tls_server()).unwrap();
-    builder.set_private_key_provider(provider.clone()).unwrap();
+    builder.set_external_key_provider(provider.clone()).unwrap();
     builder
-        .set_external_certificate(&rsa_cert, rsa_id.clone())
+        .set_certificate_with_external_key(&rsa_cert, None)
         .unwrap();
     builder
-        .set_external_certificate(&ec_cert, ec_id.clone())
+        .set_certificate_with_external_key(&ec_cert, None)
         .unwrap();
     let ctx = builder.build().into_context();
 
@@ -606,19 +611,19 @@ async fn shared_provider_across_contexts_routes_by_key_id() {
     let mut rsa_builder =
         OpensslAcceptor::mozilla_intermediate_v6(SslMethod::tls_server()).unwrap();
     rsa_builder
-        .set_private_key_provider(provider.clone())
+        .set_external_key_provider(provider.clone())
         .unwrap();
     rsa_builder
-        .set_external_certificate(&rsa_cert, rsa_id.clone())
+        .set_certificate_with_external_key(&rsa_cert, None)
         .unwrap();
     let rsa_ctx = rsa_builder.build().into_context();
 
     let mut ec_builder = OpensslAcceptor::mozilla_intermediate_v6(SslMethod::tls_server()).unwrap();
     ec_builder
-        .set_private_key_provider(provider.clone())
+        .set_external_key_provider(provider.clone())
         .unwrap();
     ec_builder
-        .set_external_certificate(&ec_cert, ec_id.clone())
+        .set_certificate_with_external_key(&ec_cert, None)
         .unwrap();
     let ec_ctx = ec_builder.build().into_context();
 
@@ -631,12 +636,13 @@ async fn shared_provider_across_contexts_routes_by_key_id() {
 #[tokio::test(flavor = "current_thread")]
 async fn provider_error_fails_handshake_cleanly() {
     let (cert, pkey, key_id) = gen_rsa_cert();
-    let provider =
-        MockKeylessProvider::new(vec![(key_id.clone(), pkey)], ProviderMode::AlwaysError);
+    let provider = MockKeylessProvider::new(vec![(key_id, pkey)], ProviderMode::AlwaysError);
 
     let mut builder = OpensslAcceptor::mozilla_intermediate_v6(SslMethod::tls_server()).unwrap();
-    builder.set_private_key_provider(provider.clone()).unwrap();
-    builder.set_external_certificate(&cert, key_id).unwrap();
+    builder.set_external_key_provider(provider.clone()).unwrap();
+    builder
+        .set_certificate_with_external_key(&cert, None)
+        .unwrap();
     let ctx = builder.build().into_context();
 
     let res = run_handshake(&ctx, |_| {}).await;
@@ -655,10 +661,10 @@ async fn timeout_and_drop_cleanup_paused_job_cleanly() {
     let mut hang_builder =
         OpensslAcceptor::mozilla_intermediate_v6(SslMethod::tls_server()).unwrap();
     hang_builder
-        .set_private_key_provider(hang_provider.clone())
+        .set_external_key_provider(hang_provider.clone())
         .unwrap();
     hang_builder
-        .set_external_certificate(&cert, key_id.clone())
+        .set_certificate_with_external_key(&cert, None)
         .unwrap();
     let hang_ctx = hang_builder.build().into_context();
 
@@ -706,14 +712,16 @@ async fn timeout_and_drop_cleanup_paused_job_cleanly() {
 
     // 3. Subsequent normal handshake on the same thread succeeds cleanly.
     let ok_provider = MockKeylessProvider::new(
-        vec![(key_id.clone(), pkey)],
+        vec![(key_id, pkey)],
         ProviderMode::AsyncDelay(Duration::from_millis(10)),
     );
     let mut ok_builder = OpensslAcceptor::mozilla_intermediate_v6(SslMethod::tls_server()).unwrap();
     ok_builder
-        .set_private_key_provider(ok_provider.clone())
+        .set_external_key_provider(ok_provider.clone())
         .unwrap();
-    ok_builder.set_external_certificate(&cert, key_id).unwrap();
+    ok_builder
+        .set_certificate_with_external_key(&cert, None)
+        .unwrap();
     let ok_ctx = ok_builder.build().into_context();
 
     run_handshake(&ok_ctx, |_| {}).await.unwrap();

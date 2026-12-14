@@ -29,8 +29,8 @@ use openssl_sys::{
 
 use super::slot::with_current_slot;
 use super::{
-    DecryptRequest, MlDsaParam, PrivateKeyId, PrivateKeyOperation, PrivateKeyProvider,
-    RsaDecryptPadding, SignHash, SignRequest,
+    DecryptRequest, ExternalKeyProvider, ExternalPrivateKey, MlDsaParam, PrivateKeyOperation,
+    RsaDecryptPadding, SignHash, SignRequest, SslContextPrivateKeyExt,
 };
 
 const PROVIDER_NAME: &CStr = c"vey-extkey";
@@ -227,8 +227,8 @@ impl KeyKind {
 
 struct ExternalKeyData {
     kind: KeyKind,
-    provider: Arc<dyn PrivateKeyProvider>,
-    key_id: PrivateKeyId,
+    provider: Arc<dyn ExternalKeyProvider>,
+    key: ExternalPrivateKey,
     pubkey: PKey<Public>,
     bits: c_int,
     security_bits: c_int,
@@ -315,24 +315,13 @@ fn take_import_token(id: u64) -> Option<Arc<ExternalKeyData>> {
     pending_import_map().lock().ok()?.remove(&id)
 }
 
-fn ctx_ex_index() -> Result<Index<SslContext, Arc<dyn PrivateKeyProvider>>, ErrorStack> {
-    static INDEX: OnceLock<Index<SslContext, Arc<dyn PrivateKeyProvider>>> = OnceLock::new();
+fn ctx_ex_index() -> Result<Index<SslContext, Arc<dyn ExternalKeyProvider>>, ErrorStack> {
+    static INDEX: OnceLock<Index<SslContext, Arc<dyn ExternalKeyProvider>>> = OnceLock::new();
     if let Some(&idx) = INDEX.get() {
         return Ok(idx);
     }
     let idx = SslContext::new_ex_index()?;
     Ok(*INDEX.get_or_init(|| idx))
-}
-
-pub(super) fn set_private_key_provider(
-    ssl_builder: &mut SslContextBuilder,
-    provider: Arc<dyn PrivateKeyProvider>,
-) -> Result<(), ErrorStack> {
-    ensure_provider_loaded()?;
-    let idx = ctx_ex_index()?;
-    ssl_builder.set_ex_data(idx, provider);
-    ssl_builder.set_mode(SslMode::ASYNC);
-    Ok(())
 }
 
 fn detect_key_kind(pubkey: &PKey<Public>) -> Option<KeyKind> {
@@ -367,87 +356,102 @@ fn read_ec_group(pubkey: &PKey<Public>) -> Option<CString> {
     }
 }
 
-pub(super) fn set_external_certificate(
-    ssl_builder: &mut SslContextBuilder,
-    leaf_cert: &X509Ref,
-    key_id: PrivateKeyId,
-) -> Result<(), ErrorStack> {
-    ensure_provider_loaded()?;
-    let idx = ctx_ex_index()?;
-    let provider = {
-        let ctx = unsafe { SslContextRef::from_ptr(ssl_builder.as_ptr()) };
-        let Some(p) = ctx.ex_data(idx) else {
-            return Err(ErrorStack::get());
+impl SslContextPrivateKeyExt for SslContextBuilder {
+    fn set_external_key_provider(
+        &mut self,
+        provider: Arc<dyn ExternalKeyProvider>,
+    ) -> anyhow::Result<()> {
+        ensure_provider_loaded()?;
+        let idx = ctx_ex_index()?;
+        self.set_ex_data(idx, provider);
+        self.set_mode(SslMode::ASYNC);
+        Ok(())
+    }
+
+    fn set_certificate_with_external_key(
+        &mut self,
+        leaf_cert: &X509Ref,
+        private_key: Option<PKey<Private>>,
+    ) -> anyhow::Result<()> {
+        let key = ExternalPrivateKey::new(leaf_cert.to_owned(), private_key)?;
+        ensure_provider_loaded()?;
+        let idx = ctx_ex_index()?;
+        let provider = {
+            let ctx = unsafe { SslContextRef::from_ptr(self.as_ptr()) };
+            let Some(p) = ctx.ex_data(idx) else {
+                return Err(ErrorStack::get().into());
+            };
+            Arc::clone(p)
         };
-        Arc::clone(p)
-    };
 
-    let pubkey = leaf_cert.public_key()?;
-    let Some(kind) = detect_key_kind(&pubkey) else {
-        return Err(ErrorStack::get());
-    };
-    let bits = pubkey.bits() as c_int;
-    let max_size = pubkey.size() as c_int;
-    let security_bits = unsafe { EVP_PKEY_get_security_bits(pubkey.as_ptr()) };
-    let ec_group = if kind == KeyKind::Ec {
-        read_ec_group(&pubkey)
-    } else {
-        None
-    };
+        let leaf_cert = key.certificate();
+        let pubkey = leaf_cert.public_key()?;
+        let Some(kind) = detect_key_kind(&pubkey) else {
+            return Err(ErrorStack::get().into());
+        };
+        let bits = pubkey.bits() as c_int;
+        let max_size = pubkey.size() as c_int;
+        let security_bits = unsafe { EVP_PKEY_get_security_bits(pubkey.as_ptr()) };
+        let ec_group = if kind == KeyKind::Ec {
+            read_ec_group(&pubkey)
+        } else {
+            None
+        };
 
-    let data = Arc::new(ExternalKeyData {
-        kind,
-        provider,
-        key_id,
-        pubkey,
-        bits,
-        security_bits,
-        max_size,
-        ec_group,
-    });
+        let data = Arc::new(ExternalKeyData {
+            kind,
+            provider,
+            key: key.clone(),
+            pubkey,
+            bits,
+            security_bits,
+            max_size,
+            ec_group,
+        });
 
-    let token = insert_import_token(data);
-    let mut token_bytes = token.to_ne_bytes();
+        let token = insert_import_token(data);
+        let mut token_bytes = token.to_ne_bytes();
 
-    let pkey_ptr = unsafe {
-        let ctx = EVP_PKEY_CTX_new_from_name(
-            ptr::null_mut(),
-            kind.alg_name().as_ptr(),
-            PROP_QUERY.as_ptr(),
-        );
-        if ctx.is_null() {
-            take_import_token(token);
-            return Err(ErrorStack::get());
-        }
-        if EVP_PKEY_fromdata_init(ctx) <= 0 {
+        let pkey_ptr = unsafe {
+            let ctx = EVP_PKEY_CTX_new_from_name(
+                ptr::null_mut(),
+                kind.alg_name().as_ptr(),
+                PROP_QUERY.as_ptr(),
+            );
+            if ctx.is_null() {
+                take_import_token(token);
+                return Err(ErrorStack::get().into());
+            }
+            if EVP_PKEY_fromdata_init(ctx) <= 0 {
+                EVP_PKEY_CTX_free(ctx);
+                take_import_token(token);
+                return Err(ErrorStack::get().into());
+            }
+            let mut params = [
+                OSSL_PARAM {
+                    key: HANDLE_PARAM_KEY.as_ptr(),
+                    data_type: OSSL_PARAM_OCTET_STRING,
+                    data: token_bytes.as_mut_ptr().cast::<c_void>(),
+                    data_size: token_bytes.len(),
+                    return_size: 0,
+                },
+                OSSL_PARAM_construct_end(),
+            ];
+            let mut pkey: *mut EVP_PKEY = ptr::null_mut();
+            let rc = EVP_PKEY_fromdata(ctx, &mut pkey, EVP_PKEY_KEYPAIR, params.as_mut_ptr());
             EVP_PKEY_CTX_free(ctx);
-            take_import_token(token);
-            return Err(ErrorStack::get());
-        }
-        let mut params = [
-            OSSL_PARAM {
-                key: HANDLE_PARAM_KEY.as_ptr(),
-                data_type: OSSL_PARAM_OCTET_STRING,
-                data: token_bytes.as_mut_ptr().cast::<c_void>(),
-                data_size: token_bytes.len(),
-                return_size: 0,
-            },
-            OSSL_PARAM_construct_end(),
-        ];
-        let mut pkey: *mut EVP_PKEY = ptr::null_mut();
-        let rc = EVP_PKEY_fromdata(ctx, &mut pkey, EVP_PKEY_KEYPAIR, params.as_mut_ptr());
-        EVP_PKEY_CTX_free(ctx);
-        if rc <= 0 || pkey.is_null() {
-            take_import_token(token);
-            return Err(ErrorStack::get());
-        }
-        pkey
-    };
+            if rc <= 0 || pkey.is_null() {
+                take_import_token(token);
+                return Err(ErrorStack::get().into());
+            }
+            pkey
+        };
 
-    let pkey: PKey<Private> = unsafe { PKey::from_ptr(pkey_ptr) };
-    ssl_builder.set_certificate(leaf_cert)?;
-    ssl_builder.set_private_key(&pkey)?;
-    Ok(())
+        let pkey: PKey<Private> = unsafe { PKey::from_ptr(pkey_ptr) };
+        self.set_certificate(leaf_cert)?;
+        self.set_private_key(&pkey)?;
+        Ok(())
+    }
 }
 
 /* ---------------- OpenSSL 3 Provider Dispatch ---------------- */
@@ -1445,7 +1449,7 @@ fn dispatch_sign_op(
         },
     };
 
-    let Ok(op) = data.provider.start_sign(&data.key_id, req) else {
+    let Ok(op) = data.provider.start_sign(&data.key, req) else {
         return 0;
     };
     let out_cap = sigsize.max(max_size);
@@ -1958,7 +1962,7 @@ unsafe extern "C" fn asym_decrypt(
     };
 
     let Ok(op) = data.provider.start_decrypt(
-        &data.key_id,
+        &data.key,
         DecryptRequest {
             padding,
             ciphertext,

@@ -9,17 +9,14 @@ use std::task::{Context, Poll};
 
 use openssl::error::ErrorStack;
 use openssl::hash::{self, MessageDigest};
-use openssl::pkey::{HasPublic, PKeyRef};
+use openssl::pkey::{HasPublic, PKey, PKeyRef, Private};
+#[cfg(not(any(async_engine, boringssl, awslc)))]
 use openssl::ssl::SslContextBuilder;
-use openssl::x509::{X509Pubkey, X509Ref};
+use openssl::x509::{X509, X509Pubkey, X509Ref};
 
-// `async-job` enables these crates for the OpenSSL ASYNC engine. Name them in
-// this module so the feature keeps them in use on every backend.
-use {anyhow as _, atomic_waker as _, log as _, thiserror as _};
-
-#[cfg(not(libressl))]
+#[cfg(any(async_engine, boringssl, awslc))]
 mod slot;
-#[cfg(not(libressl))]
+#[cfg(any(async_engine, boringssl, awslc))]
 pub(crate) use slot::ExternalKeySlot;
 
 #[cfg(any(boringssl, awslc))]
@@ -56,6 +53,49 @@ impl PrivateKeyId {
     #[inline]
     pub fn as_bytes(&self) -> &[u8] {
         &self.ski
+    }
+}
+
+/// One certificate bound to the external private-key provider.
+///
+/// `ski` is computed once from the certificate. `private_key` is the optional
+/// local key used when the remote operation fails.
+#[derive(Clone)]
+pub struct ExternalPrivateKey {
+    certificate: X509,
+    ski: PrivateKeyId,
+    private_key: Option<PKey<Private>>,
+}
+
+impl ExternalPrivateKey {
+    #[cfg_attr(not(any(async_engine, boringssl, awslc)), allow(dead_code))]
+    fn new(certificate: X509, private_key: Option<PKey<Private>>) -> anyhow::Result<Self> {
+        let ski = PrivateKeyId::from_x509(&certificate)
+            .map_err(|e| anyhow::anyhow!("failed to compute certificate SKI: {e}"))?;
+        if let Some(key) = &private_key {
+            let key_ski = PrivateKeyId::from_public_key(key)
+                .map_err(|e| anyhow::anyhow!("failed to compute private key SKI: {e}"))?;
+            if key_ski != ski {
+                return Err(anyhow::anyhow!("private key does not match certificate"));
+            }
+        }
+        Ok(ExternalPrivateKey {
+            certificate,
+            ski,
+            private_key,
+        })
+    }
+
+    pub fn certificate(&self) -> &X509Ref {
+        &self.certificate
+    }
+
+    pub fn ski(&self) -> &PrivateKeyId {
+        &self.ski
+    }
+
+    pub fn private_key(&self) -> Option<&PKey<Private>> {
+        self.private_key.as_ref()
     }
 }
 
@@ -119,16 +159,16 @@ pub trait PrivateKeyOperation: Send + Unpin + 'static {
 }
 
 /// Shared private-key handler attached to an `SslContext`.
-pub trait PrivateKeyProvider: Send + Sync + 'static {
+pub trait ExternalKeyProvider: Send + Sync + 'static {
     fn start_sign(
         &self,
-        key_id: &PrivateKeyId,
+        key: &ExternalPrivateKey,
         req: SignRequest<'_>,
     ) -> io::Result<Box<dyn PrivateKeyOperation>>;
 
     fn start_decrypt(
         &self,
-        key_id: &PrivateKeyId,
+        key: &ExternalPrivateKey,
         req: DecryptRequest<'_>,
     ) -> io::Result<Box<dyn PrivateKeyOperation>>;
 }
@@ -136,62 +176,38 @@ pub trait PrivateKeyProvider: Send + Sync + 'static {
 /// Extension methods on `SslContextBuilder` to attach an external private-key
 /// provider and bind certificates without local private-key material.
 pub trait SslContextPrivateKeyExt {
-    fn set_private_key_provider(
+    fn set_external_key_provider(
         &mut self,
-        provider: Arc<dyn PrivateKeyProvider>,
-    ) -> Result<(), ErrorStack>;
+        provider: Arc<dyn ExternalKeyProvider>,
+    ) -> anyhow::Result<()>;
 
-    fn set_external_certificate(
+    /// Install `leaf_cert` and satisfy its private key through the external provider.
+    /// `private_key`, when set, is the local fallback and must match the certificate.
+    fn set_certificate_with_external_key(
         &mut self,
         leaf_cert: &X509Ref,
-        key_id: PrivateKeyId,
-    ) -> Result<(), ErrorStack>;
-
-    fn set_external_certificate_by_ski(
-        &mut self,
-        leaf_cert: &X509Ref,
-    ) -> Result<PrivateKeyId, ErrorStack> {
-        let key_id = PrivateKeyId::from_x509(leaf_cert)?;
-        self.set_external_certificate(leaf_cert, key_id.clone())?;
-        Ok(key_id)
-    }
+        private_key: Option<PKey<Private>>,
+    ) -> anyhow::Result<()>;
 }
 
+#[cfg(not(any(async_engine, boringssl, awslc)))]
 impl SslContextPrivateKeyExt for SslContextBuilder {
-    fn set_private_key_provider(
+    fn set_external_key_provider(
         &mut self,
-        provider: Arc<dyn PrivateKeyProvider>,
-    ) -> Result<(), ErrorStack> {
-        cfg_select! {
-            async_engine => {
-                openssl3::set_private_key_provider(self, provider)
-            }
-            any(boringssl, awslc) => {
-                boringssl::set_private_key_provider(self, provider)
-            }
-            _ => {
-                let _ = provider;
-                Err(ErrorStack::get())
-            }
-        }
+        _provider: Arc<dyn ExternalKeyProvider>,
+    ) -> anyhow::Result<()> {
+        Err(anyhow::anyhow!(
+            "external private key is not supported by this OpenSSL backend"
+        ))
     }
 
-    fn set_external_certificate(
+    fn set_certificate_with_external_key(
         &mut self,
-        leaf_cert: &X509Ref,
-        key_id: PrivateKeyId,
-    ) -> Result<(), ErrorStack> {
-        cfg_select! {
-            async_engine => {
-                openssl3::set_external_certificate(self, leaf_cert, key_id)
-            }
-            any(boringssl, awslc) => {
-                boringssl::set_external_certificate(self, leaf_cert, key_id)
-            }
-            _ => {
-                let _ = (leaf_cert, key_id);
-                Err(ErrorStack::get())
-            }
-        }
+        _leaf_cert: &X509Ref,
+        _private_key: Option<PKey<Private>>,
+    ) -> anyhow::Result<()> {
+        Err(anyhow::anyhow!(
+            "external private key is not supported by this OpenSSL backend"
+        ))
     }
 }

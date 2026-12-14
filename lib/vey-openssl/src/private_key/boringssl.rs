@@ -5,21 +5,22 @@
 
 use std::ptr;
 use std::slice;
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, OnceLock};
 
 use libc::{c_int, size_t};
 use openssl::error::ErrorStack;
 use openssl::ex_data::Index;
 use openssl::foreign_types::ForeignTypeRef;
 use openssl::hash::{self, MessageDigest};
+use openssl::pkey::{PKey, Private};
 use openssl::ssl::{SslContext, SslContextBuilder, SslContextRef};
 use openssl::x509::X509Ref;
-use openssl_sys::{SSL, SSL_CTX, SSL_get_SSL_CTX, SSL_get_certificate};
+use openssl_sys::{SSL, SSL_CTX, SSL_CTX_get_ex_data, SSL_get_SSL_CTX, SSL_get_certificate};
 
 use super::slot::with_current_slot;
 use super::{
-    DecryptRequest, MlDsaParam, PrivateKeyId, PrivateKeyProvider, RsaDecryptPadding, SignHash,
-    SignRequest,
+    DecryptRequest, ExternalKeyProvider, ExternalPrivateKey, MlDsaParam, RsaDecryptPadding,
+    SignHash, SignRequest, SslContextPrivateKeyExt,
 };
 
 const SSL_PRIVATE_KEY_SUCCESS: c_int = 0;
@@ -80,31 +81,45 @@ static PRIVATE_KEY_METHOD: SSL_PRIVATE_KEY_METHOD = SSL_PRIVATE_KEY_METHOD {
     complete: bssl_complete,
 };
 
+/// One context's provider and certificates.
+///
+/// The builder uniquely owns the `SSL_CTX` until `build`, so `keys` is only
+/// written then. Afterwards every connection on that context shares this vec
+/// by shared reference.
 struct CtxPrivateKeyData {
-    provider: Arc<dyn PrivateKeyProvider>,
-    keys: RwLock<Vec<([u8; 20], PrivateKeyId)>>,
+    provider: Arc<dyn ExternalKeyProvider>,
+    keys: Vec<ExternalPrivateKey>,
 }
 
 impl CtxPrivateKeyData {
-    fn resolve_key_id(&self, ssl: *mut SSL) -> Option<PrivateKeyId> {
+    fn resolve_key(&self, ssl: *mut SSL) -> Option<ExternalPrivateKey> {
         let cert_ptr = unsafe { SSL_get_certificate(ssl) };
-        let cert_ski = if !cert_ptr.is_null() {
-            let cert = unsafe { X509Ref::from_ptr(cert_ptr) };
-            PrivateKeyId::from_x509(cert).ok()
-        } else {
-            None
-        };
-
-        let keys = self.keys.read().ok()?;
-        if let Some(ski) = &cert_ski
-            && let Some((_, id)) = keys.iter().find(|(k, _)| k == &ski.ski)
+        if !cert_ptr.is_null()
+            && let Some(key) = self
+                .keys
+                .iter()
+                .find(|key| key.certificate().as_ptr() == cert_ptr)
         {
-            return Some(id.clone());
+            return Some(key.clone());
         }
-        if keys.len() == 1 {
-            return Some(keys[0].1.clone());
+        if self.keys.len() == 1 {
+            return Some(self.keys[0].clone());
         }
-        cert_ski
+        None
+    }
+}
+
+fn ex_data_mut<'a>(
+    ssl_builder: &'a mut SslContextBuilder,
+    index: Index<SslContext, CtxPrivateKeyData>,
+) -> Option<&'a mut CtxPrivateKeyData> {
+    unsafe {
+        let data = SSL_CTX_get_ex_data(ssl_builder.as_ptr(), index.as_raw());
+        if data.is_null() {
+            None
+        } else {
+            Some(&mut *data.cast())
+        }
     }
 }
 
@@ -117,49 +132,52 @@ fn ctx_ex_index() -> Result<Index<SslContext, CtxPrivateKeyData>, ErrorStack> {
     Ok(*INDEX.get_or_init(|| idx))
 }
 
-pub(super) fn set_private_key_provider(
-    ssl_builder: &mut SslContextBuilder,
-    provider: Arc<dyn PrivateKeyProvider>,
-) -> Result<(), ErrorStack> {
-    let idx = ctx_ex_index()?;
-    ssl_builder.set_ex_data(
-        idx,
-        CtxPrivateKeyData {
-            provider,
-            keys: RwLock::new(Vec::new()),
-        },
-    );
-    unsafe {
-        SSL_CTX_set_private_key_method(ssl_builder.as_ptr(), &PRIVATE_KEY_METHOD);
+impl SslContextPrivateKeyExt for SslContextBuilder {
+    fn set_external_key_provider(
+        &mut self,
+        provider: Arc<dyn ExternalKeyProvider>,
+    ) -> anyhow::Result<()> {
+        let idx = ctx_ex_index()?;
+        self.set_ex_data(
+            idx,
+            CtxPrivateKeyData {
+                provider,
+                keys: Vec::new(),
+            },
+        );
+        unsafe {
+            SSL_CTX_set_private_key_method(self.as_ptr(), &PRIVATE_KEY_METHOD);
+        }
+        Ok(())
     }
-    Ok(())
-}
 
-pub(super) fn set_external_certificate(
-    ssl_builder: &mut SslContextBuilder,
-    leaf_cert: &X509Ref,
-    key_id: PrivateKeyId,
-) -> Result<(), ErrorStack> {
-    let idx = ctx_ex_index()?;
-    let cert_ski = PrivateKeyId::from_x509(leaf_cert)?;
-    {
-        let ctx = unsafe { SslContextRef::from_ptr(ssl_builder.as_ptr()) };
-        let Some(data) = ctx.ex_data(idx) else {
-            return Err(ErrorStack::get());
-        };
-        if let Ok(mut keys) = data.keys.write() {
-            if let Some((_, existing)) = keys.iter_mut().find(|(k, _)| k == &cert_ski.ski) {
-                *existing = key_id;
+    fn set_certificate_with_external_key(
+        &mut self,
+        leaf_cert: &X509Ref,
+        private_key: Option<PKey<Private>>,
+    ) -> anyhow::Result<()> {
+        let key = ExternalPrivateKey::new(leaf_cert.to_owned(), private_key)?;
+        let idx = ctx_ex_index()?;
+        {
+            let Some(data) = ex_data_mut(self, idx) else {
+                return Err(ErrorStack::get().into());
+            };
+            if let Some(existing) = data
+                .keys
+                .iter_mut()
+                .find(|existing| existing.certificate().as_ptr() == key.certificate().as_ptr())
+            {
+                *existing = key.clone();
             } else {
-                keys.push((cert_ski.ski, key_id));
+                data.keys.push(key.clone());
             }
         }
+        self.set_certificate(key.certificate())?;
+        unsafe {
+            SSL_CTX_set_private_key_method(self.as_ptr(), &PRIVATE_KEY_METHOD);
+        }
+        Ok(())
     }
-    ssl_builder.set_certificate(leaf_cert)?;
-    unsafe {
-        SSL_CTX_set_private_key_method(ssl_builder.as_ptr(), &PRIVATE_KEY_METHOD);
-    }
-    Ok(())
 }
 
 fn get_ctx_data<'a>(ssl: *mut SSL) -> Option<&'a CtxPrivateKeyData> {
@@ -193,7 +211,7 @@ unsafe extern "C" fn bssl_sign(
     let Some(data) = get_ctx_data(ssl) else {
         return SSL_PRIVATE_KEY_FAILURE;
     };
-    let Some(key_id) = data.resolve_key_id(ssl) else {
+    let Some(key) = data.resolve_key(ssl) else {
         return SSL_PRIVATE_KEY_FAILURE;
     };
     let input = if in_len == 0 {
@@ -207,7 +225,7 @@ unsafe extern "C" fn bssl_sign(
     let op = match signature_algorithm {
         SSL_SIGN_RSA_PKCS1_MD5_SHA1 => match hash_md5_sha1(input) {
             Ok(digest) => data.provider.start_sign(
-                &key_id,
+                &key,
                 SignRequest::RsaPkcs1 {
                     hash: SignHash::Md5Sha1,
                     digest: &digest,
@@ -217,7 +235,7 @@ unsafe extern "C" fn bssl_sign(
         },
         SSL_SIGN_RSA_PKCS1_SHA1 => match hash::hash(MessageDigest::sha1(), input) {
             Ok(digest) => data.provider.start_sign(
-                &key_id,
+                &key,
                 SignRequest::RsaPkcs1 {
                     hash: SignHash::Sha1,
                     digest: &digest,
@@ -227,7 +245,7 @@ unsafe extern "C" fn bssl_sign(
         },
         SSL_SIGN_RSA_PKCS1_SHA256 => match hash::hash(MessageDigest::sha256(), input) {
             Ok(digest) => data.provider.start_sign(
-                &key_id,
+                &key,
                 SignRequest::RsaPkcs1 {
                     hash: SignHash::Sha256,
                     digest: &digest,
@@ -237,7 +255,7 @@ unsafe extern "C" fn bssl_sign(
         },
         SSL_SIGN_RSA_PKCS1_SHA384 => match hash::hash(MessageDigest::sha384(), input) {
             Ok(digest) => data.provider.start_sign(
-                &key_id,
+                &key,
                 SignRequest::RsaPkcs1 {
                     hash: SignHash::Sha384,
                     digest: &digest,
@@ -247,7 +265,7 @@ unsafe extern "C" fn bssl_sign(
         },
         SSL_SIGN_RSA_PKCS1_SHA512 => match hash::hash(MessageDigest::sha512(), input) {
             Ok(digest) => data.provider.start_sign(
-                &key_id,
+                &key,
                 SignRequest::RsaPkcs1 {
                     hash: SignHash::Sha512,
                     digest: &digest,
@@ -257,7 +275,7 @@ unsafe extern "C" fn bssl_sign(
         },
         SSL_SIGN_RSA_PSS_RSAE_SHA256 => match hash::hash(MessageDigest::sha256(), input) {
             Ok(digest) => data.provider.start_sign(
-                &key_id,
+                &key,
                 SignRequest::RsaPss {
                     hash: SignHash::Sha256,
                     digest: &digest,
@@ -267,7 +285,7 @@ unsafe extern "C" fn bssl_sign(
         },
         SSL_SIGN_RSA_PSS_RSAE_SHA384 => match hash::hash(MessageDigest::sha384(), input) {
             Ok(digest) => data.provider.start_sign(
-                &key_id,
+                &key,
                 SignRequest::RsaPss {
                     hash: SignHash::Sha384,
                     digest: &digest,
@@ -277,7 +295,7 @@ unsafe extern "C" fn bssl_sign(
         },
         SSL_SIGN_RSA_PSS_RSAE_SHA512 => match hash::hash(MessageDigest::sha512(), input) {
             Ok(digest) => data.provider.start_sign(
-                &key_id,
+                &key,
                 SignRequest::RsaPss {
                     hash: SignHash::Sha512,
                     digest: &digest,
@@ -287,7 +305,7 @@ unsafe extern "C" fn bssl_sign(
         },
         SSL_SIGN_ECDSA_SHA1 => match hash::hash(MessageDigest::sha1(), input) {
             Ok(digest) => data.provider.start_sign(
-                &key_id,
+                &key,
                 SignRequest::Ecdsa {
                     hash: SignHash::Sha1,
                     digest: &digest,
@@ -297,7 +315,7 @@ unsafe extern "C" fn bssl_sign(
         },
         SSL_SIGN_ECDSA_SECP256R1_SHA256 => match hash::hash(MessageDigest::sha256(), input) {
             Ok(digest) => data.provider.start_sign(
-                &key_id,
+                &key,
                 SignRequest::Ecdsa {
                     hash: SignHash::Sha256,
                     digest: &digest,
@@ -307,7 +325,7 @@ unsafe extern "C" fn bssl_sign(
         },
         SSL_SIGN_ECDSA_SECP384R1_SHA384 => match hash::hash(MessageDigest::sha384(), input) {
             Ok(digest) => data.provider.start_sign(
-                &key_id,
+                &key,
                 SignRequest::Ecdsa {
                     hash: SignHash::Sha384,
                     digest: &digest,
@@ -317,7 +335,7 @@ unsafe extern "C" fn bssl_sign(
         },
         SSL_SIGN_ECDSA_SECP521R1_SHA512 => match hash::hash(MessageDigest::sha512(), input) {
             Ok(digest) => data.provider.start_sign(
-                &key_id,
+                &key,
                 SignRequest::Ecdsa {
                     hash: SignHash::Sha512,
                     digest: &digest,
@@ -327,23 +345,23 @@ unsafe extern "C" fn bssl_sign(
         },
         SSL_SIGN_ED25519 => data
             .provider
-            .start_sign(&key_id, SignRequest::Ed25519 { message: input }),
+            .start_sign(&key, SignRequest::Ed25519 { message: input }),
         SSL_SIGN_MLDSA44 => data.provider.start_sign(
-            &key_id,
+            &key,
             SignRequest::MlDsa {
                 param: MlDsaParam::MlDsa44,
                 message: input,
             },
         ),
         SSL_SIGN_MLDSA65 => data.provider.start_sign(
-            &key_id,
+            &key,
             SignRequest::MlDsa {
                 param: MlDsaParam::MlDsa65,
                 message: input,
             },
         ),
         SSL_SIGN_MLDSA87 => data.provider.start_sign(
-            &key_id,
+            &key,
             SignRequest::MlDsa {
                 param: MlDsaParam::MlDsa87,
                 message: input,
@@ -373,7 +391,7 @@ unsafe extern "C" fn bssl_decrypt(
     let Some(data) = get_ctx_data(ssl) else {
         return SSL_PRIVATE_KEY_FAILURE;
     };
-    let Some(key_id) = data.resolve_key_id(ssl) else {
+    let Some(key) = data.resolve_key(ssl) else {
         return SSL_PRIVATE_KEY_FAILURE;
     };
     if input.is_null() || in_len == 0 {
@@ -382,7 +400,7 @@ unsafe extern "C" fn bssl_decrypt(
     let ciphertext = unsafe { slice::from_raw_parts(input, in_len) };
 
     let Ok(op) = data.provider.start_decrypt(
-        &key_id,
+        &key,
         DecryptRequest {
             padding: RsaDecryptPadding::None,
             ciphertext,

@@ -177,7 +177,7 @@ impl OpensslClientConfigBuilder {
     }
 
     pub fn check(&mut self) -> anyhow::Result<()> {
-        if let Some(cert_pair) = &self.client_cert_pair {
+        if let Some(cert_pair) = &mut self.client_cert_pair {
             cert_pair.check()?;
         }
 
