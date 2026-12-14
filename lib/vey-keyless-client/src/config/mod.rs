@@ -294,6 +294,7 @@ impl KeylessClientConfig {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::str::FromStr;
 
     use super::*;

@@ -32,6 +32,12 @@ pub struct KeylessClient {
     inner: Arc<KeylessClientInner>,
 }
 
+impl Drop for KeylessClientInner {
+    fn drop(&mut self) {
+        self.pool_handle.try_close_graceful();
+    }
+}
+
 impl KeylessClient {
     pub fn new(config: KeylessClientConfig) -> anyhow::Result<Self> {
         Self::new_on(config, &Handle::current())

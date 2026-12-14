@@ -89,6 +89,10 @@ impl KeylessConnectionPoolHandle {
         let _ = self.cmd_sender.send(KeylessPoolCmd::CloseGraceful).await;
     }
 
+    pub fn try_close_graceful(&self) {
+        let _ = self.cmd_sender.try_send(KeylessPoolCmd::CloseGraceful);
+    }
+
     pub fn request_new_connection(&self) {
         let _ = self.cmd_sender.try_send(KeylessPoolCmd::NewConnection);
     }

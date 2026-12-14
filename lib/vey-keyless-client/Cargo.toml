@@ -11,6 +11,7 @@ anyhow.workspace = true
 async-trait.workspace = true
 kanal = { workspace = true, features = ["async"] }
 log.workspace = true
+openssl.workspace = true
 rustc-hash.workspace = true
 saphyr = { workspace = true, optional = true }
 thiserror.workspace = true
@@ -23,10 +24,10 @@ vey-types = { workspace = true, features = ["openssl"] }
 vey-yaml = { workspace = true, optional = true, features = ["openssl"] }
 
 [dev-dependencies]
-openssl.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 vey-tls-cert.workspace = true
 
 [features]
 default = []
 yaml = ["dep:vey-yaml", "dep:saphyr"]
+openssl-async-job = ["vey-openssl/async-job"]

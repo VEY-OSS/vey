@@ -23,3 +23,6 @@ pub use pool::{
 
 mod client;
 pub use client::KeylessClient;
+
+mod provider;
+pub use provider::KeylessExternalKeyProvider;
