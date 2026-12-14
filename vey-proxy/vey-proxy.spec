@@ -38,7 +38,8 @@ export VEY_PACKAGE_VERSION
 EBPF_FEATURE=$(sh scripts/package/detect_ebpf_feature.sh)
 LUA_FEATURE=$(lua -v | sed 's/Lua \([0-9]\+\)[.]\([0-9]\+\)[.].*/lua\1\2/')
 CARES_FEATURE=$(sh scripts/package/detect_c-ares_feature.sh)
-scripts/package/cargo_with_pgo.sh build --frozen --profile %{build_profile} --no-default-features --features secure-snmalloc,$EBPF_FEATURE,$LUA_FEATURE,python,rustls-ring,quic,$CARES_FEATURE --package vey-proxy --package vey-proxy-ctl --package vey-proxy-lua --package vey-proxy-ftp
+SSL_FEATURE=$(sh scripts/package/detect_openssl_feature.sh)
+scripts/package/cargo_with_pgo.sh build --frozen --profile %{build_profile} --no-default-features --features $SSL_FEATURE,secure-snmalloc,$EBPF_FEATURE,$LUA_FEATURE,python,rustls-ring,quic,$CARES_FEATURE --package vey-proxy --package vey-proxy-ctl --package vey-proxy-lua --package vey-proxy-ftp
 
 
 %install

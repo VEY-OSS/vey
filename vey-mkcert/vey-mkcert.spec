@@ -27,7 +27,8 @@ TLCP client certificates.
 VEY_PACKAGE_VERSION="%{version}-%{release}"
 export VEY_PACKAGE_VERSION
 %{?vey_pgo_profile:export VEY_PGO_PROFILE="%{vey_pgo_profile}"}
-scripts/package/cargo_with_pgo.sh build --frozen --offline --profile %{build_profile} --no-default-features --package vey-mkcert
+SSL_FEATURE=$(sh scripts/package/detect_openssl_feature.sh)
+scripts/package/cargo_with_pgo.sh build --frozen --offline --profile %{build_profile} --no-default-features --features $SSL_FEATURE, --package vey-mkcert
 
 
 %install

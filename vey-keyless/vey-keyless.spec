@@ -29,7 +29,8 @@ the keys. The primary key-operation protocol is Cloudflare Keyless SSL.
 VEY_PACKAGE_VERSION="%{version}-%{release}"
 export VEY_PACKAGE_VERSION
 %{?vey_pgo_profile:export VEY_PGO_PROFILE="%{vey_pgo_profile}"}
-scripts/package/cargo_with_pgo.sh build --frozen --offline --profile %{build_profile} --no-default-features --features secure-snmalloc,openssl-async-job --package vey-keyless --package vey-keyless-ctl
+SSL_FEATURE=$(sh scripts/package/detect_openssl_feature.sh)
+scripts/package/cargo_with_pgo.sh build --frozen --offline --profile %{build_profile} --no-default-features --features $SSL_FEATURE,secure-snmalloc,openssl-async-job --package vey-keyless --package vey-keyless-ctl
 
 
 %install

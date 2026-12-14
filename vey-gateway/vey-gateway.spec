@@ -32,7 +32,8 @@ VEY_PACKAGE_VERSION="%{version}-%{release}"
 export VEY_PACKAGE_VERSION
 %{?vey_pgo_profile:export VEY_PGO_PROFILE="%{vey_pgo_profile}"}
 EBPF_FEATURE=$(sh scripts/package/detect_ebpf_feature.sh)
-scripts/package/cargo_with_pgo.sh build --frozen --offline --profile %{build_profile} --no-default-features --features secure-snmalloc,$EBPF_FEATURE,rustls-ring,quic --package vey-gateway --package vey-gateway-ctl
+SSL_FEATURE=$(sh scripts/package/detect_openssl_feature.sh)
+scripts/package/cargo_with_pgo.sh build --frozen --offline --profile %{build_profile} --no-default-features --features $SSL_FEATURE,secure-snmalloc,$EBPF_FEATURE,rustls-ring,quic --package vey-gateway --package vey-gateway-ctl
 
 
 %install

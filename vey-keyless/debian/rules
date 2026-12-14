@@ -4,6 +4,7 @@ PACKAGE_NAME := vey-keyless
 BUILD_PROFILE := release-lto
 
 DEB_VERSION ?= $(shell dpkg-parsechangelog -SVersion)
+SSL_FEATURE ?= $(shell scripts/package/detect_openssl_feature.sh)
 
 %:
 	dh $@
@@ -18,7 +19,7 @@ override_dh_auto_build:
 	VEY_PACKAGE_VERSION=$(DEB_VERSION) \
 	VEY_PGO_PROFILE='$(VEY_PGO_PROFILE)' \
 	  scripts/package/cargo_with_pgo.sh build --frozen --offline --profile $(BUILD_PROFILE) \
-	    --no-default-features --features secure-snmalloc,openssl-async-job \
+	    --no-default-features --features $(SSL_FEATURE),secure-snmalloc,openssl-async-job \
 	    --package vey-keyless --package vey-keyless-ctl
 
 override_dh_auto_install:

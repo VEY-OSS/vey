@@ -1,0 +1,10 @@
+#!/bin/sh
+
+set -e
+
+if $(pkg-config --atleast-version 3.5.0 libssl)
+then
+	:
+else
+	echo "vendored-openssl"
+fi
