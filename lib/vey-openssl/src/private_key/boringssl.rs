@@ -15,7 +15,7 @@ use openssl::hash::{self, MessageDigest};
 use openssl::pkey::{PKey, Private};
 use openssl::ssl::{SslContext, SslContextBuilder, SslContextRef};
 use openssl::x509::X509Ref;
-use openssl_sys::{SSL, SSL_CTX, SSL_CTX_get_ex_data, SSL_get_SSL_CTX, SSL_get_certificate};
+use openssl_sys::{SSL, SSL_CTX, SSL_get_SSL_CTX, SSL_get_certificate};
 
 use super::slot::with_current_slot;
 use super::{
@@ -109,20 +109,6 @@ impl CtxPrivateKeyData {
     }
 }
 
-fn ex_data_mut<'a>(
-    ssl_builder: &'a mut SslContextBuilder,
-    index: Index<SslContext, CtxPrivateKeyData>,
-) -> Option<&'a mut CtxPrivateKeyData> {
-    unsafe {
-        let data = SSL_CTX_get_ex_data(ssl_builder.as_ptr(), index.as_raw());
-        if data.is_null() {
-            None
-        } else {
-            Some(&mut *data.cast())
-        }
-    }
-}
-
 fn ctx_ex_index() -> Result<Index<SslContext, CtxPrivateKeyData>, ErrorStack> {
     static INDEX: OnceLock<Index<SslContext, CtxPrivateKeyData>> = OnceLock::new();
     if let Some(&idx) = INDEX.get() {
@@ -159,7 +145,7 @@ impl SslContextPrivateKeyExt for SslContextBuilder {
         let key = ExternalPrivateKey::new(leaf_cert.to_owned(), private_key)?;
         let idx = ctx_ex_index()?;
         {
-            let Some(data) = ex_data_mut(self, idx) else {
+            let Some(data) = self.ex_data_mut(idx) else {
                 return Err(ErrorStack::get().into());
             };
             if let Some(existing) = data

@@ -16,7 +16,7 @@ use openssl::ex_data::Index;
 use openssl::foreign_types::{ForeignType, ForeignTypeRef};
 use openssl::pkey::{Id, PKey, Private, Public};
 use openssl::rand::rand_bytes;
-use openssl::ssl::{SslContext, SslContextBuilder, SslContextRef, SslMode};
+use openssl::ssl::{SslContext, SslContextBuilder, SslMode};
 use openssl::x509::X509Ref;
 use openssl_sys::{
     EVP_DigestFinal_ex, EVP_DigestInit_ex, EVP_DigestUpdate, EVP_MD, EVP_MD_CTX,
@@ -377,8 +377,7 @@ impl SslContextPrivateKeyExt for SslContextBuilder {
         ensure_provider_loaded()?;
         let idx = ctx_ex_index()?;
         let provider = {
-            let ctx = unsafe { SslContextRef::from_ptr(self.as_ptr()) };
-            let Some(p) = ctx.ex_data(idx) else {
+            let Some(p) = self.ex_data_mut(idx) else {
                 return Err(ErrorStack::get().into());
             };
             Arc::clone(p)
