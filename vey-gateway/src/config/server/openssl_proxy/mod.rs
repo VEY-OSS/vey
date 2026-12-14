@@ -13,6 +13,7 @@ use log::warn;
 use saphyr::Yaml;
 
 use vey_io_ext::StreamCopyConfig;
+use vey_keyless_client::KeylessClientConfig;
 use vey_macros::DiffAction;
 use vey_tls_ticket::TlsTicketConfig;
 use vey_types::acl::AclNetworkRuleBuilder;
@@ -64,6 +65,8 @@ pub(crate) struct OpensslProxyServerConfig {
     pub(crate) tls_ticketer: Option<TlsTicketConfig>,
     pub(crate) tls_no_async_mode: bool,
     pub(crate) spawn_task_unconstrained: bool,
+    /// One Cloudflare keyless client for every virtual host of this server.
+    pub(crate) keyless_client: Option<KeylessClientConfig>,
 }
 
 impl OpensslProxyServerConfig {
@@ -91,6 +94,7 @@ impl OpensslProxyServerConfig {
             tls_ticketer: None,
             tls_no_async_mode: false,
             spawn_task_unconstrained: false,
+            keyless_client: None,
         }
     }
 
@@ -235,6 +239,13 @@ impl OpensslProxyServerConfig {
             }
             "spawn_task_unconstrained" | "task_unconstrained" => {
                 self.spawn_task_unconstrained = vey_yaml::value::as_bool(v)?;
+                Ok(())
+            }
+            "keyless_client" => {
+                let lookup_dir = vey_daemon::config::get_lookup_dir(self.position.as_ref())?;
+                let config = KeylessClientConfig::parse_yaml(v, Some(lookup_dir))
+                    .context(format!("invalid keyless client config for key {k}"))?;
+                self.keyless_client = Some(config);
                 Ok(())
             }
             _ => Err(anyhow!("invalid key {k}")),

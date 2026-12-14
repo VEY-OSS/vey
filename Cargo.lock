@@ -2995,6 +2995,7 @@ dependencies = [
  "vey-histogram",
  "vey-io-ext",
  "vey-jemalloc",
+ "vey-keyless-client",
  "vey-macros",
  "vey-mimalloc",
  "vey-openssl",

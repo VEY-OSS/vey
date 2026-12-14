@@ -17,6 +17,8 @@ use openssl::x509::X509;
 use openssl::x509::store::X509StoreBuilder;
 use saphyr::Yaml;
 
+use vey_keyless_client::KeylessExternalKeyProvider;
+use vey_openssl::SslContextPrivateKeyExt;
 use vey_types::collection::NamedValue;
 use vey_types::limit::RateLimitQuota;
 use vey_types::metrics::NodeName;
@@ -127,6 +129,7 @@ impl OpensslHostConfig {
     pub(crate) fn build_ssl_context(
         &self,
         ticketer: Option<Arc<RollingTicketer<OpensslTicketKey>>>,
+        external_key_provider: Option<Arc<KeylessExternalKeyProvider>>,
     ) -> anyhow::Result<Option<SslContext>> {
         if self.cert_pairs.is_empty() {
             return Ok(None);
@@ -168,6 +171,15 @@ impl OpensslHostConfig {
         // ssl_builder.set_mode() // TODO do we need it?
         // ssl_builder.set_options() // TODO do we need it?
 
+        if let Some(provider) = external_key_provider {
+            ssl_builder
+                .set_external_key_provider(provider)
+                .map_err(|e| anyhow!("failed to set external key provider: {e}"))?;
+        } else if self.cert_pairs.iter().any(|pair| pair.use_external_key()) {
+            return Err(anyhow!(
+                "external private key requires server keyless_client"
+            ));
+        }
         for (i, pair) in self.cert_pairs.iter().enumerate() {
             pair.add_to_server_ssl_context(&mut ssl_builder, &mut id_ctx)
                 .context(format!("failed to add cert pair #{i} to ssl context"))?;

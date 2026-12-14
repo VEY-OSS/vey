@@ -9,6 +9,7 @@ use std::sync::Arc;
 use arc_swap::ArcSwap;
 use openssl::ssl::SslContext;
 
+use vey_keyless_client::KeylessExternalKeyProvider;
 use vey_types::collection::NamedValue;
 use vey_types::limit::{GaugeSemaphore, GaugeSemaphorePermit, GlobalRateLimitState, RateLimiter};
 use vey_types::metrics::NodeName;
@@ -32,8 +33,9 @@ impl OpensslHost {
     pub(super) fn try_build(
         config: &Arc<OpensslHostConfig>,
         tls_ticketer: &Option<Arc<RollingTicketer<OpensslTicketKey>>>,
+        external_key_provider: Option<Arc<KeylessExternalKeyProvider>>,
     ) -> anyhow::Result<Self> {
-        let ssl_context = config.build_ssl_context(tls_ticketer.clone())?;
+        let ssl_context = config.build_ssl_context(tls_ticketer.clone(), external_key_provider)?;
         #[cfg(tongsuo)]
         let tlcp_context = config.build_tlcp_context(tls_ticketer.clone())?;
 
@@ -59,8 +61,9 @@ impl OpensslHost {
         &self,
         config: Arc<OpensslHostConfig>,
         tls_ticketer: &Option<Arc<RollingTicketer<OpensslTicketKey>>>,
+        external_key_provider: Option<Arc<KeylessExternalKeyProvider>>,
     ) -> anyhow::Result<Self> {
-        let ssl_context = config.build_ssl_context(tls_ticketer.clone())?;
+        let ssl_context = config.build_ssl_context(tls_ticketer.clone(), external_key_provider)?;
         #[cfg(tongsuo)]
         let tlcp_context = config.build_tlcp_context(tls_ticketer.clone())?;
 

@@ -45,6 +45,7 @@ vey-daemon = { workspace = true, features = ["event-log"] }
 vey-histogram.workspace = true
 vey-io-ext = { workspace = true, features = ["openssl", "rustls"] }
 vey-jemalloc = { workspace = true, optional = true }
+vey-keyless-client = { workspace = true, features = ["yaml"] }
 vey-macros.workspace = true
 vey-mimalloc = { workspace = true, optional = true }
 vey-openssl.workspace = true
@@ -82,4 +83,4 @@ vendored-tongsuo = ["openssl/tongsuo", "openssl-probe"]
 vendored-boringssl = ["openssl/boringssl", "openssl-probe"]
 vendored-aws-lc = ["openssl/aws-lc", "openssl-probe"]
 vendored-aws-lc-fips = ["openssl/aws-lc-fips", "openssl-probe"]
-openssl-async-job = ["vey-openssl/async-job", "vey-daemon/openssl-async-job", "vey-types/openssl-async-job"]
+openssl-async-job = ["vey-openssl/async-job", "vey-daemon/openssl-async-job", "vey-types/openssl-async-job", "vey-yaml/openssl-async-job"]

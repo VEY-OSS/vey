@@ -19,6 +19,7 @@ use tokio::sync::broadcast;
 use vey_daemon::listen::{AcceptQuicServer, AcceptTcpServer, ListenStats, ListenTcpRuntime};
 use vey_daemon::server::{BaseServer, ClientConnectionInfo, ServerReloadCommand};
 use vey_io_ext::IdleWheel;
+use vey_keyless_client::KeylessExternalKeyProvider;
 use vey_types::acl::{AclAction, AclNetworkRule};
 use vey_types::metrics::NodeName;
 use vey_types::net::{OpensslTicketKey, RollingTicketer};
@@ -46,6 +47,7 @@ pub(crate) struct OpensslProxyServer {
     quit_policy: Arc<ServerQuitPolicy>,
     idle_wheel: Arc<IdleWheel>,
     reload_version: usize,
+    keyless: Option<Arc<KeylessExternalKeyProvider>>,
 }
 
 impl OpensslProxyServer {
@@ -54,7 +56,6 @@ impl OpensslProxyServer {
         server_stats: Arc<StreamServerStats>,
         listen_stats: Arc<ListenStats>,
         hosts: Arc<HostMatch<Arc<OpensslHost>>>,
-        tls_rolling_ticketer: Option<Arc<RollingTicketer<OpensslTicketKey>>>,
         version: usize,
     ) -> anyhow::Result<Self> {
         let reload_sender = ServerReloadCommand::new_sender();
@@ -75,13 +76,14 @@ impl OpensslProxyServer {
             server_stats,
             listen_stats,
             ingress_net_filter,
-            tls_rolling_ticketer,
+            tls_rolling_ticketer: None,
             reload_sender,
             task_logger,
             hosts,
             quit_policy: Arc::new(ServerQuitPolicy::default()),
             idle_wheel,
             reload_version: version,
+            keyless: None,
         })
     }
 
@@ -101,18 +103,24 @@ impl OpensslProxyServer {
             None
         };
 
-        let hosts = config
-            .hosts
-            .try_build_arc(|c| OpensslHost::try_build(c, &tls_rolling_ticketer))?;
+        let keyless = match &config.keyless_client {
+            Some(client_config) => {
+                let rt =
+                    vey_daemon::runtime::main_handle().context("main runtime handle is not set")?;
+                let client = client_config.build_client_on(rt)?;
+                Some(Arc::new(KeylessExternalKeyProvider::new(client)))
+            }
+            None => None,
+        };
+        let hosts = config.hosts.try_build_arc(|c| {
+            let host = OpensslHost::try_build(c, &tls_rolling_ticketer, keyless.clone())?;
+            Ok::<_, anyhow::Error>(host)
+        })?;
 
-        let server = OpensslProxyServer::new(
-            config,
-            server_stats,
-            listen_stats,
-            Arc::new(hosts),
-            tls_rolling_ticketer,
-            1,
-        )?;
+        let mut server =
+            OpensslProxyServer::new(config, server_stats, listen_stats, Arc::new(hosts), 1)?;
+        server.tls_rolling_ticketer = tls_rolling_ticketer;
+        server.keyless = keyless;
         Ok(Arc::new(server))
     }
 
@@ -133,28 +141,50 @@ impl OpensslProxyServer {
                 None
             };
 
+            let keyless = match &config.keyless_client {
+                Some(client_config)
+                    if self.config.keyless_client.as_ref() == Some(client_config) =>
+                {
+                    let client = self
+                        .keyless
+                        .as_ref()
+                        .context("keyless client is missing")?
+                        .client()
+                        .clone();
+                    Some(Arc::new(KeylessExternalKeyProvider::new(client)))
+                }
+                Some(client_config) => {
+                    let rt = vey_daemon::runtime::main_handle()
+                        .context("main runtime handle is not set")?;
+                    let client = client_config.build_client_on(rt)?;
+                    Some(Arc::new(KeylessExternalKeyProvider::new(client)))
+                }
+                None => None,
+            };
             let old_hosts_map = self.hosts.get_all_values();
             let new_conf_map = config.hosts.get_all_values();
             let mut new_hosts_map = AHashMap::with_capacity(new_conf_map.len());
             for (name, conf) in new_conf_map {
                 let host = if let Some(old_host) = old_hosts_map.get(&name) {
-                    old_host.new_for_reload(conf, &tls_rolling_ticketer)?
+                    old_host.new_for_reload(conf, &tls_rolling_ticketer, keyless.clone())?
                 } else {
-                    OpensslHost::try_build(&conf, &tls_rolling_ticketer)?
+                    OpensslHost::try_build(&conf, &tls_rolling_ticketer, keyless.clone())?
                 };
                 new_hosts_map.insert(name, Arc::new(host));
             }
 
             let hosts = config.hosts.build_from(new_hosts_map);
 
-            OpensslProxyServer::new(
+            let mut server = OpensslProxyServer::new(
                 config,
                 server_stats,
                 listen_stats,
                 Arc::new(hosts),
-                tls_rolling_ticketer,
                 self.reload_version + 1,
-            )
+            )?;
+            server.tls_rolling_ticketer = tls_rolling_ticketer;
+            server.keyless = keyless;
+            Ok(server)
         } else {
             Err(anyhow!(
                 "config type mismatch: expect {}, actual {}",
