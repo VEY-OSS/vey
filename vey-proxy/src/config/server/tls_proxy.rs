@@ -55,6 +55,7 @@ pub(crate) struct TlsProxyServerConfig {
     pub(crate) extra_metrics_tags: Option<Arc<MetricTagMap>>,
     pub(crate) tls_ticketer: Option<TlsTicketConfig>,
     pub(crate) tls_use_async_job: bool,
+    pub(crate) use_keyless: bool,
     pub(crate) client_hello_recv_timeout: Duration,
 }
 
@@ -81,6 +82,7 @@ impl TlsProxyServerConfig {
             extra_metrics_tags: None,
             tls_ticketer: None,
             tls_use_async_job: false,
+            use_keyless: false,
             client_hello_recv_timeout: Duration::from_secs(1),
         }
     }
@@ -199,6 +201,10 @@ impl TlsProxyServerConfig {
             }
             "tls_use_async_job" => {
                 self.tls_use_async_job = vey_yaml::value::as_bool(v)?;
+                Ok(())
+            }
+            "use_keyless" => {
+                self.use_keyless = vey_yaml::value::as_bool(v)?;
                 Ok(())
             }
             "client_hello_recv_timeout" => {

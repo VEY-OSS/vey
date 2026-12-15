@@ -70,7 +70,7 @@ fn reload_doc(map: &saphyr::Mapping) -> anyhow::Result<()> {
     let conf_dir = vey_daemon::opts::config_dir()
         .ok_or_else(|| anyhow!("no valid config dir has been set"))?;
     vey_yaml::foreach_kv(map, |k, v| match vey_yaml::key::normalize(k).as_str() {
-        "runtime" | "worker" | "log" | "stat" | "controller" => Ok(()),
+        "runtime" | "worker" | "log" | "stat" | "controller" | "keyless" => Ok(()),
         "escaper" => escaper::load_all(v, conf_dir),
         "server" => server::load_all(v, conf_dir),
         "resolver" => resolver::load_all(v, conf_dir),
@@ -91,6 +91,7 @@ fn load_doc(map: &saphyr::Mapping, program_name: &str) -> anyhow::Result<()> {
         "log" => log::load(v, conf_dir, program_name),
         "stat" => vey_daemon::stat::config::load(v, program_name),
         "controller" => vey_daemon::control::config::load(v),
+        "keyless" => vey_keyless_client::global::load_config(v, Some(conf_dir)),
         "escaper" => escaper::load_all(v, conf_dir),
         "server" => server::load_all(v, conf_dir),
         "resolver" => resolver::load_all(v, conf_dir),

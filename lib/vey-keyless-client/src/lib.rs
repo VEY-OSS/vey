@@ -26,3 +26,6 @@ pub use client::KeylessClient;
 
 mod provider;
 pub use provider::KeylessExternalKeyProvider;
+
+#[cfg(feature = "yaml")]
+pub mod global;

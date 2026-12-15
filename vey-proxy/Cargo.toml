@@ -82,6 +82,7 @@ vey-io-sys.workspace = true
 vey-ip-locate = { workspace = true, features = ["yaml"] }
 vey-jemalloc = { workspace = true, optional = true }
 vey-json = { workspace = true, features = ["auth-facts", "acl-rule", "resolve", "http", "rustls", "openssl", "histogram"] }
+vey-keyless-client = { workspace = true, features = ["yaml"] }
 vey-macros.workspace = true
 vey-mimalloc = { workspace = true, optional = true }
 vey-msgpack.workspace = true

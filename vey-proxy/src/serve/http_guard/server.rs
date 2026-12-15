@@ -83,9 +83,14 @@ impl HttpGuardServer {
         tls_rolling_ticketer: Option<Arc<RollingTicketer<OpensslTicketKey>>>,
         version: usize,
     ) -> anyhow::Result<Self> {
+        let keyless = crate::serve::keyless_provider(config.use_keyless)?;
         let group = crate::site::get_or_insert_default(&config.site_group);
         let http_hosts = group.sites_by_host().try_build_arc(|site| {
-            HttpGuardHost::try_build(Arc::clone(site), tls_rolling_ticketer.clone())
+            HttpGuardHost::try_build(
+                Arc::clone(site),
+                tls_rolling_ticketer.clone(),
+                keyless.clone(),
+            )
         })?;
         let tls_hosts = http_hosts.filter_arc(|host| host.tls_server().is_some());
 
@@ -94,9 +99,10 @@ impl HttpGuardServer {
         let global_tls_server = match &config.global_tls_server {
             Some(builder) => {
                 let config = builder
-                    .build_with_alpn_protocols(
+                    .build_with_external_key_provider(
                         Some(vec![AlpnProtocol::Http11, AlpnProtocol::Http10]),
                         tls_rolling_ticketer.clone(),
+                        keyless,
                     )
                     .context("failed to build global tls server config")?;
                 Some(config)
@@ -548,8 +554,13 @@ impl ServerInternal for HttpGuardServer {
 
     fn _update_site_group_in_place(&self) -> anyhow::Result<()> {
         let group = crate::site::get_or_insert_default(&self.config.site_group);
+        let keyless = crate::serve::keyless_provider(self.config.use_keyless)?;
         let http_hosts = group.sites_by_host().try_build_arc(|site| {
-            HttpGuardHost::try_build(Arc::clone(site), self.tls_rolling_ticketer.clone())
+            HttpGuardHost::try_build(
+                Arc::clone(site),
+                self.tls_rolling_ticketer.clone(),
+                keyless.clone(),
+            )
         })?;
         let tls_hosts = http_hosts.filter_arc(|host| host.tls_server().is_some());
 

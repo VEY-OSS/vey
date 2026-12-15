@@ -63,9 +63,10 @@ impl UsualTlsPort {
     {
         let reload_sender = ServerReloadCommand::new_sender();
 
+        let keyless = crate::serve::keyless_provider(config.use_keyless)?;
         let tls_server_config = if let Some(builder) = &config.server_tls_config {
             builder
-                .build_with_ticketer(tls_rolling_ticketer.clone())
+                .build_with_external_key_provider(None, tls_rolling_ticketer.clone(), keyless)
                 .context("failed to build tls server config")?
         } else {
             return Err(anyhow!("no tls server config set"));

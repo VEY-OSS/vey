@@ -151,6 +151,18 @@ Configures a remote rolling TLS ticketer.
 
 .. versionadded:: 1.9.9
 
+.. _conf_server_common_use_keyless:
+
+use_keyless
+-----------
+
+**optional**, **type**: bool
+
+Use the process-wide :ref:`keyless <configuration_keyless>` client for OpenSSL
+external private keys on this server, including site certificates.
+
+**default**: false
+
 .. _conf_server_common_ingress_network_filter:
 
 ingress_network_filter

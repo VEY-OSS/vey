@@ -82,6 +82,16 @@ Set to ``true`` to enable ``SSL_MODE_ASYNC`` for OpenSSL hardware engines.
 
 .. versionadded:: 0.3.7
 
+use_keyless
+-----------
+
+**optional**, **type**: bool
+
+Use the process-wide :ref:`keyless <configuration_keyless>` client for external
+private keys on this server.
+
+**default**: false
+
 virtual_hosts
 -------------
 

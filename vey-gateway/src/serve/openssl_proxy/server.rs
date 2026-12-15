@@ -47,7 +47,6 @@ pub(crate) struct OpensslProxyServer {
     quit_policy: Arc<ServerQuitPolicy>,
     idle_wheel: Arc<IdleWheel>,
     reload_version: usize,
-    keyless: Option<Arc<KeylessExternalKeyProvider>>,
 }
 
 impl OpensslProxyServer {
@@ -83,8 +82,17 @@ impl OpensslProxyServer {
             quit_policy: Arc::new(ServerQuitPolicy::default()),
             idle_wheel,
             reload_version: version,
-            keyless: None,
         })
+    }
+
+    fn keyless_provider(
+        enabled: bool,
+    ) -> anyhow::Result<Option<Arc<KeylessExternalKeyProvider>>> {
+        if !enabled {
+            return Ok(None);
+        }
+        let rt = vey_daemon::runtime::main_handle().context("main runtime handle is not set")?;
+        Ok(Some(vey_keyless_client::global::provider_on(&rt)?))
     }
 
     pub(crate) fn prepare_initial(
@@ -103,15 +111,7 @@ impl OpensslProxyServer {
             None
         };
 
-        let keyless = match &config.keyless_client {
-            Some(client_config) => {
-                let rt =
-                    vey_daemon::runtime::main_handle().context("main runtime handle is not set")?;
-                let client = client_config.build_client_on(rt)?;
-                Some(Arc::new(KeylessExternalKeyProvider::new(client)))
-            }
-            None => None,
-        };
+        let keyless = Self::keyless_provider(config.use_keyless)?;
         let hosts = config.hosts.try_build_arc(|c| {
             let host = OpensslHost::try_build(c, &tls_rolling_ticketer, keyless.clone())?;
             Ok::<_, anyhow::Error>(host)
@@ -120,7 +120,6 @@ impl OpensslProxyServer {
         let mut server =
             OpensslProxyServer::new(config, server_stats, listen_stats, Arc::new(hosts), 1)?;
         server.tls_rolling_ticketer = tls_rolling_ticketer;
-        server.keyless = keyless;
         Ok(Arc::new(server))
     }
 
@@ -141,26 +140,7 @@ impl OpensslProxyServer {
                 None
             };
 
-            let keyless = match &config.keyless_client {
-                Some(client_config)
-                    if self.config.keyless_client.as_ref() == Some(client_config) =>
-                {
-                    let client = self
-                        .keyless
-                        .as_ref()
-                        .context("keyless client is missing")?
-                        .client()
-                        .clone();
-                    Some(Arc::new(KeylessExternalKeyProvider::new(client)))
-                }
-                Some(client_config) => {
-                    let rt = vey_daemon::runtime::main_handle()
-                        .context("main runtime handle is not set")?;
-                    let client = client_config.build_client_on(rt)?;
-                    Some(Arc::new(KeylessExternalKeyProvider::new(client)))
-                }
-                None => None,
-            };
+            let keyless = Self::keyless_provider(config.use_keyless)?;
             let old_hosts_map = self.hosts.get_all_values();
             let new_conf_map = config.hosts.get_all_values();
             let mut new_hosts_map = AHashMap::with_capacity(new_conf_map.len());
@@ -183,7 +163,6 @@ impl OpensslProxyServer {
                 self.reload_version + 1,
             )?;
             server.tls_rolling_ticketer = tls_rolling_ticketer;
-            server.keyless = keyless;
             Ok(server)
         } else {
             Err(anyhow!(

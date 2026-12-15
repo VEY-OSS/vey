@@ -48,6 +48,10 @@ live alongside those object definitions in the main configuration file.
      - Seq
      - no
      - Controller configuration
+   * - keyless
+     - Map or str
+     - no
+     - Keyless client for external private keys, see :doc:`keyless`
    * - discover
      - Mix [#m]_
      - yes
@@ -74,6 +78,7 @@ type.
    :hidden:
 
    runtime
+   keyless
    log/index
    stat
    discovers/index

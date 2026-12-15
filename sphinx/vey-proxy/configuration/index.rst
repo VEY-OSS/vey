@@ -55,6 +55,10 @@ reusable objects.
      - Seq
      - no
      - Controller configuration
+   * - keyless
+     - Map or str
+     - no
+     - Keyless client for external private keys, see :doc:`keyless`
    * - resolver
      - Mix [#m]_
      - yes
@@ -94,6 +98,7 @@ The top-level key ``user`` is accepted as an alias of ``user_group``.
    :hidden:
 
    runtime
+   keyless
    log/index
    stat
    resolvers/index

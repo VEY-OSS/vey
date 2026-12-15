@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use anyhow::Context;
 
+use vey_openssl::ExternalKeyProvider;
 use vey_types::net::{OpensslServerConfig, OpensslTicketKey, RollingTicketer};
 
 use crate::site::{Site, SiteEgress};
@@ -21,12 +22,13 @@ impl TlsProxyHost {
     pub(super) fn try_build(
         site: Arc<Site>,
         ticketer: Option<Arc<RollingTicketer<OpensslTicketKey>>>,
+        keyless: Option<Arc<dyn ExternalKeyProvider>>,
     ) -> anyhow::Result<Option<Self>> {
         let Some(builder) = site.tls_server_builder() else {
             return Ok(None);
         };
         let tls_server = builder
-            .build_with_alpn_protocols(None, ticketer)
+            .build_with_external_key_provider(None, ticketer, keyless)
             .context("failed to build tls server")?;
 
         let egress = Arc::new(SiteEgress::new(site.config()));

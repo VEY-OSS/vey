@@ -3579,6 +3579,7 @@ dependencies = [
  "vey-ip-locate",
  "vey-jemalloc",
  "vey-json",
+ "vey-keyless-client",
  "vey-macros",
  "vey-mimalloc",
  "vey-msgpack",

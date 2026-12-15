@@ -40,6 +40,7 @@ pub(crate) struct UsualTlsPortConfig {
     pub(crate) server_tls_config: Option<OpensslServerConfigBuilder>,
     pub(crate) tls_ticketer: Option<TlsTicketConfig>,
     pub(crate) tls_use_async_job: bool,
+    pub(crate) use_keyless: bool,
     pub(crate) server: NodeName,
     pub(crate) proxy_protocol: Option<ProxyProtocolVersion>,
     pub(crate) proxy_protocol_read_timeout: Duration,
@@ -56,6 +57,7 @@ impl UsualTlsPortConfig {
             server_tls_config: None,
             tls_ticketer: None,
             tls_use_async_job: false,
+            use_keyless: false,
             server: NodeName::default(),
             proxy_protocol: None,
             proxy_protocol_read_timeout: Duration::from_secs(5),
@@ -114,6 +116,10 @@ impl UsualTlsPortConfig {
             }
             "tls_use_async_job" => {
                 self.tls_use_async_job = vey_yaml::value::as_bool(v)?;
+                Ok(())
+            }
+            "use_keyless" => {
+                self.use_keyless = vey_yaml::value::as_bool(v)?;
                 Ok(())
             }
             "server" => {

@@ -92,6 +92,7 @@ pub(crate) struct HttpExposeServerConfig {
     pub(crate) global_tls_server: Option<OpensslServerConfigBuilder>,
     pub(crate) tls_ticketer: Option<TlsTicketConfig>,
     pub(crate) tls_use_async_job: bool,
+    pub(crate) use_keyless: bool,
     pub(crate) client_hello_recv_timeout: Duration,
 }
 
@@ -132,6 +133,7 @@ impl HttpExposeServerConfig {
             global_tls_server: None,
             tls_ticketer: None,
             tls_use_async_job: false,
+            use_keyless: false,
             client_hello_recv_timeout: Duration::from_secs(1),
         }
     }
@@ -332,6 +334,10 @@ impl HttpExposeServerConfig {
             }
             "tls_use_async_job" => {
                 self.tls_use_async_job = vey_yaml::value::as_bool(v)?;
+                Ok(())
+            }
+            "use_keyless" => {
+                self.use_keyless = vey_yaml::value::as_bool(v)?;
                 Ok(())
             }
             "client_hello_recv_timeout" => {
