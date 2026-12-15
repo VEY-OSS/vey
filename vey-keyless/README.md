@@ -109,16 +109,16 @@ It is possible to use hardware crypto engines through
 [OpenSSL ENGINES](https://github.com/openssl/openssl/blob/master/README-ENGINES.md) or
 [OpenSSL PROVIDERS](https://github.com/openssl/openssl/blob/master/README-PROVIDERS.md).
 
-Enable OpenSSL async-job support with:
-
-```text
-cargo build --features openssl-async-job
-```
+OpenSSL async-job support is built in.
 
 You can build a hardware engine against the system OpenSSL, and enable it
 in [openssl.cnf](https://docs.openssl.org/master/man5/config/). If you don't want
 to change the default `openssl.cnf`, you can create a separate file and export it
 through the `OPENSSL_CONF` environment variable.
+
+`OPENSSL_ASYNC_JOB_INIT_SIZE` and `OPENSSL_ASYNC_JOB_MAX_SIZE` set the
+`ASYNC_init_thread` sizes used by vey-keyless and the other services.
+Unset or invalid values are `0`. A max size of `0` means no limit.
 
 See [Intel QAT Engine](IntelQatEngine.md) for a concrete setup example.
 

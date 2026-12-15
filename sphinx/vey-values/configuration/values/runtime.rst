@@ -143,40 +143,20 @@ Without the OpenSSL ASYNC engine the key is ignored and a warning is logged.
 A current-thread main runtime (``thread_number: 0``) runs async jobs on that
 thread and does not start this pool.
 
-.. availability::
+``ASYNC_init_thread`` sizes are process-wide and come from the environment,
+not from this runtime section or the worker section:
 
-   - ``vey-proxy``: available
-   - ``vey-gateway``: available
+- ``OPENSSL_ASYNC_JOB_INIT_SIZE``: number of ``ASYNC_JOB`` objects pre-created on each thread. **default**: ``0``
+- ``OPENSSL_ASYNC_JOB_MAX_SIZE``: maximum number of ``ASYNC_JOB`` objects on each thread. ``0`` means no limit. **default**: ``0``
 
-openssl_async_job_init_size
-^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-**optional**, **type**: usize
-
-Number of ``ASYNC_JOB`` objects pre-created on each pool thread.
-Passed as ``init_size`` to ``ASYNC_init_thread``.
-
-**default**: ``0``
+The same values are used for async-job pool threads, unaided worker threads,
+and a current-thread main runtime. An invalid value is ignored and treated as ``0``.
 
 .. availability::
 
    - ``vey-proxy``: available
    - ``vey-gateway``: available
-
-openssl_async_job_max_size
-^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-**optional**, **type**: usize
-
-Maximum number of ``ASYNC_JOB`` objects on each pool thread.
-``0`` means no limit. Passed as ``max_size`` to ``ASYNC_init_thread``.
-
-**default**: ``0``
-
-.. availability::
-
-   - ``vey-proxy``: available
-   - ``vey-gateway``: available
+   - ``vey-keyless``: available
 
 Daemon Quit Control
 -------------------

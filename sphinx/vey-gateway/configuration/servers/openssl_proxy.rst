@@ -71,12 +71,12 @@ Set whether task futures should be spawned with Tokio's unconstrained mode.
 
 **default**: false
 
-tls_no_async_mode
+tls_use_async_job
 -----------------
 
 **optional**, **type**: bool
 
-Set to ``true`` to disable async mode for OpenSSL hardware engines.
+Set to ``true`` to enable ``SSL_MODE_ASYNC`` for OpenSSL hardware engines.
 
 **default**: false
 

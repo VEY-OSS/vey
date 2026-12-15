@@ -39,16 +39,15 @@ pub use connect::SslConnector;
 
 /// Create an SSL object from this context.
 ///
-/// With the OpenSSL or Tongsuo ASYNC engine, `tls_no_async_mode == false` also
-/// sets `SslMode::ASYNC`.
+/// With the OpenSSL or Tongsuo ASYNC engine, `tls_use_async_job` sets `SslMode::ASYNC`.
 pub trait SslContextExt {
-    fn new_ssl(&self, tls_no_async_mode: bool) -> Result<Ssl, ErrorStack>;
+    fn new_ssl(&self, tls_use_async_job: bool) -> Result<Ssl, ErrorStack>;
 }
 
 impl SslContextExt for SslContext {
     fn new_ssl(
         &self,
-        #[cfg_attr(not(async_engine), allow(unused_variables))] tls_no_async_mode: bool,
+        #[cfg_attr(not(async_engine), allow(unused_variables))] tls_use_async_job: bool,
     ) -> Result<Ssl, ErrorStack> {
         cfg_select! {
             async_engine => {
@@ -56,7 +55,7 @@ impl SslContextExt for SslContext {
                     use openssl::ssl::SslMode;
 
                     let mut ssl = Ssl::new(self)?;
-                    if !tls_no_async_mode {
+                    if tls_use_async_job {
                         ssl.set_mode(SslMode::ASYNC);
                     }
                     Ok(ssl)

@@ -15,7 +15,6 @@ use openssl::ssl::Ssl;
 use slog::Logger;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
-#[cfg(feature = "openssl-async-job")]
 use tokio::runtime::{Handle, RuntimeFlavor};
 use tokio::sync::{Semaphore, broadcast};
 use tokio_rustls::server::TlsStream;
@@ -192,7 +191,6 @@ impl CloudflareServer {
             task.set_allow_dispatch();
         }
 
-        #[cfg(feature = "openssl-async-job")]
         if matches!(
             Handle::current().runtime_flavor(),
             RuntimeFlavor::CurrentThread

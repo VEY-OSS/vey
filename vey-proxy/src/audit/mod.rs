@@ -158,7 +158,7 @@ impl Auditor {
                 client_config,
                 server_config,
                 self.config.tls_stream_dump,
-                self.config.tls_no_async_mode,
+                self.config.tls_use_async_job,
             )?;
             handle.set_tls_interception(ctx);
         }

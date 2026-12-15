@@ -6,12 +6,10 @@
 
 mod ffi;
 
-#[cfg(feature = "async-job")]
 #[cfg_attr(async_engine, path = "async_job/mod.rs")]
 #[cfg_attr(not(async_engine), path = "no_async_engine/async_job.rs")]
 pub mod async_job;
 
-#[cfg(feature = "async-job")]
 #[cfg_attr(async_engine, path = "async_pool.rs")]
 #[cfg_attr(not(async_engine), path = "no_async_engine/async_pool.rs")]
 pub mod async_pool;
@@ -22,8 +20,8 @@ mod poll_fd;
 mod retry;
 
 // External private keys are always defined. BoringSSL and AWS-LC implement them
-// directly. OpenSSL and Tongsuo implement them only with the `async-job` feature;
-// other backends keep the types and return an error from the context methods.
+// directly. OpenSSL and Tongsuo implement them with the ASYNC engine. Other
+// backends keep the types and return an error from the context methods.
 pub mod private_key;
 pub use private_key::{
     DecryptRequest, ExternalKeyProvider, ExternalPrivateKey, MlDsaParam, PrivateKeyId,

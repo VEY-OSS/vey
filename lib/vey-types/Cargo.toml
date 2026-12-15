@@ -71,7 +71,6 @@ rustls-ring = ["rustls", "rustls/ring", "vey-rustls-provider/rustls-ring", "quin
 rustls-aws-lc = ["rustls", "rustls/aws-lc-rs", "vey-rustls-provider/rustls-aws-lc", "quinn?/rustls-aws-lc-rs"]
 rustls-aws-lc-fips = ["rustls", "rustls/fips", "vey-rustls-provider/rustls-aws-lc-fips", "quinn?/rustls-aws-lc-rs-fips"]
 openssl = ["dep:openssl", "dep:openssl-sys", "dep:vey-openssl", "dep:lru", "dep:bytes", "dep:ahash", "dep:brotli-decompressor"]
-openssl-async-job = ["openssl", "vey-openssl/async-job"]
 acl-rule = ["resolve", "dep:ahash", "dep:ip_network", "dep:ip_network_table", "dep:regex", "dep:radix_trie"]
 http = ["dep:http", "dep:bytes", "dep:base64"]
 route = ["resolve", "dep:ahash", "dep:radix_trie", "dep:indexmap"]

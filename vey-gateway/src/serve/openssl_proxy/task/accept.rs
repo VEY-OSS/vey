@@ -249,6 +249,6 @@ impl OpensslAcceptTask {
     }
 
     fn build_ssl(&self, ssl_ctx: &SslContext) -> Result<Ssl, ErrorStack> {
-        ssl_ctx.new_ssl(self.ctx.server_config.tls_no_async_mode)
+        ssl_ctx.new_ssl(self.ctx.server_config.tls_use_async_job)
     }
 }

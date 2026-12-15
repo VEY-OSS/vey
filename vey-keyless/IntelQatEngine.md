@@ -118,6 +118,8 @@ then you need to have
 
 ```text
 OPENSSL_CONF=/etc/ssl/qat.cnf
+OPENSSL_ASYNC_JOB_INIT_SIZE=1024
+OPENSSL_ASYNC_JOB_MAX_SIZE=1024
 ```
 
 `/etc/vey-keyless/test/main.yaml` can be written as:

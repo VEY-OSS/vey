@@ -380,7 +380,7 @@ impl HttpGuardServer {
 
         let Ok(ssl) = tls_config
             .ssl_context
-            .new_ssl(self.config.tls_no_async_mode)
+            .new_ssl(self.config.tls_use_async_job)
         else {
             self.listen_stats.add_failed();
             return;

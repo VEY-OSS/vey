@@ -63,7 +63,7 @@ pub(crate) struct OpensslProxyServerConfig {
     pub(crate) tcp_copy: StreamCopyConfig,
     pub(crate) tcp_misc_opts: TcpMiscSockOpts,
     pub(crate) tls_ticketer: Option<TlsTicketConfig>,
-    pub(crate) tls_no_async_mode: bool,
+    pub(crate) tls_use_async_job: bool,
     pub(crate) spawn_task_unconstrained: bool,
     /// One Cloudflare keyless client for every virtual host of this server.
     pub(crate) keyless_client: Option<KeylessClientConfig>,
@@ -92,7 +92,7 @@ impl OpensslProxyServerConfig {
             tcp_copy: Default::default(),
             tcp_misc_opts: Default::default(),
             tls_ticketer: None,
-            tls_no_async_mode: false,
+            tls_use_async_job: false,
             spawn_task_unconstrained: false,
             keyless_client: None,
         }
@@ -233,8 +233,8 @@ impl OpensslProxyServerConfig {
                 self.tls_ticketer = Some(ticketer);
                 Ok(())
             }
-            "tls_no_async_mode" => {
-                self.tls_no_async_mode = vey_yaml::value::as_bool(v)?;
+            "tls_use_async_job" => {
+                self.tls_use_async_job = vey_yaml::value::as_bool(v)?;
                 Ok(())
             }
             "spawn_task_unconstrained" | "task_unconstrained" => {

@@ -34,7 +34,6 @@ impl BlendedRuntimeConfig {
                 self.set_max_io_events_per_tick(capacity);
                 Ok(())
             }
-            #[cfg(feature = "openssl-async-job")]
             "openssl_async_job_thread_number" => {
                 let value = vey_yaml::value::as_usize(v)?;
                 let Some(value) = std::num::NonZeroUsize::new(value) else {
@@ -43,16 +42,6 @@ impl BlendedRuntimeConfig {
                     ));
                 };
                 vey_openssl::async_pool::set_async_job_pool_thread_number(value)
-            }
-            #[cfg(feature = "openssl-async-job")]
-            "openssl_async_job_init_size" => {
-                let size = vey_yaml::value::as_usize(v)?;
-                vey_openssl::async_pool::set_async_job_pool_init_size(size)
-            }
-            #[cfg(feature = "openssl-async-job")]
-            "openssl_async_job_max_size" => {
-                let size = vey_yaml::value::as_usize(v)?;
-                vey_openssl::async_pool::set_async_job_pool_max_size(size)
             }
             _ => Err(anyhow!("invalid key {k}")),
         }
@@ -118,7 +107,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "openssl-async-job")]
     #[test]
     fn parse_openssl_async_job_pool_keys() {
         let mut config = BlendedRuntimeConfig::new();
@@ -130,20 +118,6 @@ mod tests {
                 .is_ok()
         );
         assert_eq!(config.thread_number(), Some(8));
-
-        let yaml = Yaml::Value(Scalar::Integer(16));
-        assert!(
-            config
-                .parse_by_yaml_kv("openssl_async_job_init_size", &yaml)
-                .is_ok()
-        );
-
-        let yaml = Yaml::Value(Scalar::Integer(64));
-        assert!(
-            config
-                .parse_by_yaml_kv("openssl_async_job_max_size", &yaml)
-                .is_ok()
-        );
 
         let yaml = Yaml::Value(Scalar::Integer(0));
         assert!(

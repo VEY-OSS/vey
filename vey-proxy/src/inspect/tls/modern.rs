@@ -41,7 +41,7 @@ where
             .tls_interception
             .server_config
             .ssl_context
-            .new_ssl(self.tls_interception.tls_no_async_mode)
+            .new_ssl(self.tls_interception.tls_use_async_job)
             .map_err(|e| {
                 TlsInterceptionError::InternalOpensslServerError(anyhow!(
                     "failed to get new SSL state: {e}"

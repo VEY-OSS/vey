@@ -30,4 +30,3 @@ vey-tls-cert.workspace = true
 [features]
 default = []
 yaml = ["dep:vey-yaml", "dep:saphyr"]
-openssl-async-job = ["vey-openssl/async-job"]

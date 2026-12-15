@@ -33,9 +33,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::oneshot;
 
 #[cfg(async_engine)]
-use vey_openssl::async_pool::{
-    set_async_job_pool_init_size, set_async_job_pool_max_size, set_async_job_pool_thread_number,
-};
+use vey_openssl::async_pool::set_async_job_pool_thread_number;
 use vey_openssl::{
     DecryptRequest, ExternalKeyProvider, ExternalPrivateKey, PrivateKeyId, PrivateKeyOperation,
     RsaDecryptPadding, SignHash, SignRequest, SslAcceptor, SslConnector as VeySslConnector,
@@ -370,8 +368,11 @@ fn current_thread_zero_overhead_and_multi_thread_pool_lifecycle() {
     #[cfg(async_engine)]
     {
         set_async_job_pool_thread_number(NonZeroUsize::new(2).unwrap()).unwrap();
-        set_async_job_pool_max_size(64).unwrap();
-        set_async_job_pool_init_size(2).unwrap();
+        // SAFETY: this test sets the process-wide sizes before any pool thread starts.
+        unsafe {
+            std::env::set_var("OPENSSL_ASYNC_JOB_MAX_SIZE", "64");
+            std::env::set_var("OPENSSL_ASYNC_JOB_INIT_SIZE", "2");
+        }
     }
 
     // Phase 3: Run concurrent handshakes across a 4-thread work-stealing runtime.

@@ -9,9 +9,7 @@ use std::sync::OnceLock;
 use anyhow::anyhow;
 use saphyr::{Scalar, Yaml};
 
-#[cfg(feature = "openssl-async-job")]
 mod async_job;
-#[cfg(feature = "openssl-async-job")]
 pub(crate) use async_job::AsyncJobBackendConfig;
 
 #[cfg(all(feature = "crypto-mb", target_arch = "x86_64"))]
@@ -50,7 +48,6 @@ impl BackendConfig {
 
 pub(crate) enum BackendDriverConfig {
     Simple,
-    #[cfg(feature = "openssl-async-job")]
     AsyncJob(AsyncJobBackendConfig),
     #[cfg(all(feature = "crypto-mb", target_arch = "x86_64"))]
     CryptoMb(CryptoMbBackendConfig),
@@ -71,7 +68,6 @@ pub(super) fn load(value: &Yaml) -> anyhow::Result<()> {
                     config.dispatch_counter_shift = vey_yaml::value::as_u8(v)?;
                     Ok(())
                 }
-                #[cfg(feature = "openssl-async-job")]
                 "async_job" | "openssl_async_job" => {
                     let driver = AsyncJobBackendConfig::parse_yaml(v)?;
                     config.driver = BackendDriverConfig::AsyncJob(driver);
@@ -94,7 +90,6 @@ pub(super) fn load(value: &Yaml) -> anyhow::Result<()> {
         }
         Yaml::Value(Scalar::String(s)) => match vey_yaml::key::normalize(s).as_str() {
             "simple" => {}
-            #[cfg(feature = "openssl-async-job")]
             "async_job" | "openssl_async_job" => {
                 config.driver = BackendDriverConfig::AsyncJob(AsyncJobBackendConfig::default());
             }

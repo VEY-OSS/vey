@@ -38,10 +38,6 @@ pub struct UnaidedRuntimeConfig {
     thread_stack_size: Option<usize>,
     sched_affinity: HashMap<usize, CpuAffinity>,
     max_io_events_per_tick: Option<usize>,
-    #[cfg(feature = "openssl-async-job")]
-    openssl_async_job_init_size: usize,
-    #[cfg(feature = "openssl-async-job")]
-    openssl_async_job_max_size: usize,
 }
 
 impl Default for UnaidedRuntimeConfig {
@@ -60,10 +56,6 @@ impl UnaidedRuntimeConfig {
             thread_stack_size: None,
             sched_affinity: HashMap::new(),
             max_io_events_per_tick: None,
-            #[cfg(feature = "openssl-async-job")]
-            openssl_async_job_init_size: 0,
-            #[cfg(feature = "openssl-async-job")]
-            openssl_async_job_max_size: 0,
         }
     }
 
@@ -133,24 +125,6 @@ impl UnaidedRuntimeConfig {
 
     pub fn set_max_io_events_per_tick(&mut self, capacity: usize) {
         self.max_io_events_per_tick = Some(capacity);
-    }
-
-    #[cfg(feature = "openssl-async-job")]
-    pub fn set_openssl_async_job_init_size(&mut self, size: usize) {
-        if vey_openssl::async_job::async_is_capable() {
-            self.openssl_async_job_init_size = size;
-        } else if size > 0 {
-            warn!("openssl async job is not supported");
-        }
-    }
-
-    #[cfg(feature = "openssl-async-job")]
-    pub fn set_openssl_async_job_max_size(&mut self, size: usize) {
-        if vey_openssl::async_job::async_is_capable() {
-            self.openssl_async_job_max_size = size;
-        } else if size > 0 {
-            warn!("openssl async job is not supported");
-        }
     }
 
     pub fn check(&mut self) -> anyhow::Result<()> {
@@ -239,10 +213,6 @@ impl UnaidedRuntimeConfig {
 
             let cpu_set = self.sched_affinity.get(&i).cloned();
             let max_io_events_per_tick = self.max_io_events_per_tick;
-            #[cfg(feature = "openssl-async-job")]
-            let openssl_async_job_init_size = self.openssl_async_job_init_size;
-            #[cfg(feature = "openssl-async-job")]
-            let openssl_async_job_max_size = self.openssl_async_job_max_size;
 
             thread_builder
                 .spawn(move || {
@@ -261,14 +231,8 @@ impl UnaidedRuntimeConfig {
 
                     // ASYNC_init_thread is thread-local. on_thread_start only runs on
                     // the blocking pool, while tasks run on this block_on thread.
-                    #[cfg(feature = "openssl-async-job")]
-                    if let Err(e) = vey_openssl::async_job::async_thread_init(
-                        openssl_async_job_max_size,
-                        openssl_async_job_init_size,
-                    ) {
-                        warn!(
-                            "failed to init ({openssl_async_job_max_size}, {openssl_async_job_init_size}) openssl async jobs: {e}",
-                        );
+                    if let Err(e) = vey_openssl::async_job::async_thread_init_from_env() {
+                        warn!("failed to init openssl async jobs: {e}");
                     }
 
                     match builder.build() {
@@ -285,7 +249,6 @@ impl UnaidedRuntimeConfig {
                         }
                     }
 
-                    #[cfg(feature = "openssl-async-job")]
                     vey_openssl::async_job::async_thread_cleanup();
                     trace!("stopped worker thread #{i}");
                 })

@@ -14,10 +14,9 @@ log.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "rt", "sync", "net"] }
 saphyr = { workspace = true, optional = true }
 vey-compat.workspace = true
-vey-openssl = { workspace = true, optional = true }
+vey-openssl.workspace = true
 vey-yaml = { workspace = true, optional = true, features = ["sched"] }
 
 [features]
 default = []
-openssl-async-job = ["vey-openssl/async-job"]
 yaml = ["dep:vey-yaml", "dep:saphyr"]

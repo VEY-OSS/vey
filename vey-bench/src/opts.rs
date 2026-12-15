@@ -32,8 +32,6 @@ const GLOBAL_ARG_UNAIDED: &str = "unaided";
 const GLOBAL_ARG_UNCONSTRAINED: &str = "unconstrained";
 const GLOBAL_ARG_THREADS: &str = "threads";
 const GLOBAL_ARG_THREAD_STACK_SIZE: &str = "thread-stack-size";
-const GLOBAL_ARG_OPENSSL_ASYNC_JOB_INIT_SIZE: &str = "openssl-async-job-init-size";
-const GLOBAL_ARG_OPENSSL_ASYNC_JOB_MAX_SIZE: &str = "openssl-async-job-max-size";
 const GLOBAL_ARG_CONCURRENCY: &str = "concurrency";
 const GLOBAL_ARG_LATENCY: &str = "latency";
 const GLOBAL_ARG_TIME_LIMIT: &str = "time-limit";
@@ -308,24 +306,6 @@ pub fn add_global_args(app: Command) -> Command {
             .num_args(1),
     )
     .arg(
-        Arg::new(GLOBAL_ARG_OPENSSL_ASYNC_JOB_INIT_SIZE)
-            .help("Set OpenSSL async job init size")
-            .value_name("INIT SIZE")
-            .global(true)
-            .long(GLOBAL_ARG_OPENSSL_ASYNC_JOB_INIT_SIZE)
-            .num_args(1)
-            .value_parser(value_parser!(usize)),
-    )
-    .arg(
-        Arg::new(GLOBAL_ARG_OPENSSL_ASYNC_JOB_MAX_SIZE)
-            .help("Set OpenSSL async job max size")
-            .value_name("MAX SIZE")
-            .global(true)
-            .long(GLOBAL_ARG_OPENSSL_ASYNC_JOB_MAX_SIZE)
-            .num_args(1)
-            .value_parser(value_parser!(usize)),
-    )
-    .arg(
         Arg::new(GLOBAL_ARG_LOG_ERROR)
             .help("Number of error requests to log")
             .value_name("COUNT")
@@ -491,20 +471,6 @@ pub fn parse_global_args(args: &ArgMatches) -> anyhow::Result<ProcArgs> {
     {
         proc_args.main_runtime.set_thread_stack_size(stack_size);
         proc_args.worker_runtime.set_thread_stack_size(stack_size);
-    }
-    #[cfg(feature = "openssl-async-job")]
-    if let Some(n) = args.get_one::<usize>(GLOBAL_ARG_OPENSSL_ASYNC_JOB_INIT_SIZE) {
-        if *n > 0 && !vey_openssl::async_job::async_is_capable() {
-            return Err(anyhow!("openssl async job is not supported"));
-        }
-        proc_args.worker_runtime.set_openssl_async_job_init_size(*n);
-    }
-    #[cfg(feature = "openssl-async-job")]
-    if let Some(n) = args.get_one::<usize>(GLOBAL_ARG_OPENSSL_ASYNC_JOB_MAX_SIZE) {
-        if *n > 0 && !vey_openssl::async_job::async_is_capable() {
-            return Err(anyhow!("openssl async job is not supported"));
-        }
-        proc_args.worker_runtime.set_openssl_async_job_max_size(*n);
     }
 
     if let Some(n) = args.get_one::<usize>(GLOBAL_ARG_LOG_ERROR) {

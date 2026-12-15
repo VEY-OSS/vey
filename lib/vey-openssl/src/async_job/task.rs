@@ -145,6 +145,10 @@ impl<T: AsyncOperation> TaskState<T> {
                 action: self.action.get().cast(),
             };
             let (status, out_ret) = worker.run(move || {
+                if let Err(e) = super::async_thread_init_from_env() {
+                    log::warn!("failed to init openssl async jobs: {e}");
+                    return (ffi::ASYNC_ERR, 0);
+                }
                 let params = params;
                 let mut local_ret: c_int = 0;
                 let mut param = params.action;
@@ -162,6 +166,11 @@ impl<T: AsyncOperation> TaskState<T> {
             });
             *ret = out_ret;
             return status;
+        }
+
+        if let Err(e) = super::async_thread_init_from_env() {
+            log::warn!("failed to init openssl async jobs: {e}");
+            return ffi::ASYNC_ERR;
         }
 
         let mut param = self.action.get();

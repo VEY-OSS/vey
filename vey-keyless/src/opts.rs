@@ -40,7 +40,6 @@ static DAEMON_GROUP: OnceLock<String> = OnceLock::new();
 pub struct ProcArgs {
     pub daemon_config: DaemonArgs,
     pub core_affinity: Option<CpuAffinity>,
-    pub openssl_async_job: Option<usize>,
 }
 
 impl ProcArgs {
@@ -48,25 +47,11 @@ impl ProcArgs {
         ProcArgs {
             daemon_config: DaemonArgs::new(name),
             core_affinity: None,
-            openssl_async_job: None,
         }
     }
 
     pub fn program_name(&self) -> &str {
         &self.daemon_config.program_name
-    }
-}
-
-impl ProcArgs {
-    #[cfg(feature = "openssl-async-job")]
-    fn check_openssl_async_job(&mut self) {
-        use std::env;
-
-        if env::var("OPENSSL_CONF").is_ok() {
-            let s = env::var("OPENSSL_ASYNC_JOB_SIZE").unwrap_or("1024".to_owned());
-            let async_job_size = usize::from_str(&s).unwrap_or(1024);
-            self.openssl_async_job = Some(async_job_size);
-        }
     }
 }
 
@@ -153,8 +138,6 @@ pub fn parse_clap() -> anyhow::Result<Option<ProcArgs>> {
         }
     }
 
-    #[cfg(feature = "openssl-async-job")]
-    proc_args.check_openssl_async_job();
     Ok(Some(proc_args))
 }
 

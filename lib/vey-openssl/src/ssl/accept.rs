@@ -99,7 +99,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SslAcceptor<S> {
                     #[cfg(not(any(libressl, boringssl, awslc)))]
                     ErrorCode::WANT_ASYNC => {
                         return Poll::Ready(Err(io::Error::other(
-                            "SslMode::ASYNC requires the async-job feature",
+                            "SslMode::ASYNC is not supported by this OpenSSL backend",
                         )));
                     }
                     _ => {

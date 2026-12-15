@@ -138,7 +138,7 @@ impl TlsAcceptTask {
         let tls_config = host.tls_server();
         let ssl = tls_config
             .ssl_context
-            .new_ssl(self.ctx.server_config.tls_no_async_mode)
+            .new_ssl(self.ctx.server_config.tls_use_async_job)
             .map_err(|_| ServerTaskError::InternalServerError("failed to create tls ssl"))?;
         let stream = OnceBufReader::new(stream, clt_r_buf);
         let ssl_acceptor = SslAcceptor::new(ssl, stream, tls_config.accept_timeout)

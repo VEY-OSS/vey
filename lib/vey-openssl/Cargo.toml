@@ -12,15 +12,11 @@ bitflags.workspace = true
 libc.workspace = true
 openssl-sys.workspace = true
 openssl.workspace = true
-tokio = { workspace = true, features = ["net", "rt", "time"] }
+tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
 anyhow.workspace = true
-log = { workspace = true, optional = true }
-thiserror = { workspace = true, optional = true }
-atomic-waker = { workspace = true, optional = true }
-
-[features]
-default = []
-async-job = ["dep:log", "dep:thiserror", "dep:atomic-waker", "tokio/sync"]
+log.workspace = true
+thiserror.workspace = true
+atomic-waker.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "io-util", "sync", "rt", "rt-multi-thread"] }

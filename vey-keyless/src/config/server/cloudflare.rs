@@ -39,7 +39,6 @@ pub(crate) struct CloudflareServerConfig {
     pub(crate) multiplex_queue_depth: usize,
     pub(crate) request_read_timeout: Duration,
     pub(crate) duration_stats: HistogramMetricsConfig,
-    #[cfg(feature = "openssl-async-job")]
     pub(crate) async_op_timeout: Duration,
     pub(crate) concurrency_limit: usize,
     pub(crate) extra_metrics_tags: Option<Arc<MetricTagMap>>,
@@ -56,7 +55,6 @@ impl CloudflareServerConfig {
             multiplex_queue_depth: 0,
             request_read_timeout: Duration::from_millis(100),
             duration_stats: HistogramMetricsConfig::default(),
-            #[cfg(feature = "openssl-async-job")]
             async_op_timeout: Duration::from_secs(1),
             concurrency_limit: 0,
             extra_metrics_tags: None,
@@ -128,7 +126,6 @@ impl CloudflareServerConfig {
                 )?;
                 Ok(())
             }
-            #[cfg(feature = "openssl-async-job")]
             "async_op_timeout" => {
                 self.async_op_timeout = vey_yaml::humanize::as_duration(v)?;
                 Ok(())

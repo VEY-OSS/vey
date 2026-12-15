@@ -30,7 +30,7 @@ VEY_PACKAGE_VERSION="%{version}-%{release}"
 export VEY_PACKAGE_VERSION
 %{?vey_pgo_profile:export VEY_PGO_PROFILE="%{vey_pgo_profile}"}
 SSL_FEATURE=$(sh scripts/package/detect_openssl_feature.sh)
-scripts/package/cargo_with_pgo.sh build --frozen --offline --profile %{build_profile} --no-default-features --features $SSL_FEATURE,secure-snmalloc,openssl-async-job --package vey-keyless --package vey-keyless-ctl
+scripts/package/cargo_with_pgo.sh build --frozen --offline --profile %{build_profile} --no-default-features --features $SSL_FEATURE,secure-snmalloc --package vey-keyless --package vey-keyless-ctl
 
 
 %install

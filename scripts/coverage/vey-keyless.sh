@@ -10,7 +10,7 @@ TEST_NAME="vey-keyless-ci"
 . "${SCRIPTS_DIR}/enter.sh"
 
 # build
-FEATURES="mimalloc,openssl-async-job"
+FEATURES="mimalloc"
 if [ "$(uname -m)" = "x86_64" ] && pkg-config --exists crypto-mb; then
 	FEATURES="${FEATURES},crypto-mb"
 fi

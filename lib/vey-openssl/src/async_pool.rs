@@ -15,8 +15,6 @@ use openssl::ssl::{SslMode, SslRef};
 use tokio::runtime::{Handle, RuntimeFlavor};
 use tokio::sync::mpsc as tokio_mpsc;
 
-use crate::ffi;
-
 const DEFAULT_MAX_THREADS: usize = 4;
 const DEFAULT_THREAD_NAME_PREFIX: &str = "openssl-async";
 
@@ -31,8 +29,6 @@ struct AsyncJobPoolConfig {
     thread_number: NonZeroUsize,
     thread_name_prefix: String,
     thread_stack_size: Option<usize>,
-    async_job_max_size: usize,
-    async_job_init_size: usize,
 }
 
 impl Default for AsyncJobPoolConfig {
@@ -50,21 +46,11 @@ impl AsyncJobPoolConfig {
             thread_number: NonZeroUsize::new(default_threads).unwrap_or(NonZeroUsize::MIN),
             thread_name_prefix: DEFAULT_THREAD_NAME_PREFIX.to_string(),
             thread_stack_size: None,
-            async_job_max_size: 0,
-            async_job_init_size: 0,
         }
     }
 
     fn set_thread_number(&mut self, num: NonZeroUsize) {
         self.thread_number = num;
-    }
-
-    fn set_async_job_max_size(&mut self, size: usize) {
-        self.async_job_max_size = size;
-    }
-
-    fn set_async_job_init_size(&mut self, size: usize) {
-        self.async_job_init_size = size;
     }
 }
 
@@ -93,18 +79,6 @@ fn update_pending_pool_config(update: impl FnOnce(&mut AsyncJobPoolConfig)) -> a
 /// Set the thread count of the pending global OpenSSL async-job pool.
 pub fn set_async_job_pool_thread_number(num: NonZeroUsize) -> anyhow::Result<()> {
     update_pending_pool_config(|config| config.set_thread_number(num))
-}
-
-/// Set `ASYNC_init_thread` `init_size` on the pending global pool.
-pub fn set_async_job_pool_init_size(size: usize) -> anyhow::Result<()> {
-    update_pending_pool_config(|config| config.set_async_job_init_size(size))
-}
-
-/// Set `ASYNC_init_thread` `max_size` on the pending global pool.
-///
-/// `0` means no limit.
-pub fn set_async_job_pool_max_size(size: usize) -> anyhow::Result<()> {
-    update_pending_pool_config(|config| config.set_async_job_max_size(size))
 }
 
 struct Completion<R> {
@@ -197,13 +171,11 @@ impl Worker {
             builder = builder.stack_size(stack_size);
         }
 
-        let max_size = config.async_job_max_size;
-        let init_size = config.async_job_init_size;
         let (ready_tx, ready_rx) = mpsc::sync_channel::<ThreadId>(1);
         let (tx, mut rx) = tokio_mpsc::unbounded_channel::<WorkerMsg>();
         let join_handle = builder
             .spawn(move || {
-                init_openssl_async_thread(max_size, init_size);
+                init_openssl_async_thread();
 
                 let rt = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
@@ -332,16 +304,14 @@ fn handle_worker_msg(msg: WorkerMsg) {
     }
 }
 
-fn init_openssl_async_thread(max_size: usize, init_size: usize) {
-    unsafe {
-        let _ = ffi::ASYNC_init_thread(max_size, init_size);
+fn init_openssl_async_thread() {
+    if let Err(e) = crate::async_job::async_thread_init_from_env() {
+        log::warn!("failed to init openssl async jobs: {e}");
     }
 }
 
 fn cleanup_openssl_async_thread() {
-    unsafe {
-        ffi::ASYNC_cleanup_thread();
-    }
+    crate::async_job::async_thread_cleanup();
 }
 
 struct AsyncJobPool {

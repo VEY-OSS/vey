@@ -14,9 +14,7 @@ use crate::serve::{WrappedKeylessRequest, WrappedKeylessResponse};
 mod dispatch;
 pub(crate) use dispatch::dispatch;
 
-#[cfg(feature = "openssl-async-job")]
 mod async_job;
-#[cfg(feature = "openssl-async-job")]
 pub(crate) use async_job::OpensslOperation;
 
 #[cfg(all(feature = "crypto-mb", target_arch = "x86_64"))]
@@ -74,7 +72,6 @@ pub fn create(id: usize, handle: &Handle) -> anyhow::Result<()> {
             log::debug!("starting simple backend on worker {id}");
             spawn_all!(simple::SimpleBackend::new());
         }
-        #[cfg(feature = "openssl-async-job")]
         BackendDriverConfig::AsyncJob(driver) => {
             log::debug!("starting openssl async-job backend on worker {id}");
             let driver = *driver;

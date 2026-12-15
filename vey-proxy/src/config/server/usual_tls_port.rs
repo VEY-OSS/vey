@@ -39,7 +39,7 @@ pub(crate) struct UsualTlsPortConfig {
     pub(crate) ingress_net_filter: Option<AclNetworkRuleBuilder>,
     pub(crate) server_tls_config: Option<OpensslServerConfigBuilder>,
     pub(crate) tls_ticketer: Option<TlsTicketConfig>,
-    pub(crate) tls_no_async_mode: bool,
+    pub(crate) tls_use_async_job: bool,
     pub(crate) server: NodeName,
     pub(crate) proxy_protocol: Option<ProxyProtocolVersion>,
     pub(crate) proxy_protocol_read_timeout: Duration,
@@ -55,7 +55,7 @@ impl UsualTlsPortConfig {
             ingress_net_filter: None,
             server_tls_config: None,
             tls_ticketer: None,
-            tls_no_async_mode: false,
+            tls_use_async_job: false,
             server: NodeName::default(),
             proxy_protocol: None,
             proxy_protocol_read_timeout: Duration::from_secs(5),
@@ -112,8 +112,8 @@ impl UsualTlsPortConfig {
                 self.tls_ticketer = Some(ticketer);
                 Ok(())
             }
-            "tls_no_async_mode" => {
-                self.tls_no_async_mode = vey_yaml::value::as_bool(v)?;
+            "tls_use_async_job" => {
+                self.tls_use_async_job = vey_yaml::value::as_bool(v)?;
                 Ok(())
             }
             "server" => {

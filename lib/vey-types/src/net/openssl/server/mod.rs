@@ -553,7 +553,6 @@ mod tests {
         assert!(builder.build().is_err());
     }
 
-    #[cfg(any(feature = "openssl-async-job", boringssl, awslc))]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn external_key_provider_completes_tls_handshake_with_alpn() {
         use std::io;

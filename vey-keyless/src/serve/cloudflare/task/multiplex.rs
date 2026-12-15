@@ -173,7 +173,6 @@ impl KeylessTask {
             return Ok(());
         }
 
-        #[cfg(feature = "openssl-async-job")]
         if self.allow_openssl_async_job {
             self.async_process_by_openssl(req, key, msg_sender).await;
             return Ok(());
@@ -210,7 +209,6 @@ impl KeylessTask {
         }
     }
 
-    #[cfg(feature = "openssl-async-job")]
     async fn async_process_by_openssl(
         &self,
         mut req: WrappedKeylessRequest,

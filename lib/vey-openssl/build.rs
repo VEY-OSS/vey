@@ -17,7 +17,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(boringssl)");
     println!("cargo:rustc-check-cfg=cfg(awslc)");
     println!("cargo:rustc-check-cfg=cfg(awslc_fips)");
-    // ASYNC_JOB engine, present on OpenSSL and Tongsuo when `async-job` is on.
+    // ASYNC_JOB engine, present on OpenSSL and Tongsuo.
     println!("cargo:rustc-check-cfg=cfg(async_engine)");
 
     let mut async_engine = false;
@@ -57,7 +57,7 @@ fn main() {
         async_engine = true;
     }
 
-    if async_engine && env::var("CARGO_FEATURE_ASYNC_JOB").is_ok() {
+    if async_engine {
         println!("cargo:rustc-cfg=async_engine");
     }
 }

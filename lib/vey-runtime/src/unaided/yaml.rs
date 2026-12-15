@@ -72,18 +72,6 @@ impl UnaidedRuntimeConfig {
                     config.set_max_io_events_per_tick(capacity);
                     Ok(())
                 }
-                #[cfg(feature = "openssl-async-job")]
-                "openssl_async_job_init_size" => {
-                    let size = vey_yaml::value::as_usize(v)?;
-                    config.set_openssl_async_job_init_size(size);
-                    Ok(())
-                }
-                #[cfg(feature = "openssl-async-job")]
-                "openssl_async_job_max_size" => {
-                    let size = vey_yaml::value::as_usize(v)?;
-                    config.set_openssl_async_job_max_size(size);
-                    Ok(())
-                }
                 _ => Err(anyhow!("invalid key {k}")),
             })?;
 
@@ -166,21 +154,6 @@ mod tests {
             let config = UnaidedRuntimeConfig::parse_yaml(&yaml).unwrap();
             assert_eq!(config.thread_number_total.get(), 4);
             assert!(!config.sched_affinity.is_empty());
-        }
-
-        // Openssl async job configs
-        #[cfg(feature = "openssl-async-job")]
-        {
-            let yaml = yaml_doc!(
-                r#"
-                thread_number_total: 4
-                openssl_async_job_init_size: 16
-                openssl_async_job_max_size: 64
-            "#
-            );
-            let config = UnaidedRuntimeConfig::parse_yaml(&yaml).unwrap();
-            assert_eq!(config.openssl_async_job_init_size, 16);
-            assert_eq!(config.openssl_async_job_max_size, 64);
         }
 
         // Environment variable based sched_affinity
