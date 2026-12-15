@@ -1405,9 +1405,9 @@ dependencies = [
 
 [[package]]
 name = "libbpf-rs"
-version = "0.27.2"
+version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ffef943d6690772a293abe80412ca438c227867cac93448af2518166df1b1a7b"
+checksum = "9da48d85cce7ed37ef69a6d0d1586269c1b4cb5ab95db383054d40fd765285c1"
 dependencies = [
  "bitflags",
  "libbpf-sys",
@@ -1417,13 +1417,11 @@ dependencies = [
 
 [[package]]
 name = "libbpf-sys"
-version = "1.7.1+v1.7.0"
+version = "2.0.0+v1.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "222dd409cbd4db5e9d40410d17a168e1f80446386ae7bafbefa9bd0c1183ff64"
+checksum = "3eb44a2e2d6aed9e366ebb27d1a2f230d61b4776795923b9aa05b0f699108fec"
 dependencies = [
  "cc",
- "nix",
- "pkg-config",
 ]
 
 [[package]]
@@ -1551,18 +1549,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77a5d83df9f36fe23f0c3648c6bbb8b0298bb5f1939c8f2704431371f4b84d43"
 dependencies = [
  "smallvec",
-]
-
-[[package]]
-name = "nix"
-version = "0.31.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2bc81ce8148d3b4f3274da811f11cdd824ae661ee4ef732cdb229825cf5be7f7"
-dependencies = [
- "bitflags",
- "cfg-if",
- "cfg_aliases",
- "libc",
 ]
 
 [[package]]
@@ -2505,9 +2491,9 @@ dependencies = [
 
 [[package]]
 name = "tracing"
-version = "0.1.44"
+version = "0.1.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63e71662fa4b2a2c3a26f570f037eb95bb1f85397f3cd8076caed2f026a6d100"
+checksum = "9261c4c33832b1ab2d4467efefbcb48b616461db0bc85dbbb398ef8058d71e77"
 dependencies = [
  "pin-project-lite",
  "tracing-core",

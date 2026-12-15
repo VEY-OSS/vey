@@ -8,8 +8,8 @@ description = "Reuse-port socket support for VEY listeners"
 
 [dependencies]
 anyhow.workspace = true
-libbpf-sys = { version = "1.7", default-features = false }
-libbpf-rs = { version = "0.27", default-features = false }
+libbpf-sys = { version = "2.0", default-features = false }
+libbpf-rs = { version = "0.28", default-features = false }
 libc.workspace = true
 log.workspace = true
 zerocopy.workspace = true
