@@ -176,9 +176,7 @@ impl OpensslHostConfig {
                 .set_external_key_provider(provider)
                 .map_err(|e| anyhow!("failed to set external key provider: {e}"))?;
         } else if self.cert_pairs.iter().any(|pair| pair.use_external_key()) {
-            return Err(anyhow!(
-                "external private key requires use_keyless"
-            ));
+            return Err(anyhow!("external private key requires use_keyless"));
         }
         for (i, pair) in self.cert_pairs.iter().enumerate() {
             pair.add_to_server_ssl_context(&mut ssl_builder, &mut id_ctx)

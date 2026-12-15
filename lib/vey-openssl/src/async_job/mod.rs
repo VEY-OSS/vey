@@ -47,7 +47,10 @@ pub fn async_thread_init_from_env() -> Result<(), ErrorStack> {
     if THREAD_READY.with(Cell::get) {
         return Ok(());
     }
-    async_thread_init(env_usize(ENV_ASYNC_JOB_MAX_SIZE), env_usize(ENV_ASYNC_JOB_INIT_SIZE))?;
+    async_thread_init(
+        env_usize(ENV_ASYNC_JOB_MAX_SIZE),
+        env_usize(ENV_ASYNC_JOB_INIT_SIZE),
+    )?;
     THREAD_READY.with(|ready| ready.set(true));
     Ok(())
 }

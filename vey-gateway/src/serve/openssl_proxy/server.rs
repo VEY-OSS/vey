@@ -85,9 +85,7 @@ impl OpensslProxyServer {
         })
     }
 
-    fn keyless_provider(
-        enabled: bool,
-    ) -> anyhow::Result<Option<Arc<KeylessExternalKeyProvider>>> {
+    fn keyless_provider(enabled: bool) -> anyhow::Result<Option<Arc<KeylessExternalKeyProvider>>> {
         if !enabled {
             return Ok(None);
         }

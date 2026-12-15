@@ -28,7 +28,9 @@ pub fn load_config(value: &Yaml, lookup_dir: Option<&Path>) -> anyhow::Result<()
 }
 
 pub fn provider_on(rt: &Handle) -> anyhow::Result<Arc<KeylessExternalKeyProvider>> {
-    let mut slot = PROVIDER.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut slot = PROVIDER
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(provider) = slot.as_ref() {
         return Ok(Arc::clone(provider));
     }
