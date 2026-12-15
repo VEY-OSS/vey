@@ -13,6 +13,7 @@ TEST_NAME="vey-proxy-ci"
 EBPF_FEATURE=$(sh "${SCRIPTS_DIR}/../package/instrumented_ebpf_feature.sh")
 FEATURES="jemalloc,lua54,${EBPF_FEATURE}"
 cargo build --features "${FEATURES}" -p vey-proxy -p vey-proxy-ctl -p vey-proxy-ftp -p vey-mkcert -p vey-dcgen -p vey-iploc -p vey-statsd
+cargo build -p vey-keyless -p vey-keyless-ctl
 
 all_binaries=$(find target/debug/ -maxdepth 1 -type f -perm /111 | awk '{print "-object "$0}')
 

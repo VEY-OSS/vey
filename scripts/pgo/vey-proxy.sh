@@ -6,6 +6,6 @@ COMPONENT=vey-proxy
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 EBPF_FEATURE=$(sh "${SCRIPT_DIR}/../package/instrumented_ebpf_feature.sh")
 FEATURES="lua54,${EBPF_FEATURE}"
-HELPERS="vey-mkcert vey-dcgen vey-iploc vey-statsd vey-proxy-ctl vey-proxy-ftp"
+HELPERS="vey-mkcert vey-dcgen vey-iploc vey-statsd vey-proxy-ctl vey-proxy-ftp vey-keyless vey-keyless-ctl"
 RUN_SH="${SCRIPT_DIR}/../testcases/vey-proxy/run.sh"
 . "${SCRIPT_DIR}/enter.sh"
