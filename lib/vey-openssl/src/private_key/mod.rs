@@ -20,9 +20,9 @@ mod slot;
 pub(crate) use slot::ExternalKeySlot;
 
 #[cfg(any(boringssl, awslc))]
-mod boringssl;
+mod bssl;
 #[cfg(async_engine)]
-mod openssl3;
+mod ossl;
 
 /// Identifier of an external private key, defaulting to the 20-byte SHA-1
 /// Subject Key Identifier (SKI) of the certificate's SubjectPublicKeyInfo.

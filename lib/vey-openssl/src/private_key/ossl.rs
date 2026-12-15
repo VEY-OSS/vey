@@ -14,7 +14,7 @@ use libc::size_t;
 use openssl::error::ErrorStack;
 use openssl::ex_data::Index;
 use openssl::foreign_types::ForeignType;
-use openssl::pkey::{Id, PKey, Private, Public};
+use openssl::pkey::{Id, MlDsaParam as OpensslMlDsaParam, PKey, Private, Public};
 use openssl::rand::rand_bytes;
 use openssl::ssl::{SslContext, SslContextBuilder, SslMode};
 use openssl::x509::X509Ref;
@@ -330,9 +330,9 @@ fn detect_key_kind(pubkey: &PKey<Public>) -> Option<KeyKind> {
         Id::EC => Some(KeyKind::Ec),
         Id::ED25519 => Some(KeyKind::Ed25519),
         _ => pubkey.ml_dsa_param().map(|param| match param {
-            openssl::pkey::MlDsaParam::MlDsa44 => KeyKind::MlDsa(MlDsaParam::MlDsa44),
-            openssl::pkey::MlDsaParam::MlDsa65 => KeyKind::MlDsa(MlDsaParam::MlDsa65),
-            openssl::pkey::MlDsaParam::MlDsa87 => KeyKind::MlDsa(MlDsaParam::MlDsa87),
+            OpensslMlDsaParam::MlDsa44 => KeyKind::MlDsa(MlDsaParam::MlDsa44),
+            OpensslMlDsaParam::MlDsa65 => KeyKind::MlDsa(MlDsaParam::MlDsa65),
+            OpensslMlDsaParam::MlDsa87 => KeyKind::MlDsa(MlDsaParam::MlDsa87),
         }),
     }
 }
