@@ -94,35 +94,6 @@ jobs:
         run: cargo build --no-default-features --features ${{ matrix.feature }} -p ${{ matrix.component }}
       - name: Cargo clippy
         run: cargo clippy --no-default-features --features ${{ matrix.feature }} -p ${{ matrix.component }} -- --deny warnings
-  openssl-async-job:
-    name: Build with OpenSSL async job
-    runs-on: ubuntu-26.04
-    strategy:
-      matrix:
-        component:
-          - vey-keyless
-          - vey-gateway
-          - vey-proxy
-    steps:
-      - name: Checkout sources
-        uses: actions/checkout@v7
-        with:
-          submodules: true
-      - name: Install stable toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@v2
-        with:
-          toolchain: stable
-          components: clippy
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install capnproto libc-ares-dev libssl-dev python3-dev
-      - name: Cargo clean
-        run: cargo clean
-      - name: Cargo build
-        run: cargo build -p ${{ matrix.component }}
-      - name: Cargo clippy
-        run: cargo clippy -p ${{ matrix.component }} -- --deny warnings
   crypto-mb:
     name: Build with crypto_mb (x86_64)
     runs-on: ubuntu-26.04
