@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use tokio::time::Instant;
 
+#[cfg(any(openssl, tongsuo))]
 use super::KeylessOpensslAsyncJob;
 use super::{
     BenchTaskContext, KeylessHistogramRecorder, KeylessOpensslArgs, KeylessRuntimeStats, ProcArgs,
@@ -38,7 +39,12 @@ impl KeylessOpensslTaskContext {
 
     async fn run_action(&self) -> anyhow::Result<Vec<u8>> {
         if self.proc_args.use_unaided_worker {
-            KeylessOpensslAsyncJob::new(self.args.clone()).run().await
+            cfg_select! {
+                any(openssl, tongsuo) => {
+                    KeylessOpensslAsyncJob::new(self.args.clone()).run().await
+                }
+                _ => self.args.handle_action(),
+            }
         } else {
             self.args.handle_action()
         }

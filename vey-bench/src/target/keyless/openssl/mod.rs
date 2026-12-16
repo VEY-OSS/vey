@@ -21,7 +21,9 @@ use task::KeylessOpensslTaskContext;
 mod opts;
 use opts::KeylessOpensslArgs;
 
+#[cfg(any(openssl, tongsuo))]
 mod async_job;
+#[cfg(any(openssl, tongsuo))]
 use async_job::KeylessOpensslAsyncJob;
 
 pub(super) const COMMAND: &str = "openssl";

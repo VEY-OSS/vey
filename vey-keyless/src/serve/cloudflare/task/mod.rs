@@ -41,6 +41,7 @@ pub(crate) struct KeylessTask {
     ctx: KeylessTaskContext,
     started: Timestamp,
     buf: Vec<u8>,
+    #[cfg(any(openssl, tongsuo))]
     allow_openssl_async_job: bool,
     allow_dispatch: bool,
     _alive_guard: KeyServerAliveTaskGuard,
@@ -55,6 +56,7 @@ impl KeylessTask {
             ctx,
             started,
             buf: Vec::with_capacity(KeylessRequest::CLOUDFLARE_READ_BUF_CAPACITY),
+            #[cfg(any(openssl, tongsuo))]
             allow_openssl_async_job: false,
             allow_dispatch: false,
             _alive_guard: alive_guard,
@@ -65,6 +67,7 @@ impl KeylessTask {
         self.allow_dispatch = true;
     }
 
+    #[cfg(any(openssl, tongsuo))]
     pub(crate) fn set_allow_openssl_async_job(&mut self) {
         self.allow_openssl_async_job = true;
     }
