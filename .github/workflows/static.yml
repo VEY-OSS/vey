@@ -200,7 +200,7 @@ jobs:
           submodules: true
       - name: Install build tools
         run: |
-          pacman -S --noconfirm --needed make mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-rust mingw-w64-ucrt-x86_64-capnproto
+          pacman -S --noconfirm --needed perl make mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-rust mingw-w64-ucrt-x86_64-capnproto
       - name: Cargo clean
         run: cargo clean
       - name: Cargo build
