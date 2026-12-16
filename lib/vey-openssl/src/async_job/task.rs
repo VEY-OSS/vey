@@ -5,6 +5,7 @@
  */
 
 use std::cell::UnsafeCell;
+#[cfg(unix)]
 use std::os::fd::RawFd;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -32,8 +33,12 @@ pub trait SyncOperation {
 }
 
 pub trait AsyncOperation: SyncOperation {
+    /// Unix engines that do not implement the async callback report wait fds.
+    #[cfg(unix)]
     fn track_raw_fd(&mut self, fd: RawFd) -> io::Result<()>;
+    #[cfg(unix)]
     fn untrack_raw_fd(&mut self, fd: RawFd);
+    #[cfg(unix)]
     fn poll_ready_fds(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>>;
 }
 
@@ -198,10 +203,11 @@ impl<T: AsyncOperation> TaskState<T> {
                     ready!(self.retry.poll(cx));
                     continue;
                 }
-                ffi::ASYNC_PAUSE => {
-                    let action = unsafe { self.action.as_mut_unchecked() };
-                    match self.wait_ctx.get_callback_status() {
-                        ffi::ASYNC_STATUS_UNSUPPORTED => {
+                ffi::ASYNC_PAUSE => match self.wait_ctx.get_callback_status() {
+                    ffi::ASYNC_STATUS_UNSUPPORTED => {
+                        #[cfg(unix)]
+                        {
+                            let action = unsafe { self.action.as_mut_unchecked() };
                             let (add, del) = self.wait_ctx.get_changed_fds()?;
                             for fd in add {
                                 action.operation.track_raw_fd(fd)?;
@@ -211,19 +217,25 @@ impl<T: AsyncOperation> TaskState<T> {
                             }
                             ready!(action.operation.poll_ready_fds(cx))?;
                         }
-                        ffi::ASYNC_STATUS_ERR => return Poll::Ready(Err(ErrorStack::get().into())),
-                        ffi::ASYNC_STATUS_OK => return Poll::Pending,
-                        ffi::ASYNC_STATUS_EAGAIN => {
-                            ready!(self.retry.poll(cx));
-                            continue;
-                        }
-                        r => {
-                            return Poll::Ready(Err(OpensslAsyncTaskError::Unexpected(format!(
-                                "ASYNC_WAIT_CTX_get_status returned {r}"
-                            ))));
+                        #[cfg(not(unix))]
+                        {
+                            return Poll::Ready(Err(OpensslAsyncTaskError::Unexpected(
+                                "OpenSSL async fd wait is only supported on unix".to_string(),
+                            )));
                         }
                     }
-                }
+                    ffi::ASYNC_STATUS_ERR => return Poll::Ready(Err(ErrorStack::get().into())),
+                    ffi::ASYNC_STATUS_OK => return Poll::Pending,
+                    ffi::ASYNC_STATUS_EAGAIN => {
+                        ready!(self.retry.poll(cx));
+                        continue;
+                    }
+                    r => {
+                        return Poll::Ready(Err(OpensslAsyncTaskError::Unexpected(format!(
+                            "ASYNC_WAIT_CTX_get_status returned {r}"
+                        ))));
+                    }
+                },
                 ffi::ASYNC_FINISH => {
                     let action = unsafe { self.action.as_mut_unchecked() };
                     let r = mem::replace(&mut action.result, Err(anyhow!("")));

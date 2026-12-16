@@ -4,7 +4,9 @@
  * SPDX-FileCopyrightText: 2026 VEY-OSS Developers.
  */
 
+#[cfg(unix)]
 use std::os::fd::RawFd;
+#[cfg(unix)]
 use std::ptr;
 use std::sync::Arc;
 
@@ -33,6 +35,7 @@ impl AsyncWaitCtx {
         }
     }
 
+    #[cfg(unix)]
     pub fn get_all_fds(&self) -> Result<Vec<RawFd>, ErrorStack> {
         let mut fd_count = 0usize;
         let r = unsafe { ffi::ASYNC_WAIT_CTX_get_all_fds(self.0, ptr::null_mut(), &mut fd_count) };
@@ -49,6 +52,7 @@ impl AsyncWaitCtx {
         Ok(fds.into_iter().collect())
     }
 
+    #[cfg(unix)]
     pub fn get_changed_fds(&self) -> Result<(Vec<RawFd>, Vec<RawFd>), ErrorStack> {
         let mut add_fd_count = 0usize;
         let mut del_fd_count = 0usize;
