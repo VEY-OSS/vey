@@ -70,6 +70,7 @@ impl KeylessClient {
             config.connection_pool,
             connector,
             req_receiver,
+            req_sender.clone(),
             config.graceful_close_wait,
             rt,
         );

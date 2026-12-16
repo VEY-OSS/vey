@@ -31,6 +31,7 @@ pub struct MultiplexedConnection<R, W> {
     reader: R,
     writer: W,
     req_receiver: kanal::AsyncReceiver<KeylessPoolRequest>,
+    req_sender: kanal::AsyncSender<KeylessPoolRequest>,
     quit_notifier: broadcast::Receiver<()>,
 }
 
@@ -41,6 +42,7 @@ impl<R, W> MultiplexedConnection<R, W> {
         reader: R,
         writer: W,
         req_receiver: kanal::AsyncReceiver<KeylessPoolRequest>,
+        req_sender: kanal::AsyncSender<KeylessPoolRequest>,
         quit_notifier: broadcast::Receiver<()>,
     ) -> Self {
         let ready_guard = stats.inc_ready_channel();
@@ -51,6 +53,7 @@ impl<R, W> MultiplexedConnection<R, W> {
             reader,
             writer,
             req_receiver,
+            req_sender,
             quit_notifier,
         }
     }
@@ -75,6 +78,7 @@ where
             self.stats.clone(),
             self.ready_guard,
             self.req_receiver,
+            self.req_sender,
             self.quit_notifier.resubscribe(),
             shared_state.clone(),
         );

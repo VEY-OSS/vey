@@ -27,8 +27,9 @@ const WRITE_BATCH_MAX: usize = 32;
 pub(super) struct KeylessSendTask {
     config: MultiplexedConnectionConfig,
     stats: Arc<KeylessPoolStats>,
-    _ready_guard: KeylessReadyChannelGuard,
+    ready_guard: Option<KeylessReadyChannelGuard>,
     req_receiver: kanal::AsyncReceiver<KeylessPoolRequest>,
+    req_sender: kanal::AsyncSender<KeylessPoolRequest>,
     quit_notifier: broadcast::Receiver<()>,
     shared_state: Arc<StreamSharedState>,
     semaphore: Option<Arc<Semaphore>>,
@@ -41,6 +42,7 @@ impl KeylessSendTask {
         stats: Arc<KeylessPoolStats>,
         ready_guard: KeylessReadyChannelGuard,
         req_receiver: kanal::AsyncReceiver<KeylessPoolRequest>,
+        req_sender: kanal::AsyncSender<KeylessPoolRequest>,
         quit_notifier: broadcast::Receiver<()>,
         shared_state: Arc<StreamSharedState>,
     ) -> Self {
@@ -49,12 +51,24 @@ impl KeylessSendTask {
         KeylessSendTask {
             config,
             stats,
-            _ready_guard: ready_guard,
+            ready_guard: Some(ready_guard),
             req_receiver,
+            req_sender,
             quit_notifier,
             shared_state,
             semaphore,
             message_id: 0,
+        }
+    }
+
+    fn release_ready_channel(&mut self) {
+        let _ = self.ready_guard.take();
+    }
+
+    async fn requeue_request(&self, req: KeylessPoolRequest, permit: Option<OwnedSemaphorePermit>) {
+        drop(permit);
+        if self.req_sender.send(req).await.is_err() {
+            self.stats.add_request_dropped();
         }
     }
 
@@ -99,6 +113,10 @@ impl KeylessSendTask {
                 r = recv_with_permit(&self.semaphore, &self.req_receiver, scale_handle.as_ref()) => {
                     match r {
                         Ok((first_req, first_permit)) => {
+                            if self.shared_state.is_shutting_down() {
+                                self.requeue_request(first_req, first_permit).await;
+                                continue;
+                            }
                             if first_req.is_expired() {
                                 if !first_req.rsp_sender.is_closed() {
                                     self.stats.add_request_timeout();
@@ -122,6 +140,10 @@ impl KeylessSendTask {
                                 let Some((req, permit)) = self.try_recv_with_permit() else {
                                     break;
                                 };
+                                if self.shared_state.is_shutting_down() {
+                                    self.requeue_request(req, permit).await;
+                                    break;
+                                }
                                 if req.is_expired() {
                                     if !req.rsp_sender.is_closed() {
                                         self.stats.add_request_timeout();
@@ -165,6 +187,7 @@ impl KeylessSendTask {
                     return Ok(());
                 }
                 r = &mut reader_close_receiver => {
+                    self.release_ready_channel();
                     return match r {
                         Ok(e) => Err(anyhow!("reader side closed with error: {e}")),
                         Err(_) => Ok(()),

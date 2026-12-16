@@ -51,6 +51,7 @@ impl KeylessRecvTask {
         let err = match self.run_online(reader).await {
             Ok(()) => None,
             Err(e) => {
+                self.shared_state.begin_shutdown();
                 let err_for_pending = map_local_error_for_pending(&e);
                 let _ = self.reader_close_sender.send(e);
                 Some(err_for_pending)
@@ -91,7 +92,10 @@ impl KeylessRecvTask {
                             let rsp = KeylessResponse::read(&mut buf_reader, &mut buf).await?;
                             self.handle_rsp(rsp);
                         }
-                        Ok(false) => return Err(KeylessLocalError::Closed),
+                        Ok(false) => {
+                            self.shared_state.begin_shutdown();
+                            return Err(KeylessLocalError::Closed);
+                        }
                         Err(e) => return Err(KeylessLocalError::ReadFailed(e)),
                     }
                 }
@@ -141,7 +145,10 @@ impl KeylessRecvTask {
                             let rsp = KeylessResponse::read(&mut buf_reader, &mut buf).await?;
                             self.handle_rsp(rsp);
                         }
-                        Ok(false) => return Err(KeylessLocalError::Closed),
+                        Ok(false) => {
+                            self.shared_state.begin_shutdown();
+                            return Err(KeylessLocalError::Closed);
+                        }
                         Err(e) => return Err(KeylessLocalError::ReadFailed(e)),
                     }
                 }

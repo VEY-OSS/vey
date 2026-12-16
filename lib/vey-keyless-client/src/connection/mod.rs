@@ -42,6 +42,7 @@ pub trait KeylessConnector: Send + Sync {
     async fn new_connection(
         &self,
         req_receiver: kanal::AsyncReceiver<KeylessPoolRequest>,
+        req_sender: kanal::AsyncSender<KeylessPoolRequest>,
         quit_notifier: broadcast::Receiver<()>,
         stats: Arc<KeylessPoolStats>,
     ) -> anyhow::Result<Self::Connection>;
@@ -240,6 +241,7 @@ impl KeylessConnector for KeylessStreamConnector {
     async fn new_connection(
         &self,
         req_receiver: kanal::AsyncReceiver<KeylessPoolRequest>,
+        req_sender: kanal::AsyncSender<KeylessPoolRequest>,
         quit_notifier: broadcast::Receiver<()>,
         stats: Arc<KeylessPoolStats>,
     ) -> anyhow::Result<Self::Connection> {
@@ -253,6 +255,7 @@ impl KeylessConnector for KeylessStreamConnector {
             r,
             w,
             req_receiver,
+            req_sender,
             quit_notifier,
         ))
     }

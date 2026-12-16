@@ -5,6 +5,7 @@
 
 use std::mem;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use rustc_hash::FxHashMap;
 use tokio::sync::{OwnedSemaphorePermit, oneshot};
@@ -51,9 +52,17 @@ struct StreamState {
 #[derive(Default)]
 pub(super) struct StreamSharedState {
     inner: Mutex<StreamState>,
+    shutting_down: AtomicBool,
 }
 
 impl StreamSharedState {
+    pub(super) fn begin_shutdown(&self) {
+        self.shutting_down.store(true, Ordering::Release);
+    }
+
+    pub(super) fn is_shutting_down(&self) -> bool {
+        self.shutting_down.load(Ordering::Acquire)
+    }
     pub(super) fn add_request(
         &self,
         id: u32,

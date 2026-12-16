@@ -119,6 +119,7 @@ pub struct KeylessConnectionPool<C: KeylessConnector> {
     stats: Arc<KeylessPoolStats>,
 
     req_receiver: kanal::AsyncReceiver<KeylessPoolRequest>,
+    req_sender: kanal::AsyncSender<KeylessPoolRequest>,
     scale_handle: KeylessPoolScaleHandle,
 
     connection_id: u64,
@@ -137,6 +138,7 @@ where
         config: ConnectionPoolConfig,
         connector: Arc<C>,
         req_receiver: kanal::AsyncReceiver<KeylessPoolRequest>,
+        req_sender: kanal::AsyncSender<KeylessPoolRequest>,
         graceful_close_wait: Duration,
         scale_handle: KeylessPoolScaleHandle,
     ) -> Self {
@@ -147,6 +149,7 @@ where
             connector,
             stats: Arc::new(KeylessPoolStats::default()),
             req_receiver,
+            req_sender,
             scale_handle,
             connection_id: 0,
             connection_close_receiver,
@@ -160,12 +163,14 @@ where
         config: ConnectionPoolConfig,
         connector: Arc<C>,
         req_receiver: kanal::AsyncReceiver<KeylessPoolRequest>,
+        req_sender: kanal::AsyncSender<KeylessPoolRequest>,
         graceful_close_wait: Duration,
     ) -> KeylessConnectionPoolHandle {
         Self::spawn_on(
             config,
             connector,
             req_receiver,
+            req_sender,
             graceful_close_wait,
             &Handle::current(),
         )
@@ -175,6 +180,7 @@ where
         config: ConnectionPoolConfig,
         connector: Arc<C>,
         req_receiver: kanal::AsyncReceiver<KeylessPoolRequest>,
+        req_sender: kanal::AsyncSender<KeylessPoolRequest>,
         graceful_close_wait: Duration,
         rt: &Handle,
     ) -> KeylessConnectionPoolHandle {
@@ -186,6 +192,7 @@ where
             config,
             connector,
             req_receiver,
+            req_sender,
             graceful_close_wait,
             scale_handle,
         );
@@ -287,6 +294,7 @@ where
         let connector = self.connector.clone();
         let connection_id = self.connection_id;
         let req_receiver = self.req_receiver.clone();
+        let req_sender = self.req_sender.clone();
         let connection_close_sender = self.connection_close_sender.clone();
         let connection_quit_notifier = self.connection_quit_notifier.subscribe();
         let pool_stats = self.stats.clone();
@@ -298,7 +306,12 @@ where
 
         tokio::spawn(async move {
             match connector
-                .new_connection(req_receiver, connection_quit_notifier, pool_stats)
+                .new_connection(
+                    req_receiver,
+                    req_sender,
+                    connection_quit_notifier,
+                    pool_stats,
+                )
                 .await
             {
                 Ok(connection) => {
