@@ -14,8 +14,8 @@ pub mod async_job;
 #[cfg_attr(not(async_engine), path = "no_async_engine/async_pool.rs")]
 pub mod async_pool;
 
-#[cfg(all(async_engine, unix))]
-mod poll_fd;
+#[cfg(async_engine)]
+mod async_wait;
 #[cfg(async_engine)]
 mod retry;
 
@@ -29,8 +29,6 @@ pub use private_key::{
 };
 
 mod ssl;
-#[cfg(async_engine)]
-pub use ssl::SslAsyncModeExt;
 #[cfg(not(libressl))]
 pub use ssl::SslLazyAcceptor;
 pub use ssl::{

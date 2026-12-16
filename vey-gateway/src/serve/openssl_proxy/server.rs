@@ -90,7 +90,7 @@ impl OpensslProxyServer {
             return Ok(None);
         }
         let rt = vey_daemon::runtime::main_handle().context("main runtime handle is not set")?;
-        Ok(Some(vey_keyless_client::global::provider_on(&rt)?))
+        Ok(Some(vey_keyless_client::global::provider_on(rt)?))
     }
 
     pub(crate) fn prepare_initial(

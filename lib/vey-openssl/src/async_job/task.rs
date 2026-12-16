@@ -5,8 +5,6 @@
  */
 
 use std::cell::UnsafeCell;
-#[cfg(unix)]
-use std::os::fd::RawFd;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll, ready};
@@ -23,6 +21,7 @@ use tokio::time::Sleep;
 
 use super::AsyncWaitCtx;
 use crate::async_pool::AsyncWorkerHandle;
+use crate::async_wait::WaitSet;
 use crate::ffi;
 use crate::retry::RetryLater;
 
@@ -30,16 +29,6 @@ pub trait SyncOperation {
     type Output;
 
     fn run(&mut self) -> anyhow::Result<Self::Output>;
-}
-
-pub trait AsyncOperation: SyncOperation {
-    /// Unix engines that do not implement the async callback report wait fds.
-    #[cfg(unix)]
-    fn track_raw_fd(&mut self, fd: RawFd) -> io::Result<()>;
-    #[cfg(unix)]
-    fn untrack_raw_fd(&mut self, fd: RawFd);
-    #[cfg(unix)]
-    fn poll_ready_fds(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>>;
 }
 
 #[derive(Debug, Error)]
@@ -55,7 +44,7 @@ pub enum OpensslAsyncTaskError {
 }
 
 /// Result of polling an [`OpensslAsyncTask`].
-pub enum OpensslAsyncOutput<T: AsyncOperation> {
+pub enum OpensslAsyncOutput<T: SyncOperation> {
     /// Operation finished before the timeout (success or operation/openssl error).
     Finished(Result<T::Output, OpensslAsyncTaskError>),
     /// Timeout fired. Await [`cleanup`](Self::TimedOut::cleanup) to return any
@@ -66,14 +55,15 @@ pub enum OpensslAsyncOutput<T: AsyncOperation> {
     },
 }
 
-struct Action<T: AsyncOperation> {
+struct Action<T: SyncOperation> {
     operation: T,
     result: anyhow::Result<T::Output>,
 }
 
-struct TaskState<T: AsyncOperation> {
+struct TaskState<T: SyncOperation> {
     job: *mut ffi::ASYNC_JOB,
     wait_ctx: AsyncWaitCtx, // should be dropped before atomic_waker
+    waits: WaitSet,
     atomic_waker: Arc<AtomicWaker>,
     async_worker: Option<AsyncWorkerHandle>,
     action: Box<UnsafeCell<Action<T>>>,
@@ -93,7 +83,7 @@ struct TaskState<T: AsyncOperation> {
 /// runtime, [`TokioAsyncOperation::build_async_task`](crate::async_job::TokioAsyncOperation::build_async_task)
 /// automatically pins the `ASYNC_JOB` to a worker thread from the internal
 /// async-job pool.
-pub struct OpensslAsyncTask<T: AsyncOperation> {
+pub struct OpensslAsyncTask<T: SyncOperation> {
     state: Option<TaskState<T>>,
     sleep_future: Pin<Box<Sleep>>,
 }
@@ -103,7 +93,7 @@ pub struct OpensslAsyncTask<T: AsyncOperation> {
 /// On a current-thread runtime this must be polled on the same thread that
 /// started the job; with a multi-threaded runtime it carries the pinned worker
 /// handle and can be awaited from any runtime thread.
-pub struct OpensslAsyncCleanup<T: AsyncOperation> {
+pub struct OpensslAsyncCleanup<T: SyncOperation> {
     state: TaskState<T>,
 }
 
@@ -111,8 +101,8 @@ pub struct OpensslAsyncCleanup<T: AsyncOperation> {
 // caller keeps polling on the creating thread; on multi-threaded runtimes
 // `TaskState::async_worker` pins every `ASYNC_start_job` call to the same OS
 // worker thread.
-unsafe impl<T: AsyncOperation + Send> Send for OpensslAsyncTask<T> {}
-unsafe impl<T: AsyncOperation + Send> Send for OpensslAsyncCleanup<T> {}
+unsafe impl<T: SyncOperation + Send> Send for OpensslAsyncTask<T> {}
+unsafe impl<T: SyncOperation + Send> Send for OpensslAsyncCleanup<T> {}
 
 struct StartJobParams {
     job: *mut *mut ffi::ASYNC_JOB,
@@ -124,7 +114,7 @@ struct StartJobParams {
 // `T::Output: Send`) and the caller blocks in `worker.run` until finished.
 unsafe impl Send for StartJobParams {}
 
-impl<T: AsyncOperation> TaskState<T> {
+impl<T: SyncOperation> TaskState<T> {
     fn new(operation: T, async_worker: Option<AsyncWorkerHandle>) -> Result<Self, ErrorStack> {
         let atomic_waker = Arc::new(AtomicWaker::new());
         let wait_ctx = AsyncWaitCtx::new()?;
@@ -132,6 +122,7 @@ impl<T: AsyncOperation> TaskState<T> {
         Ok(TaskState {
             job: ptr::null_mut(),
             wait_ctx,
+            waits: WaitSet::new(),
             atomic_waker,
             async_worker,
             action: Box::new(UnsafeCell::new(Action {
@@ -205,24 +196,14 @@ impl<T: AsyncOperation> TaskState<T> {
                 }
                 ffi::ASYNC_PAUSE => match self.wait_ctx.get_callback_status() {
                     ffi::ASYNC_STATUS_UNSUPPORTED => {
-                        #[cfg(unix)]
-                        {
-                            let action = unsafe { self.action.as_mut_unchecked() };
-                            let (add, del) = self.wait_ctx.get_changed_fds()?;
-                            for fd in add {
-                                action.operation.track_raw_fd(fd)?;
-                            }
-                            for fd in del {
-                                action.operation.untrack_raw_fd(fd);
-                            }
-                            ready!(action.operation.poll_ready_fds(cx))?;
+                        let (add, del) = self.wait_ctx.get_changed_fds()?;
+                        for fd in add {
+                            self.waits.track(fd)?;
                         }
-                        #[cfg(not(unix))]
-                        {
-                            return Poll::Ready(Err(OpensslAsyncTaskError::Unexpected(
-                                "OpenSSL async fd wait is only supported on unix".to_string(),
-                            )));
+                        for fd in del {
+                            self.waits.untrack(fd);
                         }
+                        ready!(self.waits.poll_ready(cx))?;
                     }
                     ffi::ASYNC_STATUS_ERR => return Poll::Ready(Err(ErrorStack::get().into())),
                     ffi::ASYNC_STATUS_OK => return Poll::Pending,
@@ -263,7 +244,7 @@ impl<T: AsyncOperation> TaskState<T> {
     }
 }
 
-impl<T: AsyncOperation> OpensslAsyncTask<T> {
+impl<T: SyncOperation> OpensslAsyncTask<T> {
     pub(crate) fn new(
         operation: T,
         timeout: Duration,
@@ -304,7 +285,7 @@ impl<T: AsyncOperation> OpensslAsyncTask<T> {
     }
 }
 
-impl<T: AsyncOperation> Drop for OpensslAsyncTask<T> {
+impl<T: SyncOperation> Drop for OpensslAsyncTask<T> {
     fn drop(&mut self) {
         // Cancellation is not supported once a job is in flight. On timeout the
         // job is moved into [`OpensslAsyncCleanup`]; await that instead of dropping
@@ -320,7 +301,7 @@ impl<T: AsyncOperation> Drop for OpensslAsyncTask<T> {
     }
 }
 
-impl<T: AsyncOperation> Drop for OpensslAsyncCleanup<T> {
+impl<T: SyncOperation> Drop for OpensslAsyncCleanup<T> {
     fn drop(&mut self) {
         debug_assert!(
             self.state.job.is_null(),
@@ -329,7 +310,7 @@ impl<T: AsyncOperation> Drop for OpensslAsyncCleanup<T> {
     }
 }
 
-extern "C" fn start_job<T: AsyncOperation>(arg: *mut c_void) -> c_int {
+extern "C" fn start_job<T: SyncOperation>(arg: *mut c_void) -> c_int {
     let action_p = unsafe { arg.cast::<*mut Action<T>>().as_ref().unwrap() };
     let action = unsafe { action_p.as_mut().unwrap() };
     action.result = action.operation.run();
@@ -338,7 +319,7 @@ extern "C" fn start_job<T: AsyncOperation>(arg: *mut c_void) -> c_int {
 
 impl<T> Future for OpensslAsyncTask<T>
 where
-    T: AsyncOperation + Unpin,
+    T: SyncOperation + Unpin,
     T::Output: Unpin,
 {
     type Output = OpensslAsyncOutput<T>;
@@ -356,7 +337,7 @@ where
 
 impl<T> Future for OpensslAsyncCleanup<T>
 where
-    T: AsyncOperation + Unpin,
+    T: SyncOperation + Unpin,
 {
     type Output = Result<(), OpensslAsyncTaskError>;
 

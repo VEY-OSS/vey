@@ -32,6 +32,12 @@ pub type ASYNC_callback_fn = Option<unsafe extern "C" fn(arg: *mut c_void) -> c_
 pub type SSL_async_callback_fn =
     Option<unsafe extern "C" fn(s: *mut SSL, arg: *mut c_void) -> c_int>;
 
+/// `OSSL_ASYNC_FD`. Unix is a file descriptor. Windows is a Win32 `HANDLE`.
+#[cfg(unix)]
+pub type OsslAsyncFd = c_int;
+#[cfg(windows)]
+pub type OsslAsyncFd = windows_sys::Win32::Foundation::HANDLE;
+
 unsafe extern "C" {
     pub fn ASYNC_is_capable() -> c_int;
     pub fn ASYNC_init_thread(max_size: usize, init_size: usize) -> c_int;
@@ -56,13 +62,13 @@ unsafe extern "C" {
     pub fn ASYNC_WAIT_CTX_set_wait_fd(
         ctx: *mut ASYNC_WAIT_CTX,
         key: *const c_void,
-        fd: c_int,
+        fd: OsslAsyncFd,
         custom_data: *mut c_void,
         cleanup: Option<
             unsafe extern "C" fn(
                 arg1: *mut ASYNC_WAIT_CTX,
                 arg2: *const c_void,
-                arg3: c_int,
+                arg3: OsslAsyncFd,
                 arg4: *mut c_void,
             ),
         >,
@@ -70,19 +76,19 @@ unsafe extern "C" {
     pub fn ASYNC_WAIT_CTX_get_fd(
         ctx: *mut ASYNC_WAIT_CTX,
         key: *const c_void,
-        fd: *mut c_int,
+        fd: *mut OsslAsyncFd,
         custom_data: *mut *mut c_void,
     ) -> c_int;
     pub fn ASYNC_WAIT_CTX_get_all_fds(
         ctx: *mut ASYNC_WAIT_CTX,
-        fd: *mut c_int,
+        fd: *mut OsslAsyncFd,
         numfds: *mut usize,
     ) -> c_int;
     pub fn ASYNC_WAIT_CTX_get_changed_fds(
         ctx: *mut ASYNC_WAIT_CTX,
-        addfd: *mut c_int,
+        addfd: *mut OsslAsyncFd,
         numaddfds: *mut usize,
-        delfd: *mut c_int,
+        delfd: *mut OsslAsyncFd,
         numdelfds: *mut usize,
     ) -> c_int;
     pub fn ASYNC_WAIT_CTX_clear_fd(ctx: *mut ASYNC_WAIT_CTX, key: *const c_void) -> c_int;
@@ -101,12 +107,12 @@ unsafe extern "C" {
 
     pub fn SSL_waiting_for_async(s: *mut SSL) -> c_int;
     pub fn SSL_up_ref(s: *mut SSL) -> c_int;
-    pub fn SSL_get_all_async_fds(s: *mut SSL, fd: *mut c_int, numfds: *mut usize) -> c_int;
+    pub fn SSL_get_all_async_fds(s: *mut SSL, fd: *mut OsslAsyncFd, numfds: *mut usize) -> c_int;
     pub fn SSL_get_changed_async_fds(
         s: *mut SSL,
-        addfd: *mut c_int,
+        addfd: *mut OsslAsyncFd,
         numaddfds: *mut usize,
-        delfd: *mut c_int,
+        delfd: *mut OsslAsyncFd,
         numdelfds: *mut usize,
     ) -> c_int;
     pub fn SSL_CTX_set_async_callback(ctx: *mut SSL_CTX, callback: SSL_async_callback_fn) -> c_int;

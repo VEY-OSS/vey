@@ -8,38 +8,27 @@ use std::io;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
-#[cfg(unix)]
-use std::os::fd::RawFd;
-#[cfg(unix)]
-use std::ptr;
-
 use atomic_waker::AtomicWaker;
 use libc::{c_int, c_void};
 use openssl::error::ErrorStack;
 use openssl::foreign_types::{ForeignType, ForeignTypeRef};
 use openssl::ssl::{self, Ssl, SslMode, SslRef};
 use openssl_sys::SSL;
-#[cfg(unix)]
-use tokio::io::Interest;
-#[cfg(unix)]
-use tokio::io::unix::AsyncFd;
 
 use super::SslIoWrapper;
-use crate::ffi;
-#[cfg(unix)]
-use crate::poll_fd::poll_readable;
+use crate::async_wait::{WaitSet, read_changed_fds};
+use crate::ffi::{self, OsslAsyncFd};
 use crate::retry::RetryLater;
 
-pub trait SslAsyncModeExt {
+pub(crate) trait SslAsyncModeExt {
     fn is_async(&self) -> bool;
     fn waiting_for_async(&self) -> bool;
     /// Status from `SSL_get_async_status`. The C call returns 1 and writes the
     /// `ASYNC_STATUS_*` value through an out pointer; that return code is not the status.
     fn async_status(&self) -> Result<c_int, ErrorStack>;
     fn set_async_engine_waker(&self, waker: &Arc<AtomicWaker>) -> Result<(), ErrorStack>;
-    /// Unix engines that do not implement the async callback report wait fds.
-    #[cfg(unix)]
-    fn get_changed_fds(&self) -> Result<(Vec<RawFd>, Vec<RawFd>), ErrorStack>;
+    /// Engines that do not implement the async callback report wait descriptors.
+    fn get_changed_fds(&self) -> Result<(Vec<OsslAsyncFd>, Vec<OsslAsyncFd>), ErrorStack>;
 }
 
 impl SslAsyncModeExt for SslRef {
@@ -76,45 +65,16 @@ impl SslAsyncModeExt for SslRef {
         (r == 1).ok_or_else(ErrorStack::get)
     }
 
-    #[cfg(unix)]
-    fn get_changed_fds(&self) -> Result<(Vec<RawFd>, Vec<RawFd>), ErrorStack> {
-        let mut add_fd_count = 0usize;
-        let mut del_fd_count = 0usize;
-        let r = unsafe {
-            ffi::SSL_get_changed_async_fds(
-                self.as_ptr(),
-                ptr::null_mut(),
-                &mut add_fd_count,
-                ptr::null_mut(),
-                &mut del_fd_count,
-            )
-        };
-        if r != 1 {
-            return Err(ErrorStack::get());
-        }
-
-        let mut add_fds: Vec<c_int> = vec![0; add_fd_count];
-        let mut del_fds: Vec<c_int> = vec![0; del_fd_count];
-        let r = unsafe {
-            ffi::SSL_get_changed_async_fds(
-                self.as_ptr(),
-                add_fds.as_mut_ptr(),
-                &mut add_fd_count,
-                del_fds.as_mut_ptr(),
-                &mut del_fd_count,
-            )
-        };
-        if r != 1 {
-            return Err(ErrorStack::get());
-        }
-
-        Ok((add_fds.into_iter().collect(), del_fds.into_iter().collect()))
+    fn get_changed_fds(&self) -> Result<(Vec<OsslAsyncFd>, Vec<OsslAsyncFd>), ErrorStack> {
+        let ssl = self.as_ptr();
+        read_changed_fds(|add, add_count, del, del_count| unsafe {
+            ffi::SSL_get_changed_async_fds(ssl, add, add_count, del, del_count)
+        })
     }
 }
 
 pub(crate) struct AsyncEnginePoller {
-    #[cfg(unix)]
-    tracked_fds: Vec<AsyncFd<RawFd>>,
+    waits: WaitSet,
     atomic_waker: Arc<AtomicWaker>,
     poll_pending: bool,
     retry: RetryLater,
@@ -130,8 +90,7 @@ impl AsyncEnginePoller {
         ssl.set_async_engine_waker(&atomic_waker)?;
 
         Ok(Some(AsyncEnginePoller {
-            #[cfg(unix)]
-            tracked_fds: Vec::with_capacity(1),
+            waits: WaitSet::new(),
             atomic_waker,
             poll_pending: false,
             retry: RetryLater::default(),
@@ -146,21 +105,16 @@ impl AsyncEnginePoller {
         self.atomic_waker.register(cx.waker());
     }
 
-    #[cfg(unix)]
-    fn poll_ready_by_fds(&mut self, ssl: &SslRef, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+    fn poll_ready_by_waits(&mut self, ssl: &SslRef, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         let (add, del) = ssl.get_changed_fds().map_err(io::Error::other)?;
         for fd in add {
-            // SAFETY: OpenSSL just reported `fd` via SSL_get_changed_async_fds.
-            // It stays open until the matching delete drops this `AsyncFd`, and
-            // `RawFd::as_raw_fd` returns that same value.
-            let async_fd = unsafe { AsyncFd::register_with_interest(fd, Interest::READABLE) }?;
-            self.tracked_fds.push(async_fd);
+            self.waits.track(fd)?;
         }
         for fd in del {
-            self.tracked_fds.retain(|v| fd.ne(v.get_ref()));
+            self.waits.untrack(fd);
         }
 
-        match poll_readable(&mut self.tracked_fds, cx) {
+        match self.waits.poll_ready(cx) {
             Poll::Ready(result) => return Poll::Ready(result),
             Poll::Pending => {}
         }
@@ -185,12 +139,7 @@ impl AsyncEnginePoller {
             Err(e) => return Poll::Ready(Err(io::Error::other(e))),
         };
         match status {
-            #[cfg(unix)]
-            ffi::ASYNC_STATUS_UNSUPPORTED => self.poll_ready_by_fds(ssl, cx),
-            #[cfg(not(unix))]
-            ffi::ASYNC_STATUS_UNSUPPORTED => Poll::Ready(Err(io::Error::other(
-                "OpenSSL async fd wait is only supported on unix",
-            ))),
+            ffi::ASYNC_STATUS_UNSUPPORTED => self.poll_ready_by_waits(ssl, cx),
             ffi::ASYNC_STATUS_ERR => Poll::Ready(Err(io::Error::other(ErrorStack::get()))),
             ffi::ASYNC_STATUS_OK => {
                 // submitted, wait for the callback

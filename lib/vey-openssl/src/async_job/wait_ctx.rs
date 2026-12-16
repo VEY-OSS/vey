@@ -4,10 +4,6 @@
  * SPDX-FileCopyrightText: 2026 VEY-OSS Developers.
  */
 
-#[cfg(unix)]
-use std::os::fd::RawFd;
-#[cfg(unix)]
-use std::ptr;
 use std::sync::Arc;
 
 use atomic_waker::AtomicWaker;
@@ -15,7 +11,9 @@ use libc::{c_int, c_void};
 use openssl::error::ErrorStack;
 use openssl::foreign_types::foreign_type;
 
+use crate::async_wait::read_changed_fds;
 use crate::ffi;
+use crate::ffi::OsslAsyncFd;
 
 foreign_type! {
     type CType = ffi::ASYNC_WAIT_CTX;
@@ -35,59 +33,16 @@ impl AsyncWaitCtx {
         }
     }
 
-    #[cfg(unix)]
-    pub fn get_all_fds(&self) -> Result<Vec<RawFd>, ErrorStack> {
-        let mut fd_count = 0usize;
-        let r = unsafe { ffi::ASYNC_WAIT_CTX_get_all_fds(self.0, ptr::null_mut(), &mut fd_count) };
-        if r != 1 {
-            return Err(ErrorStack::get());
-        }
-
-        let mut fds: Vec<c_int> = vec![0; fd_count];
-        let r = unsafe { ffi::ASYNC_WAIT_CTX_get_all_fds(self.0, fds.as_mut_ptr(), &mut fd_count) };
-        if r != 1 {
-            return Err(ErrorStack::get());
-        }
-
-        Ok(fds.into_iter().collect())
+    pub(crate) fn get_changed_fds(
+        &self,
+    ) -> Result<(Vec<OsslAsyncFd>, Vec<OsslAsyncFd>), ErrorStack> {
+        let ctx = self.0;
+        read_changed_fds(|add, add_count, del, del_count| unsafe {
+            ffi::ASYNC_WAIT_CTX_get_changed_fds(ctx, add, add_count, del, del_count)
+        })
     }
 
-    #[cfg(unix)]
-    pub fn get_changed_fds(&self) -> Result<(Vec<RawFd>, Vec<RawFd>), ErrorStack> {
-        let mut add_fd_count = 0usize;
-        let mut del_fd_count = 0usize;
-        let r = unsafe {
-            ffi::ASYNC_WAIT_CTX_get_changed_fds(
-                self.0,
-                ptr::null_mut(),
-                &mut add_fd_count,
-                ptr::null_mut(),
-                &mut del_fd_count,
-            )
-        };
-        if r != 1 {
-            return Err(ErrorStack::get());
-        }
-
-        let mut add_fds: Vec<c_int> = vec![0; add_fd_count];
-        let mut del_fds: Vec<c_int> = vec![0; del_fd_count];
-        let r = unsafe {
-            ffi::ASYNC_WAIT_CTX_get_changed_fds(
-                self.0,
-                add_fds.as_mut_ptr(),
-                &mut add_fd_count,
-                del_fds.as_mut_ptr(),
-                &mut del_fd_count,
-            )
-        };
-        if r != 1 {
-            return Err(ErrorStack::get());
-        }
-
-        Ok((add_fds.into_iter().collect(), del_fds.into_iter().collect()))
-    }
-
-    pub fn set_callback(&self, waker: &Arc<AtomicWaker>) -> Result<(), ErrorStack> {
+    pub(crate) fn set_callback(&self, waker: &Arc<AtomicWaker>) -> Result<(), ErrorStack> {
         let r = unsafe {
             ffi::ASYNC_WAIT_CTX_set_callback(
                 self.0,
@@ -98,7 +53,7 @@ impl AsyncWaitCtx {
         (r == 1).ok_or_else(ErrorStack::get)
     }
 
-    pub fn get_callback_status(&self) -> c_int {
+    pub(crate) fn get_callback_status(&self) -> c_int {
         unsafe { ffi::ASYNC_WAIT_CTX_get_status(self.0) }
     }
 }

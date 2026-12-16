@@ -3499,6 +3499,7 @@ dependencies = [
  "tokio",
  "variant-ssl",
  "variant-ssl-sys",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

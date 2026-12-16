@@ -18,12 +18,11 @@ thread_local! {
 }
 
 mod wait_ctx;
-pub use wait_ctx::AsyncWaitCtx;
+pub(crate) use wait_ctx::AsyncWaitCtx;
 
 mod task;
 pub use task::{
-    AsyncOperation, OpensslAsyncCleanup, OpensslAsyncOutput, OpensslAsyncTask,
-    OpensslAsyncTaskError, SyncOperation,
+    OpensslAsyncCleanup, OpensslAsyncOutput, OpensslAsyncTask, OpensslAsyncTaskError, SyncOperation,
 };
 
 mod tokio_op;

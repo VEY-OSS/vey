@@ -16,6 +16,6 @@ pub(crate) fn keyless_provider(
         return Ok(None);
     }
     let rt = vey_daemon::runtime::main_handle().context("main runtime handle is not set")?;
-    let provider = vey_keyless_client::global::provider_on(&rt)?;
+    let provider = vey_keyless_client::global::provider_on(rt)?;
     Ok(Some(provider))
 }

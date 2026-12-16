@@ -17,9 +17,7 @@ use wrapper::SslIoWrapper;
 #[cfg(async_engine)]
 mod async_mode;
 #[cfg(async_engine)]
-pub use async_mode::SslAsyncModeExt;
-#[cfg(async_engine)]
-use async_mode::{AsyncEnginePoller, NullIo};
+use async_mode::{AsyncEnginePoller, NullIo, SslAsyncModeExt};
 
 mod stream;
 pub use stream::SslStream;
