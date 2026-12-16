@@ -23,9 +23,7 @@ fn main() {
         println!("cargo:rustc-cfg=tongsuo");
     } else if env::var("DEP_OPENSSL_BORINGSSL").is_ok() {
         println!("cargo:rustc-cfg=boringssl");
-    } else if env::var("DEP_OPENSSL_AWSLC_FIPS").is_ok() {
-        println!("cargo:rustc-cfg=awslc");
-    } else if env::var("DEP_OPENSSL_AWSLC").is_ok() {
+    } else if env::var("DEP_OPENSSL_AWSLC_FIPS").is_ok() || env::var("DEP_OPENSSL_AWSLC").is_ok() {
         println!("cargo:rustc-cfg=awslc");
     } else {
         println!("cargo:rustc-cfg=openssl");
