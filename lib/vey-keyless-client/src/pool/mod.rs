@@ -215,7 +215,12 @@ where
         };
 
         loop {
+            // `interval` completes its first tick immediately. Prefer an in-flight
+            // NewConnection so that tick does not open a second socket for the
+            // same queued request.
             tokio::select! {
+                biased;
+
                 r = cmd_receiver.recv() => {
                     let Some(cmd) = r else {
                         let _ = self.connection_quit_notifier.send(());
