@@ -148,8 +148,8 @@ where
         self.server_verify_result = Some(ups_tls_stream.ssl().verify_result());
 
         // set certificate and private key
-        cert_pair
-            .add_to_ssl(&mut clt_ssl)
+        self.tls_interception
+            .install_tls_cert(&mut clt_ssl, cert_pair)
             .map_err(TlsInterceptionError::InternalOpensslServerError)?;
         // set alpn
         if let Some(alpn_protocol) = ups_tls_stream.ssl().selected_alpn_protocol() {

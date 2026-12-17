@@ -71,7 +71,7 @@ impl TlsProxyServer {
         version: usize,
     ) -> anyhow::Result<Self> {
         let group = crate::site::get_or_insert_default(&config.site_group);
-        let keyless = crate::serve::keyless_provider(config.use_keyless)?;
+        let keyless = crate::keyless::keyless_provider(config.use_keyless)?;
         let hosts = group.sites_by_host().try_build_arc_filtered(|site| {
             TlsProxyHost::try_build(
                 Arc::clone(site),
@@ -255,7 +255,7 @@ impl ServerInternal for TlsProxyServer {
 
     fn _update_site_group_in_place(&self) -> anyhow::Result<()> {
         let group = crate::site::get_or_insert_default(&self.config.site_group);
-        let keyless = crate::serve::keyless_provider(self.config.use_keyless)?;
+        let keyless = crate::keyless::keyless_provider(self.config.use_keyless)?;
         let hosts = group.sites_by_host().try_build_arc_filtered(|site| {
             TlsProxyHost::try_build(
                 Arc::clone(site),

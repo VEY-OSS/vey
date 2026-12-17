@@ -16,7 +16,7 @@ use openssl::ex_data::Index;
 use openssl::foreign_types::ForeignType;
 use openssl::pkey::{Id, MlDsaParam as OpensslMlDsaParam, PKey, Private, Public};
 use openssl::rand::rand_bytes;
-use openssl::ssl::{SslContext, SslContextBuilder, SslMode};
+use openssl::ssl::{SslContext, SslContextBuilder, SslMode, SslRef};
 use openssl::x509::X509Ref;
 use openssl_sys::{
     EVP_DigestFinal_ex, EVP_DigestInit_ex, EVP_DigestUpdate, EVP_MD, EVP_MD_CTX,
@@ -30,7 +30,7 @@ use openssl_sys::{
 use super::slot::with_current_slot;
 use super::{
     DecryptRequest, ExternalKeyProvider, ExternalPrivateKey, MlDsaParam, PrivateKeyOperation,
-    RsaDecryptPadding, SignHash, SignRequest, SslContextPrivateKeyExt,
+    RsaDecryptPadding, SignHash, SignRequest, SslContextPrivateKeyExt, SslPrivateKeyExt,
 };
 
 const PROVIDER_NAME: &CStr = c"vey-extkey";
@@ -356,6 +356,99 @@ fn read_ec_group(pubkey: &PKey<Public>) -> Option<CString> {
     }
 }
 
+fn provider_from_ssl(ssl: &SslRef) -> anyhow::Result<Arc<dyn ExternalKeyProvider>> {
+    let idx = ctx_ex_index()?;
+    match ssl.ssl_context().ex_data(idx) {
+        Some(provider) => Ok(Arc::clone(provider)),
+        None => Err(anyhow::anyhow!("external private key provider is not set")),
+    }
+}
+
+fn import_external_pkey(
+    provider: Arc<dyn ExternalKeyProvider>,
+    leaf_cert: &X509Ref,
+    private_key: Option<PKey<Private>>,
+) -> anyhow::Result<PKey<Private>> {
+    let key = ExternalPrivateKey::new(leaf_cert.to_owned(), private_key)?;
+    ensure_provider_loaded()?;
+    let pubkey = leaf_cert.public_key()?;
+    let Some(kind) = detect_key_kind(&pubkey) else {
+        return Err(ErrorStack::get().into());
+    };
+    let bits = pubkey.bits() as c_int;
+    let max_size = pubkey.size() as c_int;
+    let security_bits = unsafe { EVP_PKEY_get_security_bits(pubkey.as_ptr()) };
+    let ec_group = if kind == KeyKind::Ec {
+        read_ec_group(&pubkey)
+    } else {
+        None
+    };
+
+    let data = Arc::new(ExternalKeyData {
+        kind,
+        provider,
+        key,
+        pubkey,
+        bits,
+        security_bits,
+        max_size,
+        ec_group,
+    });
+
+    let token = insert_import_token(data);
+    let mut token_bytes = token.to_ne_bytes();
+
+    let pkey_ptr = unsafe {
+        let ctx = EVP_PKEY_CTX_new_from_name(
+            ptr::null_mut(),
+            kind.alg_name().as_ptr(),
+            PROP_QUERY.as_ptr(),
+        );
+        if ctx.is_null() {
+            take_import_token(token);
+            return Err(ErrorStack::get().into());
+        }
+        if EVP_PKEY_fromdata_init(ctx) <= 0 {
+            EVP_PKEY_CTX_free(ctx);
+            take_import_token(token);
+            return Err(ErrorStack::get().into());
+        }
+        let mut params = [
+            OSSL_PARAM {
+                key: HANDLE_PARAM_KEY.as_ptr(),
+                data_type: OSSL_PARAM_OCTET_STRING,
+                data: token_bytes.as_mut_ptr().cast::<c_void>(),
+                data_size: token_bytes.len(),
+                return_size: 0,
+            },
+            OSSL_PARAM_construct_end(),
+        ];
+        let mut pkey: *mut EVP_PKEY = ptr::null_mut();
+        let rc = EVP_PKEY_fromdata(ctx, &mut pkey, EVP_PKEY_KEYPAIR, params.as_mut_ptr());
+        EVP_PKEY_CTX_free(ctx);
+        if rc <= 0 || pkey.is_null() {
+            take_import_token(token);
+            return Err(ErrorStack::get().into());
+        }
+        pkey
+    };
+
+    Ok(unsafe { PKey::from_ptr(pkey_ptr) })
+}
+
+fn install_external_pkey(
+    ssl: &mut SslRef,
+    leaf_cert: &X509Ref,
+    private_key: Option<PKey<Private>>,
+    install: impl FnOnce(&mut SslRef, &X509Ref, &PKey<Private>) -> Result<(), ErrorStack>,
+) -> anyhow::Result<()> {
+    let provider = provider_from_ssl(ssl)?;
+    let pkey = import_external_pkey(provider, leaf_cert, private_key)?;
+    ssl.set_mode(SslMode::ASYNC);
+    install(ssl, leaf_cert, &pkey)?;
+    Ok(())
+}
+
 impl SslContextPrivateKeyExt for SslContextBuilder {
     fn set_external_key_provider(
         &mut self,
@@ -373,8 +466,6 @@ impl SslContextPrivateKeyExt for SslContextBuilder {
         leaf_cert: &X509Ref,
         private_key: Option<PKey<Private>>,
     ) -> anyhow::Result<()> {
-        let key = ExternalPrivateKey::new(leaf_cert.to_owned(), private_key)?;
-        ensure_provider_loaded()?;
         let idx = ctx_ex_index()?;
         let provider = {
             let Some(p) = self.ex_data_mut(idx) else {
@@ -382,74 +473,23 @@ impl SslContextPrivateKeyExt for SslContextBuilder {
             };
             Arc::clone(p)
         };
-
-        let leaf_cert = key.certificate();
-        let pubkey = leaf_cert.public_key()?;
-        let Some(kind) = detect_key_kind(&pubkey) else {
-            return Err(ErrorStack::get().into());
-        };
-        let bits = pubkey.bits() as c_int;
-        let max_size = pubkey.size() as c_int;
-        let security_bits = unsafe { EVP_PKEY_get_security_bits(pubkey.as_ptr()) };
-        let ec_group = if kind == KeyKind::Ec {
-            read_ec_group(&pubkey)
-        } else {
-            None
-        };
-
-        let data = Arc::new(ExternalKeyData {
-            kind,
-            provider,
-            key: key.clone(),
-            pubkey,
-            bits,
-            security_bits,
-            max_size,
-            ec_group,
-        });
-
-        let token = insert_import_token(data);
-        let mut token_bytes = token.to_ne_bytes();
-
-        let pkey_ptr = unsafe {
-            let ctx = EVP_PKEY_CTX_new_from_name(
-                ptr::null_mut(),
-                kind.alg_name().as_ptr(),
-                PROP_QUERY.as_ptr(),
-            );
-            if ctx.is_null() {
-                take_import_token(token);
-                return Err(ErrorStack::get().into());
-            }
-            if EVP_PKEY_fromdata_init(ctx) <= 0 {
-                EVP_PKEY_CTX_free(ctx);
-                take_import_token(token);
-                return Err(ErrorStack::get().into());
-            }
-            let mut params = [
-                OSSL_PARAM {
-                    key: HANDLE_PARAM_KEY.as_ptr(),
-                    data_type: OSSL_PARAM_OCTET_STRING,
-                    data: token_bytes.as_mut_ptr().cast::<c_void>(),
-                    data_size: token_bytes.len(),
-                    return_size: 0,
-                },
-                OSSL_PARAM_construct_end(),
-            ];
-            let mut pkey: *mut EVP_PKEY = ptr::null_mut();
-            let rc = EVP_PKEY_fromdata(ctx, &mut pkey, EVP_PKEY_KEYPAIR, params.as_mut_ptr());
-            EVP_PKEY_CTX_free(ctx);
-            if rc <= 0 || pkey.is_null() {
-                take_import_token(token);
-                return Err(ErrorStack::get().into());
-            }
-            pkey
-        };
-
-        let pkey: PKey<Private> = unsafe { PKey::from_ptr(pkey_ptr) };
+        let pkey = import_external_pkey(provider, leaf_cert, private_key)?;
         self.set_certificate(leaf_cert)?;
         self.set_private_key(&pkey)?;
         Ok(())
+    }
+}
+
+impl SslPrivateKeyExt for SslRef {
+    fn set_certificate_with_external_key(
+        &mut self,
+        leaf_cert: &X509Ref,
+        private_key: Option<PKey<Private>>,
+    ) -> anyhow::Result<()> {
+        install_external_pkey(self, leaf_cert, private_key, |ssl, cert, pkey| {
+            ssl.set_certificate(cert)?;
+            ssl.set_private_key(pkey)
+        })
     }
 }
 

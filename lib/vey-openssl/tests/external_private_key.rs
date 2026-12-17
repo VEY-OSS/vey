@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -33,7 +33,7 @@ use tokio::sync::oneshot;
 use vey_openssl::{
     DecryptRequest, ExternalKeyProvider, ExternalPrivateKey, PrivateKeyId, PrivateKeyOperation,
     RsaDecryptPadding, SignHash, SignRequest, SslAcceptor, SslConnector as VeySslConnector,
-    SslContextPrivateKeyExt,
+    SslContextPrivateKeyExt, SslPrivateKeyExt,
 };
 
 struct ChannelOp {
@@ -108,6 +108,7 @@ struct MockKeylessProvider {
     sign_calls: AtomicUsize,
     decrypt_calls: AtomicUsize,
     used_key_ids: Mutex<Vec<PrivateKeyId>>,
+    saw_local_key: AtomicBool,
 }
 
 impl MockKeylessProvider {
@@ -118,7 +119,12 @@ impl MockKeylessProvider {
             sign_calls: AtomicUsize::new(0),
             decrypt_calls: AtomicUsize::new(0),
             used_key_ids: Mutex::new(Vec::new()),
+            saw_local_key: AtomicBool::new(false),
         })
+    }
+
+    fn saw_local_key(&self) -> bool {
+        self.saw_local_key.load(Ordering::SeqCst)
     }
 
     fn sign_calls(&self) -> usize {
@@ -224,6 +230,9 @@ impl ExternalKeyProvider for MockKeylessProvider {
         let key_id = key.ski();
         self.sign_calls.fetch_add(1, Ordering::SeqCst);
         self.used_key_ids.lock().unwrap().push(key_id.clone());
+        if key.private_key().is_some() {
+            self.saw_local_key.store(true, Ordering::SeqCst);
+        }
 
         match self.mode {
             ProviderMode::HangForever => return Ok(Box::new(PendingForeverOp)),
@@ -346,9 +355,18 @@ async fn run_handshake(
     server_ctx: &openssl::ssl::SslContext,
     client_cfg: impl FnOnce(&mut openssl::ssl::SslConnectorBuilder),
 ) -> io::Result<()> {
+    run_handshake_with_ssl(server_ctx, |_| {}, client_cfg).await
+}
+
+async fn run_handshake_with_ssl(
+    server_ctx: &openssl::ssl::SslContext,
+    prepare: impl FnOnce(&mut Ssl),
+    client_cfg: impl FnOnce(&mut openssl::ssl::SslConnectorBuilder),
+) -> io::Result<()> {
     let (client_io, server_io) = tokio::io::duplex(64 * 1024);
 
-    let server_ssl = Ssl::new(server_ctx).unwrap();
+    let mut server_ssl = Ssl::new(server_ctx).unwrap();
+    prepare(&mut server_ssl);
     let server_acceptor = SslAcceptor::new(server_ssl, server_io, Duration::from_secs(5)).unwrap();
 
     let mut connector_builder = SslConnector::builder(SslMethod::tls_client()).unwrap();
@@ -411,6 +429,37 @@ async fn rsa_tls13_async_sign() {
     .unwrap();
 
     assert_eq!(provider.sign_calls(), 1);
+    assert_eq!(provider.used_key_ids(), vec![key_id]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn per_ssl_leaf_keeps_local_key_and_signs_remotely() {
+    let (cert, pkey, key_id) = gen_ecdsa_cert();
+    let provider = MockKeylessProvider::new(
+        vec![(key_id.clone(), pkey.clone())],
+        ProviderMode::AsyncDelay(Duration::from_millis(15)),
+    );
+
+    let mut builder = OpensslAcceptor::mozilla_intermediate_v6(SslMethod::tls_server()).unwrap();
+    builder.set_external_key_provider(provider.clone()).unwrap();
+    let ctx = builder.build().into_context();
+
+    run_handshake_with_ssl(
+        &ctx,
+        |ssl| {
+            ssl.set_certificate_with_external_key(&cert, Some(pkey))
+                .unwrap();
+        },
+        |c| {
+            c.set_min_proto_version(Some(SslVersion::TLS1_3)).unwrap();
+            c.set_max_proto_version(Some(SslVersion::TLS1_3)).unwrap();
+        },
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(provider.sign_calls(), 1);
+    assert!(provider.saw_local_key());
     assert_eq!(provider.used_key_ids(), vec![key_id]);
 }
 

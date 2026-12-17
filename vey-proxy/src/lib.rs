@@ -18,5 +18,6 @@ pub mod stat;
 
 mod build;
 mod inspect;
+mod keyless;
 mod log;
 mod module;

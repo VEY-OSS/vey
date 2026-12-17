@@ -94,6 +94,26 @@ interception.
 
 **default**: set with default value
 
+.. _conf_auditor_use_keyless:
+
+use_keyless
+-----------
+
+**optional**, **type**: bool
+
+Offload TLS interception leaf private-key operations to the process-wide
+:ref:`keyless <configuration_keyless>` client.
+
+The certificate generator still returns the leaf private key. That key is
+kept on the interception handshake and used when the remote operation fails.
+TLCP interception continues to use the issued local private key.
+
+The switch requires the top-level ``keyless`` section.
+
+**default**: false
+
+.. versionadded:: 1.15.4
+
 tls_stream_dump
 ---------------
 

@@ -174,7 +174,7 @@ pub trait ExternalKeyProvider: Send + Sync + 'static {
 }
 
 /// Extension methods on `SslContextBuilder` to attach an external private-key
-/// provider and bind certificates without local private-key material.
+/// provider and bind certificates to it.
 pub trait SslContextPrivateKeyExt {
     fn set_external_key_provider(
         &mut self,
@@ -201,6 +201,31 @@ impl SslContextPrivateKeyExt for SslContextBuilder {
         ))
     }
 
+    fn set_certificate_with_external_key(
+        &mut self,
+        _leaf_cert: &X509Ref,
+        _private_key: Option<PKey<Private>>,
+    ) -> anyhow::Result<()> {
+        Err(anyhow::anyhow!(
+            "external private key is not supported by this OpenSSL backend"
+        ))
+    }
+}
+
+/// Install a leaf on an `Ssl` whose context already has an external key provider.
+///
+/// `private_key`, when set, stays on the SSL as the local fallback and must
+/// match the certificate. Handshake private-key operations go to the provider.
+pub trait SslPrivateKeyExt {
+    fn set_certificate_with_external_key(
+        &mut self,
+        leaf_cert: &X509Ref,
+        private_key: Option<PKey<Private>>,
+    ) -> anyhow::Result<()>;
+}
+
+#[cfg(not(any(async_engine, boringssl, awslc)))]
+impl SslPrivateKeyExt for openssl::ssl::SslRef {
     fn set_certificate_with_external_key(
         &mut self,
         _leaf_cert: &X509Ref,

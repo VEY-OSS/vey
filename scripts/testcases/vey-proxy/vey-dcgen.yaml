@@ -15,3 +15,9 @@ stat:
 issuer:
   ca_certificate: rootCA.pem
   ca_private_key: rootCA-key.pem
+
+site:
+  - id: mitm
+    tls_server:
+      certificate: httpbin.local.pem
+      private_key: httpbin.local-key.pem

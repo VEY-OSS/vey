@@ -30,6 +30,7 @@ v0.4.1:
  - BUG FIX: UDP receive ancillary data is aligned so control messages can be parsed
  - BUG FIX: worker `openssl_async_job_max_size` limits how many OpenSSL async jobs that worker can run
  - Feature: OpenSSL and Tongsuo can use a hardware crypto engine
+ - Feature: openssl_proxy can use a process-wide keyless client
  - Breaking: the default control socket directory is `/run/vey-gateway` for root on Linux and `/var/run/vey-gateway` for root on other Unix systems; another Linux user uses an absolute `XDG_RUNTIME_DIR` or `/run/user/<uid>/vey-gateway`
  - Compatibility: a reuseport listener does not join eBPF maps pinned by a previous release
  - Compatibility: a weighted `rendezvous` set follows the highest score, so a lighter node can be chosen

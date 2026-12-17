@@ -13,14 +13,14 @@ use openssl::ex_data::Index;
 use openssl::foreign_types::ForeignTypeRef;
 use openssl::hash::{self, MessageDigest};
 use openssl::pkey::{PKey, Private};
-use openssl::ssl::{SslContext, SslContextBuilder, SslContextRef};
+use openssl::ssl::{Ssl, SslContext, SslContextBuilder, SslContextRef, SslRef};
 use openssl::x509::X509Ref;
 use openssl_sys::{SSL, SSL_CTX, SSL_get_SSL_CTX, SSL_get_certificate};
 
 use super::slot::with_current_slot;
 use super::{
     DecryptRequest, ExternalKeyProvider, ExternalPrivateKey, MlDsaParam, RsaDecryptPadding,
-    SignHash, SignRequest, SslContextPrivateKeyExt,
+    SignHash, SignRequest, SslContextPrivateKeyExt, SslPrivateKeyExt,
 };
 
 const SSL_PRIVATE_KEY_SUCCESS: c_int = 0;
@@ -91,8 +91,23 @@ struct CtxPrivateKeyData {
     keys: Vec<ExternalPrivateKey>,
 }
 
+fn ssl_key_index() -> Result<Index<Ssl, ExternalPrivateKey>, ErrorStack> {
+    static INDEX: OnceLock<Index<Ssl, ExternalPrivateKey>> = OnceLock::new();
+    if let Some(&idx) = INDEX.get() {
+        return Ok(idx);
+    }
+    let idx = Ssl::new_ex_index()?;
+    Ok(*INDEX.get_or_init(|| idx))
+}
+
 impl CtxPrivateKeyData {
     fn resolve_key(&self, ssl: *mut SSL) -> Option<ExternalPrivateKey> {
+        if let Ok(idx) = ssl_key_index() {
+            let key = unsafe { SslRef::from_ptr(ssl).ex_data(idx).cloned() };
+            if let Some(key) = key {
+                return Some(key);
+            }
+        }
         let cert_ptr = unsafe { SSL_get_certificate(ssl) };
         if !cert_ptr.is_null()
             && let Some(key) = self
@@ -162,6 +177,29 @@ impl SslContextPrivateKeyExt for SslContextBuilder {
         unsafe {
             SSL_CTX_set_private_key_method(self.as_ptr(), &PRIVATE_KEY_METHOD);
         }
+        Ok(())
+    }
+}
+
+impl SslPrivateKeyExt for SslRef {
+    fn set_certificate_with_external_key(
+        &mut self,
+        leaf_cert: &X509Ref,
+        private_key: Option<PKey<Private>>,
+    ) -> anyhow::Result<()> {
+        let idx = ctx_ex_index()?;
+        if self
+            .ssl_context()
+            .ex_data::<CtxPrivateKeyData>(idx)
+            .is_none()
+        {
+            return Err(anyhow::anyhow!("external private key provider is not set"));
+        }
+        let key = ExternalPrivateKey::new(leaf_cert.to_owned(), private_key)?;
+        let ssl_idx = ssl_key_index()?;
+        self.set_certificate(key.certificate())
+            .map_err(|e| anyhow::anyhow!("failed to set certificate: {e}"))?;
+        self.set_ex_data(ssl_idx, key);
         Ok(())
     }
 }

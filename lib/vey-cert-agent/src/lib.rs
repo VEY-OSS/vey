@@ -132,57 +132,56 @@ pub struct FakeCertPair {
 }
 
 impl FakeCertPair {
-    pub fn add_to_ssl(self, ssl: &mut SslRef) -> anyhow::Result<()> {
+    /// Install the leaf through `install_leaf`, then append the rest of the chain.
+    ///
+    /// The closure receives the leaf and the private key that was issued with it.
+    pub fn install_leaf<F>(self, ssl: &mut SslRef, install_leaf: F) -> anyhow::Result<()>
+    where
+        F: FnOnce(&mut SslRef, &X509, PKey<Private>) -> anyhow::Result<()>,
+    {
         let FakeCertPair { certs, key } = self;
         let mut certs_iter = certs.into_iter();
         let Some(leaf_cert) = certs_iter.next() else {
             return Err(anyhow!("no certificate found"));
         };
-        ssl.set_certificate(&leaf_cert)
-            .map_err(|e| anyhow!("failed to set certificate: {e}"))?;
+        install_leaf(ssl, &leaf_cert, key)?;
         for cert in certs_iter {
             ssl.add_chain_cert(cert)
                 .map_err(|e| anyhow!("failed to add chain cert: {e}"))?;
         }
-        ssl.set_private_key(&key)
-            .map_err(|e| anyhow!("failed to set private key: {e}"))?;
         Ok(())
+    }
+
+    pub fn add_to_ssl(self, ssl: &mut SslRef) -> anyhow::Result<()> {
+        self.install_leaf(ssl, |ssl, leaf, key| {
+            ssl.set_certificate(leaf)
+                .map_err(|e| anyhow!("failed to set certificate: {e}"))?;
+            ssl.set_private_key(&key)
+                .map_err(|e| anyhow!("failed to set private key: {e}"))?;
+            Ok(())
+        })
     }
 
     #[cfg(feature = "tongsuo")]
     pub fn add_enc_to_tlcp(self, ssl: &mut SslRef) -> anyhow::Result<()> {
-        let FakeCertPair { certs, key } = self;
-        let mut certs_iter = certs.into_iter();
-        let Some(leaf_cert) = certs_iter.next() else {
-            return Err(anyhow!("no certificate found"));
-        };
-        ssl.set_enc_certificate(&leaf_cert)
-            .map_err(|e| anyhow!("failed to set enc certificate: {e}"))?;
-        for cert in certs_iter {
-            ssl.add_chain_cert(cert)
-                .map_err(|e| anyhow!("failed to add chain cert: {e}"))?;
-        }
-        ssl.set_enc_private_key(&key)
-            .map_err(|e| anyhow!("failed to set enc private key: {e}"))?;
-        Ok(())
+        self.install_leaf(ssl, |ssl, leaf, key| {
+            ssl.set_enc_certificate(leaf)
+                .map_err(|e| anyhow!("failed to set enc certificate: {e}"))?;
+            ssl.set_enc_private_key(&key)
+                .map_err(|e| anyhow!("failed to set enc private key: {e}"))?;
+            Ok(())
+        })
     }
 
     #[cfg(feature = "tongsuo")]
     pub fn add_sign_to_tlcp(self, ssl: &mut SslRef) -> anyhow::Result<()> {
-        let FakeCertPair { certs, key } = self;
-        let mut certs_iter = certs.into_iter();
-        let Some(leaf_cert) = certs_iter.next() else {
-            return Err(anyhow!("no certificate found"));
-        };
-        ssl.set_sign_certificate(&leaf_cert)
-            .map_err(|e| anyhow!("failed to set sign certificate: {e}"))?;
-        for cert in certs_iter {
-            ssl.add_chain_cert(cert)
-                .map_err(|e| anyhow!("failed to add chain cert: {e}"))?;
-        }
-        ssl.set_sign_private_key(&key)
-            .map_err(|e| anyhow!("failed to set sign private key: {e}"))?;
-        Ok(())
+        self.install_leaf(ssl, |ssl, leaf, key| {
+            ssl.set_sign_certificate(leaf)
+                .map_err(|e| anyhow!("failed to set sign certificate: {e}"))?;
+            ssl.set_sign_private_key(&key)
+                .map_err(|e| anyhow!("failed to set sign private key: {e}"))?;
+            Ok(())
+        })
     }
 }
 

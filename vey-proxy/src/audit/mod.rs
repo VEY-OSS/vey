@@ -148,10 +148,11 @@ impl Auditor {
                 .tls_interception_client
                 .build()
                 .context("failed to build tls client config")?;
+            let keyless = crate::keyless::keyless_provider(self.config.use_keyless)?;
             let server_config = self
                 .config
                 .tls_interception_server
-                .build_with_ticketer(self.tls_rolling_ticketer.as_ref())
+                .build_with_keyless(self.tls_rolling_ticketer.as_ref(), keyless)
                 .context("failed to build tls server config")?;
             let ctx = TlsInterceptionContext::new(
                 cert_agent,
@@ -159,6 +160,7 @@ impl Auditor {
                 server_config,
                 self.config.tls_stream_dump,
                 self.config.tls_use_async_job,
+                self.config.use_keyless,
             )?;
             handle.set_tls_interception(ctx);
         }

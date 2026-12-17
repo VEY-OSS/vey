@@ -40,6 +40,7 @@ pub(crate) struct AuditorConfig {
     pub(crate) tls_interception_client: OpensslInterceptionClientConfigBuilder,
     pub(crate) tls_interception_server: OpensslInterceptionServerConfigBuilder,
     pub(crate) tls_use_async_job: bool,
+    pub(crate) use_keyless: bool,
     pub(crate) tls_stream_dump: Option<StreamDumpConfig>,
     pub(crate) log_uri_max_chars: usize,
     pub(crate) server_id: Option<HttpServerId>,
@@ -80,6 +81,7 @@ impl AuditorConfig {
             tls_interception_client: Default::default(),
             tls_interception_server: Default::default(),
             tls_use_async_job: false,
+            use_keyless: false,
             tls_stream_dump: None,
             log_uri_max_chars: 1024,
             server_id: None,
@@ -178,6 +180,10 @@ impl AuditorConfig {
             }
             "tls_use_async_job" => {
                 self.tls_use_async_job = vey_yaml::value::as_bool(v)?;
+                Ok(())
+            }
+            "use_keyless" => {
+                self.use_keyless = vey_yaml::value::as_bool(v)?;
                 Ok(())
             }
             "tls_stream_dump" => {
@@ -307,5 +313,16 @@ mod tests {
         let mut cfg = AuditorConfig::new(None);
         cfg.parse(map).unwrap();
         assert!(cfg.no_proxy_status);
+    }
+
+    #[test]
+    fn parse_use_keyless() {
+        let docs = Yaml::load_from_str("name: audit1\nuse_keyless: true\n").unwrap();
+        let Yaml::Mapping(map) = &docs[0] else {
+            panic!("expected map");
+        };
+        let mut cfg = AuditorConfig::new(None);
+        cfg.parse(map).unwrap();
+        assert!(cfg.use_keyless);
     }
 }

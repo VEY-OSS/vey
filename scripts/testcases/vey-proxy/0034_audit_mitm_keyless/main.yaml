@@ -1,0 +1,64 @@
+---
+
+log: journal
+
+stat:
+  target:
+    udp: 127.0.0.1:8125
+
+keyless: 127.0.0.1:2407
+
+resolver:
+  - name: default
+    type: c-ares
+
+escaper:
+  - name: default
+    type: direct_fixed
+    resolver: default
+    egress_net_filter:
+      default: allow
+      allow: 127.0.0.0/8
+
+auditor:
+  - name: default
+    protocol_inspection: { }
+    tls_cert_generator: { }
+    use_keyless: true
+    tls_interception_client:
+      ca-certificate: ../rootCA.pem
+
+site_group:
+  - name: origin
+    static_sites:
+      - id: httpbin
+        exact_match: httpbin.local
+        upstream: 127.0.0.1:80
+  - name: mitm
+    static_sites:
+      - id: mitm
+        exact_match: httpbin.local
+        upstream: 127.0.0.1:9443
+        tls_inner_protocol: tls
+        tls_server:
+          cert_pairs:
+            certificate: ../httpbin.local.pem
+            private-key: ../httpbin.local-key.pem
+
+server:
+  - name: origin
+    type: http_expose
+    listen: 127.0.0.1:9443
+    escaper: default
+    enable_tls_server: true
+    global_tls_server:
+      cert_pairs:
+        certificate: ../httpbin.local.pem
+        private-key: ../httpbin.local-key.pem
+    site_group: origin
+  - name: mitm
+    type: tls_proxy
+    listen: 127.0.0.1:15443
+    escaper: default
+    auditor: default
+    site_group: mitm

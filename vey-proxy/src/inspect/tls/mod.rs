@@ -8,17 +8,19 @@ use std::sync::Arc;
 
 use anyhow::anyhow;
 use bytes::BytesMut;
+use openssl::ssl::SslRef;
 use openssl::x509::X509VerifyResult;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::runtime::Handle;
 
-use vey_cert_agent::CertAgentHandle;
+use vey_cert_agent::{CertAgentHandle, FakeCertPair};
 use vey_codec::tls::{
     ClientHello, ExtensionType, HandshakeCoalescer, RawVersion, Record, RecordHeader,
     RecordParseError,
 };
 use vey_dpi::{Protocol, ProtocolInspector};
 use vey_io_ext::{AsyncStream, FlexBufReader, OnceBufReader};
+use vey_openssl::SslPrivateKeyExt;
 use vey_slog_types::{LtUpstreamAddr, LtUuid, LtX509VerifyResult};
 use vey_types::net::{
     AlpnProtocol, OpensslInterceptionClientConfig, OpensslInterceptionServerConfig, TlsAlpn,
@@ -88,6 +90,7 @@ pub(crate) struct TlsInterceptionContext {
     pub(super) client_config: Arc<OpensslInterceptionClientConfig>,
     pub(super) server_config: Arc<OpensslInterceptionServerConfig>,
     pub(super) tls_use_async_job: bool,
+    use_keyless: bool,
     stream_dumper: Arc<Vec<StreamDumper>>,
 }
 
@@ -98,6 +101,7 @@ impl TlsInterceptionContext {
         server_config: OpensslInterceptionServerConfig,
         dump_config: Option<StreamDumpConfig>,
         tls_use_async_job: bool,
+        use_keyless: bool,
     ) -> anyhow::Result<Self> {
         let mut stream_dumper = Vec::new();
         if let Some(dump) = dump_config {
@@ -127,8 +131,23 @@ impl TlsInterceptionContext {
             client_config: Arc::new(client_config),
             server_config: Arc::new(server_config),
             tls_use_async_job,
+            use_keyless,
             stream_dumper: Arc::new(stream_dumper),
         })
+    }
+
+    pub(super) fn install_tls_cert(
+        &self,
+        ssl: &mut SslRef,
+        pair: FakeCertPair,
+    ) -> anyhow::Result<()> {
+        if self.use_keyless {
+            pair.install_leaf(ssl, |ssl, leaf, key| {
+                ssl.set_certificate_with_external_key(leaf, Some(key))
+            })
+        } else {
+            pair.add_to_ssl(ssl)
+        }
     }
 
     pub(super) fn get_stream_dumper(&self, worker_id: Option<usize>) -> Option<&StreamDumper> {

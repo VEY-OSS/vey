@@ -13,6 +13,8 @@ use openssl::ex_data::Index;
 use openssl::ssl::SslOptions;
 use openssl::ssl::{AlpnError, Ssl, SslAcceptor, SslAcceptorBuilder, SslContext, SslRef};
 
+use vey_openssl::{ExternalKeyProvider, SslContextPrivateKeyExt};
+
 use super::{DEFAULT_ACCEPT_TIMEOUT, MINIMAL_ACCEPT_TIMEOUT, OpensslTicketKey};
 use crate::net::RollingTicketer;
 
@@ -70,26 +72,41 @@ impl OpensslInterceptionServerConfigBuilder {
         &self,
         ticketer: Option<&Arc<RollingTicketer<OpensslTicketKey>>>,
     ) -> anyhow::Result<OpensslInterceptionServerConfig> {
+        self.build_with_keyless(ticketer, None)
+    }
+
+    pub fn build_with_keyless(
+        &self,
+        ticketer: Option<&Arc<RollingTicketer<OpensslTicketKey>>>,
+        external_key_provider: Option<Arc<dyn ExternalKeyProvider>>,
+    ) -> anyhow::Result<OpensslInterceptionServerConfig> {
         let alpn_name_index: Index<Ssl, Vec<u8>> =
             Ssl::new_ex_index().map_err(|e| anyhow!("failed to create ex index: {e}"))?;
         let ticket_key_index: Index<SslContext, Arc<RollingTicketer<OpensslTicketKey>>> =
             SslContext::new_ex_index().map_err(|e| anyhow!("failed to create ex index: {e}"))?;
 
         macro_rules! build_ssl_context {
-            ($method:expr) => {{
+            ($method:expr, $keyless:expr) => {{
                 let mut builder = $method()?;
                 set_alpn_select_callback(&mut builder, alpn_name_index);
                 if let Some(ticketer) = ticketer {
                     builder.set_ex_data(ticket_key_index, ticketer.clone());
                     super::set_ticket_key_callback(&mut builder, ticket_key_index)?;
                 }
+                if $keyless
+                    && let Some(provider) = external_key_provider.as_ref()
+                {
+                    builder
+                        .set_external_key_provider(Arc::clone(provider))
+                        .map_err(|e| anyhow!("failed to set external key provider: {e}"))?;
+                }
                 builder.build().into_context()
             }};
         }
 
-        let ssl_context = build_ssl_context!(build_tls_context);
+        let ssl_context = build_ssl_context!(build_tls_context, true);
         #[cfg(tongsuo)]
-        let tlcp_context = build_ssl_context!(build_tlcp_context);
+        let tlcp_context = build_ssl_context!(build_tlcp_context, false);
 
         Ok(OpensslInterceptionServerConfig {
             alpn_name_index,

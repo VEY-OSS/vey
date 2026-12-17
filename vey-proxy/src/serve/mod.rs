@@ -22,9 +22,6 @@ use vey_types::metrics::NodeName;
 
 use crate::config::server::AnyServerConfig;
 
-mod keyless;
-pub(crate) use keyless::keyless_provider;
-
 mod registry;
 use registry::ServerRegistry;
 pub(crate) use registry::{get_names, get_or_insert_default};

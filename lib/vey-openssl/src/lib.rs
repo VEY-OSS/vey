@@ -26,6 +26,7 @@ pub mod private_key;
 pub use private_key::{
     DecryptRequest, ExternalKeyProvider, ExternalPrivateKey, MlDsaParam, PrivateKeyId,
     PrivateKeyOperation, RsaDecryptPadding, SignHash, SignRequest, SslContextPrivateKeyExt,
+    SslPrivateKeyExt,
 };
 
 mod ssl;

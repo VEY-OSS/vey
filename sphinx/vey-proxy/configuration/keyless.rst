@@ -32,3 +32,7 @@ A map accepts:
 OpenSSL servers opt in with their own ``use_keyless`` boolean. A certificate
 that sets ``external_private_key`` requires that switch, and the switch
 requires this section. Site certificates on that server use the same client.
+
+An :ref:`auditor <conf_auditor_use_keyless>` uses the same switch for TLS
+interception. The forged leaf private key is still issued and kept as the
+local fallback. TLCP interception keeps the issued local key.

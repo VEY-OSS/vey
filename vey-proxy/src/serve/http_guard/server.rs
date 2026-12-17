@@ -83,7 +83,7 @@ impl HttpGuardServer {
         tls_rolling_ticketer: Option<Arc<RollingTicketer<OpensslTicketKey>>>,
         version: usize,
     ) -> anyhow::Result<Self> {
-        let keyless = crate::serve::keyless_provider(config.use_keyless)?;
+        let keyless = crate::keyless::keyless_provider(config.use_keyless)?;
         let group = crate::site::get_or_insert_default(&config.site_group);
         let http_hosts = group.sites_by_host().try_build_arc(|site| {
             HttpGuardHost::try_build(
@@ -554,7 +554,7 @@ impl ServerInternal for HttpGuardServer {
 
     fn _update_site_group_in_place(&self) -> anyhow::Result<()> {
         let group = crate::site::get_or_insert_default(&self.config.site_group);
-        let keyless = crate::serve::keyless_provider(self.config.use_keyless)?;
+        let keyless = crate::keyless::keyless_provider(self.config.use_keyless)?;
         let http_hosts = group.sites_by_host().try_build_arc(|site| {
             HttpGuardHost::try_build(
                 Arc::clone(site),

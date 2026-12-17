@@ -78,7 +78,7 @@ impl HttpExposeServer {
         tls_rolling_ticketer: Option<Arc<RollingTicketer<OpensslTicketKey>>>,
         version: usize,
     ) -> anyhow::Result<Self> {
-        let keyless = crate::serve::keyless_provider(config.use_keyless)?;
+        let keyless = crate::keyless::keyless_provider(config.use_keyless)?;
         let group = crate::site::get_or_insert_default(&config.site_group);
         let hosts = group.sites_by_host().try_build_arc(|site| {
             HttpExposeHost::try_build(
@@ -417,7 +417,7 @@ impl ServerInternal for HttpExposeServer {
 
     fn _update_site_group_in_place(&self) -> anyhow::Result<()> {
         let group = crate::site::get_or_insert_default(&self.config.site_group);
-        let keyless = crate::serve::keyless_provider(self.config.use_keyless)?;
+        let keyless = crate::keyless::keyless_provider(self.config.use_keyless)?;
         let hosts = group.sites_by_host().try_build_arc(|site| {
             HttpExposeHost::try_build(
                 Arc::clone(site),
