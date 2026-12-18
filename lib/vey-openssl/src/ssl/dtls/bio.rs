@@ -12,6 +12,7 @@
 
 use std::io;
 use std::mem::ManuallyDrop;
+#[cfg(dtls_batch)]
 use std::net::SocketAddr;
 use std::os::raw::{c_char, c_int, c_long, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -29,7 +30,9 @@ use openssl_sys::{
     BIO_set_retry_write, SSL_set_bio,
 };
 
-use super::udp::{BatchIo, DTLS_BIO_MAX_MSGS, InSlot, OutSlot};
+#[cfg(dtls_batch)]
+use super::udp::DTLS_BIO_MAX_MSGS;
+use super::udp::{BatchIo, InSlot, OutSlot};
 
 const BIO_TYPE_SOURCE_SINK: c_int = 0x0400;
 const BIO_TYPE_DESCRIPTOR: c_int = 0x0100;

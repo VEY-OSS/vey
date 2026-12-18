@@ -21,6 +21,7 @@ use vey_io_sys::udp::{RecvMsgHdr, SendMsgHdr};
 use super::DtlsBatchStats;
 
 /// OpenSSL caps one `BIO_sendmmsg` / `BIO_recvmmsg` translation at this size.
+#[cfg(dtls_batch)]
 pub(crate) const DTLS_BIO_MAX_MSGS: usize = 64;
 
 const DEFAULT_MTU: u32 = 1200;

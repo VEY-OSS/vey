@@ -14,6 +14,7 @@ use std::time::Duration;
 use openssl::error::ErrorStack;
 use openssl::foreign_types::ForeignType;
 use openssl::ssl::{ErrorCode, Ssl, SslRef};
+#[cfg(not(any(boringssl, awslc)))]
 use openssl_sys::SSL_ctrl;
 use tokio::net::UdpSocket;
 use tokio::time::Sleep;
@@ -21,7 +22,9 @@ use tokio::time::Sleep;
 use super::DtlsBatchStats;
 use super::bio::DtlsBio;
 
+#[cfg(not(any(boringssl, awslc)))]
 const DTLS_CTRL_GET_TIMEOUT: c_int = 73;
+#[cfg(not(any(boringssl, awslc)))]
 const DTLS_CTRL_HANDLE_TIMEOUT: c_int = 74;
 const HANDSHAKE_STEPS: usize = 64;
 
@@ -310,11 +313,28 @@ fn ssl_read(ssl: *mut openssl_sys::SSL, buf: &mut [u8]) -> Result<usize, ErrorCo
     if buf.is_empty() {
         return Ok(0);
     }
-    let mut read = 0usize;
-    let ret =
-        unsafe { openssl_sys::SSL_read_ex(ssl, buf.as_mut_ptr().cast(), buf.len(), &mut read) };
+    // BoringSSL never grew `SSL_read_ex`. AWS-LC and OpenSSL have it.
+    #[cfg(boringssl)]
+    let ret = {
+        let len = c_int::try_from(buf.len()).unwrap_or(c_int::MAX);
+        unsafe { openssl_sys::SSL_read(ssl, buf.as_mut_ptr().cast(), len) }
+    };
+    #[cfg(not(boringssl))]
+    let (ret, read) = {
+        let mut read = 0usize;
+        let ret =
+            unsafe { openssl_sys::SSL_read_ex(ssl, buf.as_mut_ptr().cast(), buf.len(), &mut read) };
+        (ret, read)
+    };
     if ret > 0 {
-        Ok(read)
+        #[cfg(boringssl)]
+        {
+            Ok(ret as usize)
+        }
+        #[cfg(not(boringssl))]
+        {
+            Ok(read)
+        }
     } else {
         Err(ErrorCode::from_raw(unsafe {
             openssl_sys::SSL_get_error(ssl, ret)
@@ -323,11 +343,27 @@ fn ssl_read(ssl: *mut openssl_sys::SSL, buf: &mut [u8]) -> Result<usize, ErrorCo
 }
 
 fn ssl_write(ssl: *mut openssl_sys::SSL, buf: &[u8]) -> Result<usize, ErrorCode> {
-    let mut written = 0usize;
-    let ret =
-        unsafe { openssl_sys::SSL_write_ex(ssl, buf.as_ptr().cast(), buf.len(), &mut written) };
+    #[cfg(boringssl)]
+    let ret = {
+        let len = c_int::try_from(buf.len()).unwrap_or(c_int::MAX);
+        unsafe { openssl_sys::SSL_write(ssl, buf.as_ptr().cast(), len) }
+    };
+    #[cfg(not(boringssl))]
+    let (ret, written) = {
+        let mut written = 0usize;
+        let ret =
+            unsafe { openssl_sys::SSL_write_ex(ssl, buf.as_ptr().cast(), buf.len(), &mut written) };
+        (ret, written)
+    };
     if ret > 0 {
-        Ok(written)
+        #[cfg(boringssl)]
+        {
+            Ok(ret as usize)
+        }
+        #[cfg(not(boringssl))]
+        {
+            Ok(written)
+        }
     } else {
         Err(ErrorCode::from_raw(unsafe {
             openssl_sys::SSL_get_error(ssl, ret)
@@ -340,14 +376,12 @@ fn dtls_remaining(ssl: *mut openssl_sys::SSL) -> Option<Duration> {
         tv_sec: 0,
         tv_usec: 0,
     };
-    let rc = unsafe {
-        SSL_ctrl(
-            ssl,
-            DTLS_CTRL_GET_TIMEOUT,
-            0,
-            (&mut tv as *mut libc::timeval).cast(),
-        )
-    };
+    // BoringSSL and AWS-LC export the timeout helpers directly. `SSL_ctrl`
+    // is not in those libraries.
+    #[cfg(any(boringssl, awslc))]
+    let rc = unsafe { openssl_sys::DTLSv1_get_timeout(ssl, ptr::from_mut(&mut tv).cast()) };
+    #[cfg(not(any(boringssl, awslc)))]
+    let rc = unsafe { SSL_ctrl(ssl, DTLS_CTRL_GET_TIMEOUT, 0, ptr::from_mut(&mut tv).cast()) };
     if rc != 1 {
         return None;
     }
@@ -355,6 +389,9 @@ fn dtls_remaining(ssl: *mut openssl_sys::SSL) -> Option<Duration> {
 }
 
 fn dtls_handle_timeout(ssl: *mut openssl_sys::SSL) -> io::Result<bool> {
+    #[cfg(any(boringssl, awslc))]
+    let rc = unsafe { openssl_sys::DTLSv1_handle_timeout(ssl) };
+    #[cfg(not(any(boringssl, awslc)))]
     let rc = unsafe { SSL_ctrl(ssl, DTLS_CTRL_HANDLE_TIMEOUT, 0, ptr::null_mut()) };
     if rc < 0 {
         Err(io::Error::other(ErrorStack::get()))
