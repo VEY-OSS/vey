@@ -184,12 +184,7 @@ where
 
         match hosts.get_matched(req.upstream.host()) {
             Some(host) => {
-                let site_ctx = SiteContext::new(
-                    Arc::clone(host.site()),
-                    Arc::clone(host.egress()),
-                    self.ctx.server_config.name(),
-                    self.ctx.server_stats.share_extra_tags(),
-                );
+                let site_ctx = host.site_context();
                 self.note_site_conn(host.site());
                 self.run(req, site_ctx).await
             }

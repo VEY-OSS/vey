@@ -278,12 +278,7 @@ where
             return LoopAction::Break;
         };
 
-        let mut site_ctx = SiteContext::new(
-            Arc::clone(host.site()),
-            Arc::clone(host.egress()),
-            self.ctx.server_config.name(),
-            self.ctx.server_stats.share_extra_tags(),
-        );
+        let mut site_ctx = host.site_context();
         self.note_site_conn(host.site());
         self.mark_tenant_conn(&mut site_ctx);
         self.attach_site_io(&site_ctx, &req);

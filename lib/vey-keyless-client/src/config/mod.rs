@@ -17,6 +17,9 @@ use vey_types::net::{
 
 use crate::client::KeylessClient;
 
+#[cfg(feature = "json")]
+mod json;
+
 #[cfg(feature = "yaml")]
 mod yaml;
 

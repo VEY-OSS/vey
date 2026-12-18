@@ -24,10 +24,7 @@ use super::super::{CommonTaskContext, TlsRelayTask};
 use crate::audit::AuditContext;
 use crate::config::server::ServerConfig;
 use crate::serve::tls_proxy::TlsProxyHost;
-use crate::serve::{
-    ServerStats, ServerTaskError, ServerTaskForbiddenError, ServerTaskNotes, ServerTaskResult,
-};
-use crate::site::SiteContext;
+use crate::serve::{ServerTaskError, ServerTaskForbiddenError, ServerTaskNotes, ServerTaskResult};
 
 const TLS_MAX_CLIENT_HELLO_SIZE: u32 = 1 << 16;
 
@@ -91,12 +88,7 @@ impl TlsAcceptTask {
             ));
         };
 
-        let site_ctx = SiteContext::new(
-            Arc::clone(host.site()),
-            Arc::clone(host.egress()),
-            self.ctx.server_config.name(),
-            self.ctx.server_stats.share_extra_tags(),
-        );
+        let site_ctx = host.site_context();
         if let Some(tenant) = site_ctx.tenant_ctx() {
             if tenant.is_expired() {
                 return Err(ServerTaskError::ForbiddenByRule(

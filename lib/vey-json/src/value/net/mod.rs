@@ -11,6 +11,9 @@ pub use base::{
     as_congestion_algorithm, as_domain, as_egress_area, as_host, as_ipaddr, as_upstream_addr,
 };
 
+mod pool;
+pub use pool::{as_connection_pool_config, update_connection_pool_config};
+
 mod ports;
 pub use ports::{as_port_range, as_ports};
 

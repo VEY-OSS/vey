@@ -93,9 +93,7 @@ impl OpensslInterceptionServerConfigBuilder {
                     builder.set_ex_data(ticket_key_index, ticketer.clone());
                     super::set_ticket_key_callback(&mut builder, ticket_key_index)?;
                 }
-                if $keyless
-                    && let Some(provider) = external_key_provider.as_ref()
-                {
+                if $keyless && let Some(provider) = external_key_provider.as_ref() {
                     builder
                         .set_external_key_provider(Arc::clone(provider))
                         .map_err(|e| anyhow!("failed to set external key provider: {e}"))?;

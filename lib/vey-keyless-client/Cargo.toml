@@ -14,12 +14,14 @@ log.workspace = true
 openssl.workspace = true
 rustc-hash.workspace = true
 saphyr = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 vey-io-ext = { workspace = true, features = ["openssl"] }
 vey-keyless-protocol.workspace = true
 vey-openssl.workspace = true
 vey-socket.workspace = true
+vey-json = { workspace = true, optional = true }
 vey-types = { workspace = true, features = ["openssl"] }
 vey-yaml = { workspace = true, optional = true, features = ["openssl"] }
 
@@ -29,4 +31,5 @@ vey-tls-cert.workspace = true
 
 [features]
 default = []
+json = ["dep:serde_json", "dep:vey-json", "vey-json/openssl"]
 yaml = ["dep:vey-yaml", "dep:saphyr"]

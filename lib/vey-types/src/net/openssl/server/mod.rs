@@ -138,6 +138,10 @@ impl OpensslServerConfigBuilder {
         self.cert_pairs.iter().any(|p| p.use_external_key())
     }
 
+    pub fn cert_pairs(&self) -> &[OpensslCertificatePair] {
+        &self.cert_pairs
+    }
+
     fn apply_external_key_provider(
         &self,
         ssl_builder: &mut SslAcceptorBuilder,

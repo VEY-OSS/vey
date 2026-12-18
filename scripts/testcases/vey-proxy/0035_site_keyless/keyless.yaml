@@ -1,0 +1,15 @@
+log: journal
+
+stat:
+  target:
+    udp: 127.0.0.1:8125
+  prefix: vey-keyless
+
+server:
+  - name: default
+    listen: 127.0.0.1:2407
+
+store:
+  - name: local
+    type: local
+    dir: keys

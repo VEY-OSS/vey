@@ -13,6 +13,7 @@ use anyhow::anyhow;
 use arcstr::ArcStr;
 use jiff::Timestamp;
 
+use vey_keyless_client::KeylessClientConfig;
 use vey_types::acl::{
     AclExactPortRule, AclNetworkRuleBuilder, AclProxyRequestRule, AclUserAgentRule,
 };
@@ -83,6 +84,7 @@ pub(crate) struct UserConfig {
     pub(crate) socks_use_udp_associate: bool,
     pub(crate) egress_path_selection: Option<EgressPathSelection>,
     pub(crate) explicit_sites: BTreeMap<NodeName, Arc<UserSiteConfig>>,
+    pub(crate) keyless: Option<KeylessClientConfig>,
 }
 
 impl Default for UserConfig {
@@ -124,6 +126,7 @@ impl Default for UserConfig {
             socks_use_udp_associate: false,
             egress_path_selection: None,
             explicit_sites: BTreeMap::new(),
+            keyless: None,
         }
     }
 }

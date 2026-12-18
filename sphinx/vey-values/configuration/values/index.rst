@@ -32,6 +32,7 @@ shown next to that value as well.
    db
    dpi
    tls
+   keyless
    quic
    rate_limit
    resolve

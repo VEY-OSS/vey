@@ -22,7 +22,7 @@ use vey_types::net::{
 
 use super::upstream::{SiteUpstream, UpstreamPeerHealthStatus, UpstreamPeerStatus};
 use super::{SiteHttp1Pool, SiteHttp2Pool, SiteStats};
-use crate::auth::{UserForbiddenStats, UserGroup, UserRequestStats};
+use crate::auth::{User, UserForbiddenStats, UserGroup, UserRequestStats, UserType};
 use crate::config::escaper::PeerHealthCheckConfig;
 use crate::config::site::SiteConfig;
 use crate::module::tcp_connect::TcpConnectError;
@@ -198,6 +198,10 @@ impl Site {
         self.tenant_user_group.load_full()
     }
 
+    pub(crate) fn tenant_owner(&self) -> Option<(Arc<User>, UserType)> {
+        self.tenant_user_group()?.tenant_user(self.owner())
+    }
+
     pub(crate) fn select_upstream(&self, client_ip: IpAddr) -> anyhow::Result<UpstreamAddr> {
         self.upstream.select(client_ip)
     }
@@ -272,6 +276,10 @@ impl Site {
 
     pub(crate) fn tls_server_builder(&self) -> Option<&OpensslServerConfigBuilder> {
         self.config.tls_server_builder.as_ref()
+    }
+
+    pub(crate) fn use_tenant_keyless(&self) -> bool {
+        self.config.use_tenant_keyless
     }
 
     pub(crate) fn tls_client(&self) -> Option<&OpensslClientConfig> {

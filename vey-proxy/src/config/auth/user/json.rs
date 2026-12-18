@@ -9,6 +9,7 @@ use anyhow::{Context, anyhow};
 use log::warn;
 use serde_json::{Map, Value};
 
+use vey_keyless_client::KeylessClientConfig;
 use vey_types::metrics::NodeName;
 
 use super::{PasswordToken, UserConfig, UserSiteConfig};
@@ -231,6 +232,12 @@ impl UserConfig {
             "socks_use_udp_associate" => {
                 self.socks_use_udp_associate = vey_json::value::as_bool(v)
                     .context(format!("invalid bool value for key {k}"))?;
+                Ok(())
+            }
+            "keyless" => {
+                let config = KeylessClientConfig::parse_json(v)
+                    .context(format!("invalid keyless client config value for key {k}"))?;
+                self.keyless = Some(config);
                 Ok(())
             }
             "explicit_sites" => {

@@ -15,9 +15,11 @@ use arcstr::ArcStr;
 use foldhash::HashMap;
 use jiff::Timestamp;
 use log::warn;
+use once_cell::sync::OnceCell;
 use tokio::time::Instant;
 
 use vey_io_ext::{GlobalDatagramLimiter, GlobalLimitGroup, GlobalStreamLimiter};
+use vey_keyless_client::KeylessExternalKeyProvider;
 use vey_types::acl::{AclAction, AclNetworkRule};
 use vey_types::acl_set::AclDstHostRuleSet;
 use vey_types::auth::{FactsMatchValue, UserAuthError};
@@ -56,6 +58,7 @@ pub(crate) struct User {
     upstream_io_stats: Arc<Mutex<HashMap<NodeName, Arc<UserUpstreamTrafficStats>>>>,
     req_alive_sem: GaugeSemaphore,
     explicit_sites: UserSites,
+    keyless_provider: OnceCell<Arc<KeylessExternalKeyProvider>>,
 }
 
 impl User {
@@ -67,6 +70,23 @@ impl User {
     #[inline]
     pub(crate) fn config(&self) -> &UserConfig {
         &self.config
+    }
+
+    pub(crate) fn keyless_provider(
+        &self,
+    ) -> anyhow::Result<Option<Arc<KeylessExternalKeyProvider>>> {
+        let Some(config) = &self.config.keyless else {
+            return Ok(None);
+        };
+        let provider = self
+            .keyless_provider
+            .get_or_try_init(|| -> anyhow::Result<_> {
+                let rt =
+                    vey_daemon::runtime::main_handle().context("main runtime handle is not set")?;
+                let client = config.build_client_on(rt)?;
+                Ok(Arc::new(KeylessExternalKeyProvider::new(client)))
+            })?;
+        Ok(Some(Arc::clone(provider)))
     }
 
     #[inline]
@@ -191,6 +211,7 @@ impl User {
             upstream_io_stats: Arc::new(Mutex::new(HashMap::default())),
             req_alive_sem: GaugeSemaphore::new(config.request_alive_max),
             explicit_sites,
+            keyless_provider: OnceCell::new(),
         };
         user.update_ingress_net_filter();
         user.update_dst_host_filter();
@@ -327,6 +348,13 @@ impl User {
             .new_for_reload(config.explicit_sites.values(), &self.name, &self.group)
             .context("failed to build sites config")?;
 
+        let keyless_provider = OnceCell::new();
+        if self.config.keyless == config.keyless
+            && let Some(provider) = self.keyless_provider.get()
+        {
+            let _ = keyless_provider.set(Arc::clone(provider));
+        }
+
         let mut user = User {
             name: self.name.clone(),
             config: Arc::clone(config),
@@ -350,6 +378,7 @@ impl User {
             upstream_io_stats: Arc::clone(&self.upstream_io_stats),
             req_alive_sem: self.req_alive_sem.new_updated(config.request_alive_max),
             explicit_sites,
+            keyless_provider,
         };
         if self
             .config

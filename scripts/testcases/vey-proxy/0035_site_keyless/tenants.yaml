@@ -1,0 +1,4 @@
+name: tenants
+static_users:
+  - name: t1
+    keyless: 127.0.0.1:2407

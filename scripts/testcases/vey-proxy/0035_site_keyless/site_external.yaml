@@ -1,0 +1,10 @@
+name: external
+static_sites:
+  - id: httpbin
+    exact_match: httpbin.local
+    upstream: 127.0.0.1:80
+    tls_inner_protocol: http
+    tls_server:
+      cert_pairs:
+        certificate: ../httpbin.local.pem
+        external_private_key: true

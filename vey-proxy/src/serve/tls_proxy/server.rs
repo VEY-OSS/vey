@@ -43,7 +43,6 @@ use crate::serve::{
     ArcServer, ArcServerInternal, ArcServerStats, Server, ServerInternal, ServerQuitPolicy,
     ServerRegistry, ServerStats, ServerTaskNotes, WrapArcServer,
 };
-use crate::site::SiteContext;
 
 pub(crate) struct TlsProxyServer {
     config: Arc<TlsProxyServerConfig>,
@@ -70,13 +69,16 @@ impl TlsProxyServer {
         tls_rolling_ticketer: Option<Arc<RollingTicketer<OpensslTicketKey>>>,
         version: usize,
     ) -> anyhow::Result<Self> {
+        server_stats.set_extra_tags(config.extra_metrics_tags.clone());
+
         let group = crate::site::get_or_insert_default(&config.site_group);
-        let keyless = crate::keyless::keyless_provider(config.use_keyless)?;
         let hosts = group.sites_by_host().try_build_arc_filtered(|site| {
             TlsProxyHost::try_build(
                 Arc::clone(site),
                 tls_rolling_ticketer.clone(),
-                keyless.clone(),
+                config.use_keyless,
+                config.name(),
+                server_stats.share_extra_tags(),
             )
         })?;
 
@@ -89,8 +91,6 @@ impl TlsProxyServer {
 
         let task_logger = config.get_task_logger();
         let idle_wheel = IdleWheel::spawn(config.task_idle_check_interval);
-
-        server_stats.set_extra_tags(config.extra_metrics_tags.clone());
 
         let escaper = Arc::new(crate::escape::get_or_insert_default(config.escaper()));
         let audit_handle = config.get_audit_handle()?;
@@ -200,12 +200,7 @@ impl TlsProxyServer {
             self.server_stats.forbidden.add_dest_denied();
             return;
         };
-        let site_ctx = SiteContext::new(
-            Arc::clone(host.site()),
-            Arc::clone(host.egress()),
-            self.config.name(),
-            self.server_stats.share_extra_tags(),
-        );
+        let site_ctx = host.site_context();
         let task_notes = ServerTaskNotes::new(cc_info.clone(), None, Duration::ZERO);
         let ctx = self.get_common_task_context(cc_info);
         TlsRelayTask::new(
@@ -255,12 +250,13 @@ impl ServerInternal for TlsProxyServer {
 
     fn _update_site_group_in_place(&self) -> anyhow::Result<()> {
         let group = crate::site::get_or_insert_default(&self.config.site_group);
-        let keyless = crate::keyless::keyless_provider(self.config.use_keyless)?;
         let hosts = group.sites_by_host().try_build_arc_filtered(|site| {
             TlsProxyHost::try_build(
                 Arc::clone(site),
                 self.tls_rolling_ticketer.clone(),
-                keyless.clone(),
+                self.config.use_keyless,
+                self.config.name(),
+                self.server_stats.share_extra_tags(),
             )
         })?;
         self.hosts.store(Arc::new(hosts));

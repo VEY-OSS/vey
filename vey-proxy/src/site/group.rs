@@ -154,6 +154,10 @@ impl SiteGroup {
             .any(|import| import.site_group().eq(name))
     }
 
+    pub(crate) fn tenant_user_group(&self) -> &NodeName {
+        self.config.tenant_user_group()
+    }
+
     pub(crate) fn sites_by_host(&self) -> &HostMatch<Arc<Site>> {
         &self.sites_by_host
     }

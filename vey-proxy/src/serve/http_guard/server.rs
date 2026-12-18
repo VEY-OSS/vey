@@ -54,7 +54,6 @@ use crate::serve::{
     ArcServer, ArcServerInternal, ArcServerStats, Server, ServerInternal, ServerQuitPolicy,
     ServerRegistry, ServerStats, WrapArcServer,
 };
-use crate::site::SiteContext;
 
 pub(crate) struct HttpGuardServer {
     config: Arc<HttpGuardServerConfig>,
@@ -83,13 +82,17 @@ impl HttpGuardServer {
         tls_rolling_ticketer: Option<Arc<RollingTicketer<OpensslTicketKey>>>,
         version: usize,
     ) -> anyhow::Result<Self> {
-        let keyless = crate::keyless::keyless_provider(config.use_keyless)?;
+        // always update extra metrics tags
+        server_stats.set_extra_tags(config.extra_metrics_tags.clone());
+
         let group = crate::site::get_or_insert_default(&config.site_group);
         let http_hosts = group.sites_by_host().try_build_arc(|site| {
             HttpGuardHost::try_build(
                 Arc::clone(site),
                 tls_rolling_ticketer.clone(),
-                keyless.clone(),
+                config.use_keyless,
+                config.name(),
+                server_stats.share_extra_tags(),
             )
         })?;
         let tls_hosts = http_hosts.filter_arc(|host| host.tls_server().is_some());
@@ -98,6 +101,7 @@ impl HttpGuardServer {
 
         let global_tls_server = match &config.global_tls_server {
             Some(builder) => {
+                let keyless = crate::keyless::keyless_provider(config.use_keyless)?;
                 let config = builder
                     .build_with_external_key_provider(
                         Some(vec![AlpnProtocol::Http11, AlpnProtocol::Http10]),
@@ -117,9 +121,6 @@ impl HttpGuardServer {
 
         let task_logger = config.get_task_logger();
         let idle_wheel = IdleWheel::spawn(config.task_idle_check_interval);
-
-        // always update extra metrics tags
-        server_stats.set_extra_tags(config.extra_metrics_tags.clone());
 
         let escaper = Arc::new(crate::escape::get_or_insert_default(config.escaper()));
         let audit_handle = config.get_audit_handle()?;
@@ -216,14 +217,7 @@ impl HttpGuardServer {
         pinned_host: Option<Arc<HttpGuardHost>>,
         https: bool,
     ) -> Arc<H1TaskContext> {
-        let site_ctx = pinned_host.as_ref().map(|host| {
-            SiteContext::new(
-                Arc::clone(host.site()),
-                Arc::clone(host.egress()),
-                self.config.name(),
-                self.server_stats.share_extra_tags(),
-            )
-        });
+        let site_ctx = pinned_host.as_ref().map(|host| host.site_context());
         Arc::new(H1TaskContext {
             common: self.common_task_context(cc_info, ForwardedProto::from_https(https)),
             site_ctx,
@@ -235,12 +229,7 @@ impl HttpGuardServer {
         cc_info: ClientConnectionInfo,
         pinned_host: Arc<HttpGuardHost>,
     ) -> Arc<H2TaskContext> {
-        let site_ctx = SiteContext::new(
-            Arc::clone(pinned_host.site()),
-            Arc::clone(pinned_host.egress()),
-            self.config.name(),
-            self.server_stats.share_extra_tags(),
-        );
+        let site_ctx = pinned_host.site_context();
         let started = jiff::Timestamp::now();
         Arc::new(H2TaskContext::new(
             self.common_task_context(cc_info, ForwardedProto::Https),
@@ -554,12 +543,13 @@ impl ServerInternal for HttpGuardServer {
 
     fn _update_site_group_in_place(&self) -> anyhow::Result<()> {
         let group = crate::site::get_or_insert_default(&self.config.site_group);
-        let keyless = crate::keyless::keyless_provider(self.config.use_keyless)?;
         let http_hosts = group.sites_by_host().try_build_arc(|site| {
             HttpGuardHost::try_build(
                 Arc::clone(site),
                 self.tls_rolling_ticketer.clone(),
-                keyless.clone(),
+                self.config.use_keyless,
+                self.config.name(),
+                self.server_stats.share_extra_tags(),
             )
         })?;
         let tls_hosts = http_hosts.filter_arc(|host| host.tls_server().is_some());

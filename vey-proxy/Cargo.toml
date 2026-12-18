@@ -47,6 +47,7 @@ radix_trie.workspace = true
 base64.workspace = true
 pin-project-lite.workspace = true
 memchr.workspace = true
+once_cell.workspace = true
 arc-swap.workspace = true
 capnp-rpc.workspace = true
 capnp.workspace = true
@@ -82,7 +83,7 @@ vey-io-sys.workspace = true
 vey-ip-locate = { workspace = true, features = ["yaml"] }
 vey-jemalloc = { workspace = true, optional = true }
 vey-json = { workspace = true, features = ["auth-facts", "acl-rule", "resolve", "http", "rustls", "openssl", "histogram"] }
-vey-keyless-client = { workspace = true, features = ["yaml"] }
+vey-keyless-client = { workspace = true, features = ["json", "yaml"] }
 vey-macros.workspace = true
 vey-mimalloc = { workspace = true, optional = true }
 vey-msgpack.workspace = true

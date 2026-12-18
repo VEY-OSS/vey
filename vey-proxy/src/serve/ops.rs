@@ -217,21 +217,42 @@ pub(crate) async fn update_dependency_to_user_group(user_group: &NodeName, statu
 
     let mut names = Vec::<NodeName>::new();
 
+    let mut site_tls_servers = Vec::<NodeName>::new();
+
     registry::foreach_online(|name, server| {
         if server.user_group().eq(user_group) {
             names.push(name.clone());
         }
+        let site_group = server._site_group();
+        if !site_group.is_empty()
+            && crate::site::get(site_group)
+                .is_some_and(|group| group.tenant_user_group().eq(user_group))
+        {
+            site_tls_servers.push(name.clone());
+        }
     });
 
-    if names.is_empty() {
+    if !names.is_empty() {
+        debug!("user group {user_group} changed({status}), will reload server(s) {names:?}");
+        for name in names.iter() {
+            debug!("server {name}: will reload as it's using user group {user_group}");
+            if let Err(e) = registry::reload_only_user_group(name) {
+                warn!("failed to reload server {name}: {e:?}");
+            }
+        }
+    }
+
+    if site_tls_servers.is_empty() {
         return;
     }
 
-    debug!("user group {user_group} changed({status}), will reload server(s) {names:?}");
-    for name in names.iter() {
-        debug!("server {name}: will reload as it's using user group {user_group}");
-        if let Err(e) = registry::reload_only_user_group(name) {
-            warn!("failed to reload server {name}: {e:?}");
+    debug!(
+        "user group {user_group} changed({status}), will rebuild site tls on server(s) {site_tls_servers:?}"
+    );
+    for name in site_tls_servers.iter() {
+        debug!("server {name}: will rebuild site tls as its site tenant group is {user_group}");
+        if let Err(e) = registry::reload_only_site_group(name) {
+            warn!("failed to rebuild site tls on server {name}: {e:?}");
         }
     }
 }

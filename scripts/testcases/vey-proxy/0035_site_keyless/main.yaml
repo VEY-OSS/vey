@@ -1,0 +1,85 @@
+---
+
+log: journal
+
+stat:
+  target:
+    udp: 127.0.0.1:8125
+
+keyless: 127.0.0.1:2407
+
+resolver:
+  - name: default
+    type: c-ares
+
+escaper:
+  - name: default
+    type: direct_fixed
+    resolver: default
+    egress_net_filter:
+      default: allow
+      allow: 127.0.0.0/8
+
+user-group:
+  - tenants.yaml
+
+site_group:
+  - site_tenant.yaml
+  - site_local.yaml
+  - site_external.yaml
+
+server:
+  - name: expose_tenant
+    type: http_expose
+    listen: 127.0.0.1:16043
+    escaper: default
+    enable_tls_server: true
+    site_group: tenant
+  - name: guard_tenant
+    type: http_guard
+    listen: 127.0.0.1:16143
+    escaper: default
+    site_group: tenant
+  - name: proxy_tenant
+    type: tls_proxy
+    listen: 127.0.0.1:16243
+    escaper: default
+    site_group: tenant
+  - name: expose_local
+    type: http_expose
+    listen: 127.0.0.1:16343
+    use_keyless: true
+    escaper: default
+    enable_tls_server: true
+    site_group: local
+  - name: guard_local
+    type: http_guard
+    listen: 127.0.0.1:16443
+    use_keyless: true
+    escaper: default
+    site_group: local
+  - name: proxy_local
+    type: tls_proxy
+    listen: 127.0.0.1:16543
+    use_keyless: true
+    escaper: default
+    site_group: local
+  - name: expose_external
+    type: http_expose
+    listen: 127.0.0.1:16643
+    use_keyless: true
+    escaper: default
+    enable_tls_server: true
+    site_group: external
+  - name: guard_external
+    type: http_guard
+    listen: 127.0.0.1:16743
+    use_keyless: true
+    escaper: default
+    site_group: external
+  - name: proxy_external
+    type: tls_proxy
+    listen: 127.0.0.1:16843
+    use_keyless: true
+    escaper: default
+    site_group: external

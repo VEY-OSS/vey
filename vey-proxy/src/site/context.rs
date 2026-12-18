@@ -18,7 +18,7 @@ use vey_types::resolve::ResolveStrategy;
 
 use super::{Site, SiteEgress};
 use crate::auth::{
-    TenantContext, User, UserForbiddenStats, UserRequestStats, UserTrafficStats,
+    TenantContext, User, UserForbiddenStats, UserRequestStats, UserTrafficStats, UserType,
     UserUpstreamTrafficStats,
 };
 use crate::escape::EgressPathSelection;
@@ -39,15 +39,15 @@ impl SiteContext {
         egress: Arc<SiteEgress>,
         server: &NodeName,
         server_extra_tags: &Arc<ArcSwapOption<MetricTagMap>>,
+        tenant: Option<(Arc<User>, UserType)>,
     ) -> Self {
         let req_stats = site.stats().fetch_request_stats(server, server_extra_tags);
         let forbid_stats = site
             .stats()
             .fetch_forbidden_stats(server, server_extra_tags);
 
-        if let Some(group) = site.tenant_user_group()
-            && let Some(tenant) = group.lookup_tenant(site.owner(), server, server_extra_tags)
-        {
+        if let Some((user, user_type)) = tenant {
+            let tenant = TenantContext::new(user, user_type, server, server_extra_tags);
             let egress = egress.shrink_with_tenant(Some(tenant.user().as_ref()));
             SiteContext {
                 site,

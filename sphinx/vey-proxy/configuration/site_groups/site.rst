@@ -219,6 +219,26 @@ certificate.
 
 **default**: not set
 
+.. _conf_site_use_tenant_keyless:
+
+use_tenant_keyless
+------------------
+
+**optional**, **type**: bool
+
+Use the site tenant's :ref:`keyless <conf_auth_user_keyless>` client for this
+site's OpenSSL external private keys. The tenant is the site
+:ref:`owner <conf_site_owner>`.
+
+``http_expose``, ``http_guard``, and ``tls_proxy`` read this switch. When it
+is set and the tenant has a keyless client, that client handles the site
+certificates. When the switch is unset, or the tenant has no keyless client,
+the certificates follow the server ``use_keyless`` switch.
+
+**default**: false
+
+.. versionadded:: 1.15.4
+
 .. _conf_site_tls_client:
 
 tls_client

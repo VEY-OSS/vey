@@ -159,7 +159,9 @@ use_keyless
 **optional**, **type**: bool
 
 Use the process-wide :ref:`keyless <configuration_keyless>` client for OpenSSL
-external private keys on this server, including site certificates.
+external private keys on this server. On ``http_expose``, ``http_guard``, and
+``tls_proxy``, a site with ``use_tenant_keyless`` uses the tenant's keyless
+client when that tenant has one, and otherwise follows this switch.
 
 **default**: false
 

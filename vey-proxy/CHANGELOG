@@ -5,6 +5,7 @@ Release notes for `vey-proxy`, ordered from newest to oldest.
 v1.15.4:
  - Feature: OpenSSL and Tongsuo can use a hardware crypto engine
  - Feature: OpenSSL servers and auditors can use a process-wide keyless client
+ - Feature: a reverse-proxy site can opt into its tenant keyless client with use_tenant_keyless
 
 v1.15.3:
  - BUG FIX: a blocked UDP session stops even while packets are flowing

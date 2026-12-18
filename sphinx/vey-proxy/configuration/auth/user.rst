@@ -500,6 +500,25 @@ Audit configuration for this user.
 
 **default**: set with default values
 
+.. _conf_auth_user_keyless:
+
+keyless
+-------
+
+**optional**, **type**: :external+values:ref:`keyless client <conf_value_keyless_client>`
+
+Keyless client owned by this tenant.
+
+``http_expose``, ``http_guard``, and ``tls_proxy`` use it when a site sets
+:ref:`use_tenant_keyless <conf_site_use_tenant_keyless>` and this user is
+that site's :ref:`owner <conf_site_owner>`. If the site switch is off, or
+this tenant has no keyless client, the site follows the server
+``use_keyless`` switch.
+
+**default**: not set
+
+.. versionadded:: 1.15.4
+
 explicit_sites
 --------------
 

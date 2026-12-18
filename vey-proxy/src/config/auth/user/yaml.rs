@@ -10,6 +10,7 @@ use anyhow::{Context, anyhow};
 use log::warn;
 use saphyr::Yaml;
 
+use vey_keyless_client::KeylessClientConfig;
 use vey_yaml::YamlDocPosition;
 
 use super::{PasswordToken, UserConfig, UserSiteConfig};
@@ -240,6 +241,17 @@ impl UserConfig {
                     .context(format!("invalid bool value for key {k}"))?;
                 Ok(())
             }
+            "keyless" => {
+                let lookup_dir = if position.is_some() {
+                    Some(vey_daemon::config::get_lookup_dir(position)?)
+                } else {
+                    None
+                };
+                let config = KeylessClientConfig::parse_yaml(v, lookup_dir)
+                    .context(format!("invalid keyless client config value for key {k}"))?;
+                self.keyless = Some(config);
+                Ok(())
+            }
             "explicit_sites" => {
                 if let Yaml::Sequence(seq) = v {
                     for (i, v) in seq.iter().enumerate() {
@@ -319,5 +331,25 @@ impl UserConfig {
             }
         }
         Ok(users)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use saphyr::LoadableYamlNode;
+    use saphyr::Yaml;
+
+    use super::UserConfig;
+
+    #[test]
+    fn parse_keyless_address() {
+        let docs = Yaml::load_from_str("name: team_a\nkeyless: 127.0.0.1:2407\n").unwrap();
+        let Yaml::Mapping(map) = &docs[0] else {
+            panic!("expected map");
+        };
+        let user = UserConfig::parse_yaml(map, None).unwrap();
+        let keyless = user.keyless.as_ref().unwrap();
+        assert_eq!(keyless.addrs().len(), 1);
+        assert_eq!(keyless.addrs()[0].port(), 2407);
     }
 }

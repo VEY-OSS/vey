@@ -36,6 +36,7 @@ pub(crate) struct SiteConfig {
     upstream: SiteUpstreamConfig,
     peer_health_check: Option<PeerHealthCheckConfig>,
     pub(crate) tls_server_builder: Option<OpensslServerConfigBuilder>,
+    pub(crate) use_tenant_keyless: bool,
     pub(crate) tls_client_builder: Option<OpensslClientConfigBuilder>,
     pub(crate) tls_name: Host,
     /// Inner protocol after TLS termination. Used by `tls_proxy` DPI only.
@@ -64,6 +65,7 @@ impl Default for SiteConfig {
             upstream: SiteUpstreamConfig::default(),
             peer_health_check: None,
             tls_server_builder: None,
+            use_tenant_keyless: false,
             tls_client_builder: None,
             tls_name: Host::empty(),
             tls_inner_protocol: None,
@@ -161,6 +163,11 @@ impl YamlMapCallback for SiteConfig {
                     "invalid peer health check config value for key {key}"
                 ))?;
                 self.peer_health_check = Some(peer_health_check);
+                Ok(())
+            }
+            "use_tenant_keyless" => {
+                self.use_tenant_keyless = vey_yaml::value::as_bool(value)
+                    .context(format!("invalid bool value for key {key}"))?;
                 Ok(())
             }
             "tls_server" => {
