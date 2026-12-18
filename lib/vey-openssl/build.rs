@@ -33,6 +33,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(awslc)");
     println!("cargo:rustc-check-cfg=cfg(awslc_fips)");
     println!("cargo:rustc-check-cfg=cfg(async_engine)");
+    println!("cargo:rustc-check-cfg=cfg(dtls_batch)");
 
     let async_engine = if env::var("DEP_OPENSSL_LIBRESSL").is_ok() {
         println!("cargo:rustc-cfg=libressl");
@@ -67,6 +68,8 @@ fn main() {
             MIN_OPENSSL_VERSION,
             "OpenSSL >= 3.5.0",
         );
+        // OpenSSL >= 3.2 exposes BIO_sendmmsg / BIO_recvmmsg. 3.5 is the floor here.
+        println!("cargo:rustc-cfg=dtls_batch");
         true
     };
 
