@@ -47,6 +47,8 @@ fn main() {
             MIN_TONGSUO_VERSION,
             "Tongsuo >= 8.5.0",
         );
+        // Tongsuo >= 8.5.0 is OpenSSL 3.5 and exposes BIO_sendmmsg / BIO_recvmmsg.
+        println!("cargo:rustc-cfg=dtls_batch");
         true
     } else if env::var("DEP_OPENSSL_BORINGSSL").is_ok() {
         println!("cargo:rustc-cfg=boringssl");

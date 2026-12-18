@@ -383,11 +383,11 @@ fn batch_send(
     let sent = match drive(bio, false, |io, cx| io.poll_send(cx, &mut slots, true)) {
         Drive::Ready(n) => n,
         Drive::PendingRead => {
-            mark_retry(bio, true);
+            mark_batch_retry(bio, true);
             return 0;
         }
         Drive::PendingWrite => {
-            mark_retry(bio, false);
+            mark_batch_retry(bio, false);
             return 0;
         }
         Drive::Failed => return 0,
@@ -443,11 +443,11 @@ fn batch_recv(
     let got = match drive(bio, true, |io, cx| io.poll_recv(cx, &mut slots, true)) {
         Drive::Ready(n) => n,
         Drive::PendingRead => {
-            mark_retry(bio, true);
+            mark_batch_retry(bio, true);
             return 0;
         }
         Drive::PendingWrite => {
-            mark_retry(bio, false);
+            mark_batch_retry(bio, false);
             return 0;
         }
         Drive::Failed => return 0,
@@ -568,14 +568,6 @@ fn drive(
 }
 
 fn mark_retry(bio: *mut BIO, read: bool) {
-    // OpenSSL 3.2+ treats `BIO_sendmmsg` / `BIO_recvmmsg` retries as a
-    // non-fatal system error, not only as `BIO_should_retry`.
-    #[cfg(dtls_batch)]
-    unsafe {
-        openssl_sys::ERR_new();
-        openssl_sys::ERR_set_debug(c"vey-dtls".as_ptr(), 0, c"dtls".as_ptr());
-        openssl_sys::ERR_set_error(openssl_sys::ERR_LIB_SYS, libc::EAGAIN, ptr::null());
-    }
     unsafe {
         if read {
             BIO_set_retry_read(bio);
@@ -583,6 +575,22 @@ fn mark_retry(bio: *mut BIO, read: bool) {
             BIO_set_retry_write(bio);
         }
     }
+}
+
+#[cfg(dtls_batch)]
+fn mark_batch_retry(bio: *mut BIO, read: bool) {
+    // `BIO_sendmmsg` / `BIO_recvmmsg` callers use `BIO_err_is_non_fatal`.
+    // `ERR_LIB_SYS` would make OpenSSL 3.5 `SSL_get_error` return
+    // `SSL_ERROR_SYSCALL` before it looks at the retry flag, so the queued
+    // reason is `BIO_R_NON_FATAL` instead.
+    const ERR_LIB_BIO: c_int = 32;
+    const BIO_R_NON_FATAL: c_int = 112;
+    unsafe {
+        openssl_sys::ERR_new();
+        openssl_sys::ERR_set_debug(c"vey-dtls".as_ptr(), 0, c"dtls".as_ptr());
+        openssl_sys::ERR_set_error(ERR_LIB_BIO, BIO_R_NON_FATAL, ptr::null());
+    }
+    mark_retry(bio, read);
 }
 
 fn catch_bio<R: Copy>(fallback: R, f: impl FnOnce() -> R) -> R {
