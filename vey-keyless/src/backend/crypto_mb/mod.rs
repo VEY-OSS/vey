@@ -12,6 +12,8 @@ use crate::config::backend::CryptoMbBackendConfig;
 
 mod ecdsa;
 mod ed25519;
+#[cfg(any(ossl350, boringssl, awslc))]
+mod ml_dsa;
 mod rsa;
 
 #[derive(Clone, Copy)]
@@ -110,9 +112,17 @@ impl Backend for CryptoMbBackend {
         self.run(CryptoMbKind::Ed25519, receiver).await
     }
 
-    async fn run_ml_dsa(self, mut receiver: mpsc::Receiver<DispatchedKeylessRequest>) {
-        while let Some(req) = receiver.recv().await {
-            process_openssl(req).await;
+    async fn run_ml_dsa(self, receiver: mpsc::Receiver<DispatchedKeylessRequest>) {
+        #[cfg(any(ossl350, boringssl, awslc))]
+        {
+            ml_dsa::run(receiver).await;
+        }
+        #[cfg(not(any(ossl350, boringssl, awslc)))]
+        {
+            let mut receiver = receiver;
+            while let Some(req) = receiver.recv().await {
+                process_openssl(req).await;
+            }
         }
     }
 }

@@ -156,16 +156,14 @@ fn sign_mb8_raw(slots: &mut [Ed25519Slot], msgs: &[&[u8]]) -> [MbStatus; BATCH_S
         pa_pub[i] = &slot.public_key;
     }
 
-    let status = unsafe {
-        ffi::mbx_ed25519_sign_mb8(
-            pa_sign_r.as_ptr(),
-            pa_sign_s.as_ptr(),
-            pa_msg.as_ptr(),
-            msg_lens.as_ptr(),
-            pa_priv.as_ptr(),
-            pa_pub.as_ptr(),
-        )
-    };
+    let status = ffi::mbx_ed25519_sign_mb8(
+        pa_sign_r.as_ptr(),
+        pa_sign_s.as_ptr(),
+        pa_msg.as_ptr(),
+        msg_lens.as_ptr(),
+        pa_priv.as_ptr(),
+        pa_pub.as_ptr(),
+    );
     for (i, sts) in statuses.iter_mut().take(n).enumerate() {
         *sts = ffi::mbx_get_sts(status, i);
     }
@@ -186,7 +184,7 @@ fn public_key_mb8(priv_keys: &[[u8; 32]], out_pubs: &mut [[u8; 32]]) -> [MbStatu
         pa_pub[i] = &mut out_pubs[i];
     }
 
-    let status = unsafe { ffi::mbx_ed25519_public_key_mb8(pa_pub.as_ptr(), pa_priv.as_ptr()) };
+    let status = ffi::mbx_ed25519_public_key_mb8(pa_pub.as_ptr(), pa_priv.as_ptr());
     for (i, sts) in statuses.iter_mut().take(n).enumerate() {
         *sts = ffi::mbx_get_sts(status, i);
     }

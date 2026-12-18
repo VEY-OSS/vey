@@ -2737,7 +2737,6 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "log",
- "pkg-config",
  "variant-ssl",
  "variant-ssl-sys",
 ]

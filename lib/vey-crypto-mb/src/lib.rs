@@ -7,11 +7,17 @@
 
 use std::sync::OnceLock;
 
+mod dylib;
 mod ecdsa;
 mod ed25519;
 mod ffi;
+mod ipsec_mb;
 mod openssl_ffi;
 mod rsa;
+
+pub use ipsec_mb::{
+    Engine as IpsecMbEngine, MlDsaLevel, PrivateKeyBytes, Session as IpsecMbSession,
+};
 
 pub use ecdsa::{
     EcdsaP256Slot, EcdsaP384Slot, EcdsaP521Slot, EcdsaSlot, MAX_FIELD_LEN as ECDSA_MAX_FIELD_LEN,
@@ -32,19 +38,26 @@ pub const MBX_STATUS_OK: MbStatus = ffi::MBX_STATUS_OK;
 pub const MBX_STATUS_UNSUPPORTED_ISA_ERR: MbStatus = ffi::MBX_STATUS_UNSUPPORTED_ISA_ERR;
 pub type MbStatus = ffi::MbStatus;
 
-/// Returns whether the installed `crypto_mb` library can run on this CPU.
+/// Returns whether `libcrypto_mb` loaded and can run on this CPU.
 ///
-/// Calling multi-buffer kernels without a supported ISA (for example AVX-512
-/// IFMA or AVX2-IFMA) may raise SIGILL.
+/// The library is opened at runtime. `VEY_CRYPTO_MB_SO` selects one path or
+/// soname; otherwise distro locations and the dynamic loader search path are
+/// tried. Calling multi-buffer kernels without a supported ISA (for example
+/// AVX-512 IFMA or AVX2-IFMA) may raise SIGILL.
 ///
-/// Logs a warning once when the library is not applicable.
+/// Logs a warning once when the library is missing or not applicable.
 pub fn is_applicable() -> bool {
     static APPLICABLE: OnceLock<bool> = OnceLock::new();
     *APPLICABLE.get_or_init(|| {
-        let ok = unsafe {
-            let features = ffi::mbx_get_cpu_features();
-            ffi::mbx_is_crypto_mb_applicable(features) != 0
-        };
+        if !ffi::loaded() {
+            log::warn!(
+                "libcrypto_mb was not loaded; multi-buffer kernels will not be used. \
+                 Install the distro package or set VEY_CRYPTO_MB_SO"
+            );
+            return false;
+        }
+        let features = ffi::mbx_get_cpu_features();
+        let ok = ffi::mbx_is_crypto_mb_applicable(features) != 0;
         if !ok {
             log::warn!(
                 "crypto_mb is not applicable on this CPU (missing supported ISA); \
@@ -53,6 +66,14 @@ pub fn is_applicable() -> bool {
         }
         ok
     })
+}
+
+/// Loaded intel-ipsec-mb ML-DSA engine, if `libIPSec_MB` exports it.
+///
+/// `VEY_IPSEC_MB_SO` selects one path or soname. The library is opened with
+/// `RTLD_DEEPBIND` so its NTT symbols stay separate from OpenSSL.
+pub fn ipsec_mb_engine() -> Option<&'static IpsecMbEngine> {
+    ipsec_mb::engine()
 }
 
 pub fn status_ok(status: MbStatus) -> bool {
