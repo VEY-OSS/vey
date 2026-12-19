@@ -60,5 +60,8 @@ impl SslContextExt for SslContext {
     }
 }
 
+mod dtls;
+pub use dtls::{DtlsAcceptor, DtlsBatchStats, DtlsConnector, DtlsStream};
+
 mod types;
 pub use types::SslInfoCallbackWhere;

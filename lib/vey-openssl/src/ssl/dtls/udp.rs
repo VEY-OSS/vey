@@ -1,0 +1,1271 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ * SPDX-FileCopyrightText: 2026 VEY-OSS Developers.
+ */
+
+//! UDP transport for one DTLS association.
+//!
+//! A connected socket sends with `try_send`. An unconnected socket sends to the
+//! address on the datagram, or to the peer learned from the last receive.
+//! OpenSSL's single-datagram `BIO_write` does not carry an address.
+//!
+//! `poll_send` / `poll_recv` are one batch syscall where the platform has it.
+//! Those syscalls go through `UdpSocket::try_io`, so a `WouldBlock` clears
+//! Tokio's readiness cache instead of spinning. A peeked datagram stays in
+//! `cached` until a non-peek read consumes it.
+
+use std::io::{self, IoSlice, IoSliceMut};
+use std::net::SocketAddr;
+use std::task::{Context, Poll};
+
+use openssl::ssl::{DatagramTransport, DgramIn, DgramOut};
+use tokio::io::Interest;
+use tokio::net::UdpSocket;
+
+use vey_io_sys::udp::{RecvMsgHdr, SendMsgHdr};
+
+use super::DtlsBatchStats;
+
+const DEFAULT_MTU: u32 = 1200;
+
+struct CachedDatagram {
+    data: Vec<u8>,
+    peer: Option<SocketAddr>,
+}
+
+enum PeekOutcome {
+    Empty,
+    Packet {
+        len: usize,
+        peer: Option<SocketAddr>,
+    },
+    Err(io::Error),
+    Pending,
+}
+
+pub(crate) struct BatchIo {
+    socket: UdpSocket,
+    mtu: u32,
+    peek_mode: bool,
+    would_block: bool,
+    last_error: Option<io::Error>,
+    waker: Option<std::task::Waker>,
+    cached: Option<CachedDatagram>,
+    peer: Option<SocketAddr>,
+    stats: DtlsBatchStats,
+}
+
+impl BatchIo {
+    pub(crate) fn new(socket: UdpSocket) -> Self {
+        BatchIo {
+            socket,
+            mtu: DEFAULT_MTU,
+            peek_mode: false,
+            would_block: false,
+            last_error: None,
+            waker: None,
+            cached: None,
+            peer: None,
+            stats: DtlsBatchStats::default(),
+        }
+    }
+
+    pub(crate) fn set_mtu(&mut self, mtu: u32) {
+        self.mtu = mtu;
+    }
+
+    pub(crate) fn would_block(&self) -> bool {
+        self.would_block
+    }
+
+    pub(crate) fn clear_would_block(&mut self) {
+        self.would_block = false;
+    }
+
+    pub(crate) fn take_error(&mut self) -> Option<io::Error> {
+        self.last_error.take()
+    }
+
+    pub(crate) fn stats(&self) -> DtlsBatchStats {
+        self.stats
+    }
+
+    pub(crate) fn set_waker(&mut self, waker: &std::task::Waker) {
+        match &self.waker {
+            Some(current) if current.will_wake(waker) => {}
+            _ => self.waker = Some(waker.clone()),
+        }
+    }
+
+    pub(crate) fn copy_waker(&self) -> Option<std::task::Waker> {
+        self.waker.clone()
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn as_raw_fd(&self) -> std::os::fd::RawFd {
+        use std::os::fd::AsRawFd;
+        self.socket.as_raw_fd()
+    }
+
+    /// Send `slots` in one batch. `batch_api` selects which stat counter moves.
+    pub(crate) fn poll_send(
+        &mut self,
+        cx: &mut Context<'_>,
+        slots: &mut [DgramOut<'_>],
+        batch_api: bool,
+    ) -> Poll<io::Result<usize>> {
+        self.would_block = false;
+        if slots.is_empty() {
+            return Poll::Ready(Ok(0));
+        }
+
+        let connected = self.socket.peer_addr().is_ok();
+        if connected {
+            for slot in slots.iter_mut() {
+                slot.peer = None;
+            }
+        } else if let Some(peer) = self.peer {
+            for slot in slots.iter_mut() {
+                if slot.peer.is_none() {
+                    slot.peer = Some(peer);
+                }
+            }
+        }
+
+        match self.drive_send(cx, slots) {
+            Poll::Ready(Ok(n)) => {
+                self.note_send(batch_api, n);
+                Poll::Ready(Ok(n))
+            }
+            Poll::Ready(Err(e)) => {
+                self.last_error = Some(io::Error::new(e.kind(), e.to_string()));
+                Poll::Ready(Err(e))
+            }
+            Poll::Pending => {
+                self.would_block = true;
+                Poll::Pending
+            }
+        }
+    }
+
+    pub(crate) fn poll_recv(
+        &mut self,
+        cx: &mut Context<'_>,
+        slots: &mut [DgramIn<'_>],
+        batch_api: bool,
+    ) -> Poll<io::Result<usize>> {
+        self.would_block = false;
+        if slots.is_empty() {
+            return Poll::Ready(Ok(0));
+        }
+
+        let mut filled = 0;
+        match self.take_cached_into(&mut slots[0]) {
+            Ok(true) => {
+                filled = 1;
+                if self.peek_mode {
+                    return Poll::Ready(Ok(1));
+                }
+            }
+            Ok(false) => {}
+            Err(err) => return Poll::Ready(Err(self.fail(err))),
+        }
+
+        if self.peek_mode {
+            return self.peek_one(cx, &mut slots[0], batch_api);
+        }
+
+        if filled == slots.len() {
+            self.note_recv(batch_api, filled);
+            return Poll::Ready(Ok(filled));
+        }
+
+        match self.drive_recv(cx, &mut slots[filled..]) {
+            Poll::Ready(Ok(n)) => {
+                self.remember_peers(&slots[filled..filled + n]);
+                filled += n;
+                self.note_recv(batch_api, n);
+                Poll::Ready(Ok(filled))
+            }
+            Poll::Ready(Err(err)) if filled > 0 => {
+                // `slots[0]` holds the cached datagram. Put it back so the
+                // error does not drop it, and report the receive failure.
+                self.restore_cached(&slots[0]);
+                Poll::Ready(Err(self.fail(err)))
+            }
+            Poll::Ready(Err(e)) => {
+                self.last_error = Some(io::Error::new(e.kind(), e.to_string()));
+                Poll::Ready(Err(e))
+            }
+            Poll::Pending if filled > 0 => Poll::Ready(Ok(filled)),
+            Poll::Pending => {
+                self.would_block = true;
+                Poll::Pending
+            }
+        }
+    }
+
+    fn take_cached_into(&mut self, slot: &mut DgramIn<'_>) -> io::Result<bool> {
+        let Some(packet) = self.cached.as_ref() else {
+            return Ok(false);
+        };
+        if slot.buf.len() < packet.data.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "dtls udp receive buffer is smaller than the datagram",
+            ));
+        }
+        let data = packet.data.clone();
+        let peer = packet.peer;
+        slot.buf[..data.len()].copy_from_slice(&data);
+        slot.len = data.len();
+        slot.peer = peer;
+        if !self.peek_mode {
+            self.cached = None;
+        }
+        Ok(true)
+    }
+
+    fn peek_one(
+        &mut self,
+        cx: &mut Context<'_>,
+        slot: &mut DgramIn<'_>,
+        batch_api: bool,
+    ) -> Poll<io::Result<usize>> {
+        let mut buf = vec![0u8; slot.buf.len()];
+        let outcome = {
+            let mut one = [DgramIn {
+                buf: buf.as_mut_slice(),
+                len: 0,
+                peer: None,
+            }];
+            match self.drive_recv(cx, &mut one) {
+                Poll::Ready(Ok(0)) => PeekOutcome::Empty,
+                Poll::Ready(Ok(_)) => PeekOutcome::Packet {
+                    len: one[0].len,
+                    peer: one[0].peer,
+                },
+                Poll::Ready(Err(e)) => PeekOutcome::Err(e),
+                Poll::Pending => PeekOutcome::Pending,
+            }
+        };
+        match outcome {
+            PeekOutcome::Empty => Poll::Ready(Ok(0)),
+            PeekOutcome::Packet { len, peer } => {
+                slot.buf[..len].copy_from_slice(&buf[..len]);
+                slot.len = len;
+                slot.peer = peer;
+                self.remember_peer(peer);
+                self.cached = Some(CachedDatagram {
+                    data: buf[..len].to_vec(),
+                    peer,
+                });
+                self.note_recv(batch_api, 1);
+                Poll::Ready(Ok(1))
+            }
+            PeekOutcome::Err(e) => {
+                let kind = e.kind();
+                self.last_error = Some(io::Error::new(kind, e.to_string()));
+                Poll::Ready(Err(e))
+            }
+            PeekOutcome::Pending => {
+                self.would_block = true;
+                Poll::Pending
+            }
+        }
+    }
+
+    fn drive_send(
+        &mut self,
+        cx: &mut Context<'_>,
+        slots: &mut [DgramOut<'_>],
+    ) -> Poll<io::Result<usize>> {
+        // The raw handle is copied so the `try_io` closure does not borrow the socket.
+        cfg_select! {
+            unix => {
+                use std::os::fd::AsRawFd;
+                let fd = self.socket.as_raw_fd();
+                self.drive_socket(cx, false, || send_batch(fd, slots))
+            }
+            _ => {
+                use std::os::windows::io::AsRawSocket;
+                let sock = self.socket.as_raw_socket();
+                self.drive_socket(cx, false, || send_batch(sock, slots))
+            }
+        }
+    }
+
+    fn drive_recv(
+        &mut self,
+        cx: &mut Context<'_>,
+        slots: &mut [DgramIn<'_>],
+    ) -> Poll<io::Result<usize>> {
+        if slots.is_empty() {
+            return Poll::Ready(Ok(0));
+        }
+        cfg_select! {
+            unix => {
+                use std::os::fd::AsRawFd;
+                let fd = self.socket.as_raw_fd();
+                self.drive_socket(cx, true, || recv_batch(fd, slots))
+            }
+            _ => {
+                use std::os::windows::io::AsRawSocket;
+                let sock = self.socket.as_raw_socket();
+                self.drive_socket(cx, true, || recv_batch(sock, slots))
+            }
+        }
+    }
+
+    /// Run one socket operation through `try_io` so `WouldBlock` clears Tokio's
+    /// readiness bit. Polling readiness alone leaves that bit set and spins.
+    fn drive_socket(
+        &mut self,
+        cx: &mut Context<'_>,
+        read: bool,
+        mut op: impl FnMut() -> io::Result<usize>,
+    ) -> Poll<io::Result<usize>> {
+        let interest = if read {
+            Interest::READABLE
+        } else {
+            Interest::WRITABLE
+        };
+        loop {
+            match if read {
+                self.socket.poll_recv_ready(cx)
+            } else {
+                self.socket.poll_send_ready(cx)
+            } {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(Err(err)) => return Poll::Ready(Err(err)),
+                Poll::Ready(Ok(())) => {}
+            }
+            match self.socket.try_io(interest, &mut op) {
+                Ok(n) => return Poll::Ready(Ok(n)),
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => continue,
+                Err(err) => return Poll::Ready(Err(err)),
+            }
+        }
+    }
+
+    fn restore_cached(&mut self, slot: &DgramIn<'_>) {
+        self.cached = Some(CachedDatagram {
+            data: slot.buf[..slot.len].to_vec(),
+            peer: slot.peer,
+        });
+    }
+
+    fn remember_peer(&mut self, peer: Option<SocketAddr>) {
+        if let Some(peer) = peer {
+            self.peer = Some(peer);
+        }
+    }
+
+    fn remember_peers(&mut self, slots: &[DgramIn<'_>]) {
+        if let Some(peer) = slots.iter().rev().find_map(|slot| slot.peer) {
+            self.peer = Some(peer);
+        }
+    }
+
+    fn note_send(&mut self, batch_api: bool, msgs: usize) {
+        if msgs == 0 {
+            return;
+        }
+        if batch_api {
+            self.stats.sendmmsg_calls += 1;
+            self.stats.sendmmsg_max_msgs = self.stats.sendmmsg_max_msgs.max(msgs);
+        } else {
+            self.stats.write_calls += 1;
+        }
+    }
+
+    fn note_recv(&mut self, batch_api: bool, msgs: usize) {
+        if msgs == 0 {
+            return;
+        }
+        if batch_api {
+            self.stats.recvmmsg_calls += 1;
+            self.stats.recvmmsg_max_msgs = self.stats.recvmmsg_max_msgs.max(msgs);
+        } else {
+            self.stats.read_calls += 1;
+        }
+    }
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>, read: bool) -> Poll<io::Result<()>> {
+        if read {
+            self.socket.poll_recv_ready(cx)
+        } else {
+            self.socket.poll_send_ready(cx)
+        }
+    }
+
+    fn block(&mut self) -> io::Error {
+        self.would_block = true;
+        io::Error::new(io::ErrorKind::WouldBlock, "dtls udp bio")
+    }
+
+    fn fail(&mut self, err: io::Error) -> io::Error {
+        let kind = err.kind();
+        self.last_error = Some(io::Error::new(kind, err.to_string()));
+        err
+    }
+
+    fn finish_batch(
+        &mut self,
+        op: impl FnOnce(&mut Self, &mut Context<'_>) -> Poll<io::Result<usize>>,
+    ) -> io::Result<usize> {
+        let waker = self
+            .copy_waker()
+            .ok_or_else(|| io::Error::other("dtls udp bio has no waker"))?;
+        let mut cx = Context::from_waker(&waker);
+        match op(self, &mut cx) {
+            Poll::Ready(result) => result,
+            Poll::Pending => Err(self.block()),
+        }
+    }
+}
+
+impl DatagramTransport for BatchIo {
+    fn send(&mut self, data: &[u8], peer: Option<SocketAddr>) -> io::Result<usize> {
+        if data.is_empty() {
+            return Ok(0);
+        }
+        let waker = self
+            .copy_waker()
+            .ok_or_else(|| io::Error::other("dtls udp bio has no waker"))?;
+        let mut cx = Context::from_waker(&waker);
+        self.would_block = false;
+        let connected = self.socket.peer_addr().is_ok();
+        let dest = if connected { None } else { peer.or(self.peer) };
+        if !connected && dest.is_none() {
+            return Err(self.fail(io::Error::new(
+                io::ErrorKind::NotConnected,
+                "dtls udp socket is not connected and no peer address is known",
+            )));
+        }
+        loop {
+            let sent = if let Some(dest) = dest {
+                self.socket.try_send_to(data, dest)
+            } else {
+                self.socket.try_send(data)
+            };
+            match sent {
+                Ok(n) if n == data.len() => {
+                    self.note_send(false, 1);
+                    return Ok(n);
+                }
+                Ok(_) => {
+                    return Err(
+                        self.fail(io::Error::other("dtls udp datagram was truncated on send"))
+                    );
+                }
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                    match self.poll_ready(&mut cx, false) {
+                        Poll::Ready(Ok(())) => continue,
+                        Poll::Ready(Err(err)) => return Err(self.fail(err)),
+                        Poll::Pending => return Err(self.block()),
+                    }
+                }
+                Err(err) => return Err(self.fail(err)),
+            }
+        }
+    }
+
+    fn recv(&mut self, buf: &mut [u8]) -> io::Result<(usize, Option<SocketAddr>)> {
+        if buf.is_empty() {
+            return Ok((0, None));
+        }
+        {
+            let mut slot = DgramIn {
+                buf,
+                len: 0,
+                peer: None,
+            };
+            match self.take_cached_into(&mut slot) {
+                Ok(true) => return Ok((slot.len, slot.peer)),
+                Ok(false) => {}
+                Err(err) => return Err(self.fail(err)),
+            }
+        }
+        let waker = self
+            .copy_waker()
+            .ok_or_else(|| io::Error::other("dtls udp bio has no waker"))?;
+        let mut cx = Context::from_waker(&waker);
+        self.would_block = false;
+        loop {
+            match self.socket.try_recv_from(buf) {
+                Ok((n, peer)) => {
+                    let peer = Some(peer);
+                    self.remember_peer(peer);
+                    if self.peek_mode {
+                        self.cached = Some(CachedDatagram {
+                            data: buf[..n].to_vec(),
+                            peer,
+                        });
+                    }
+                    self.note_recv(false, 1);
+                    return Ok((n, peer));
+                }
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                    match self.poll_ready(&mut cx, true) {
+                        Poll::Ready(Ok(())) => continue,
+                        Poll::Ready(Err(err)) => return Err(self.fail(err)),
+                        Poll::Pending => return Err(self.block()),
+                    }
+                }
+                Err(err) => return Err(self.fail(err)),
+            }
+        }
+    }
+
+    fn send_mmsg(&mut self, msgs: &mut [DgramOut<'_>]) -> io::Result<usize> {
+        self.finish_batch(|io, cx| io.poll_send(cx, msgs, true))
+    }
+
+    fn recv_mmsg(&mut self, msgs: &mut [DgramIn<'_>]) -> io::Result<usize> {
+        self.finish_batch(|io, cx| io.poll_recv(cx, msgs, true))
+    }
+
+    fn mtu(&self) -> u32 {
+        self.mtu
+    }
+
+    fn set_mtu(&mut self, mtu: u32) {
+        self.mtu = mtu;
+    }
+
+    fn set_peek_mode(&mut self, enabled: bool) {
+        self.peek_mode = enabled;
+    }
+
+    fn poll_fd(&self) -> Option<std::os::raw::c_int> {
+        cfg_select! {
+            unix => Some(self.as_raw_fd()),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(unix)]
+trait DatagramSocket: std::os::fd::AsRawFd {}
+#[cfg(unix)]
+impl<T: std::os::fd::AsRawFd> DatagramSocket for T {}
+
+#[cfg(windows)]
+trait DatagramSocket: std::os::windows::io::AsRawSocket {}
+#[cfg(windows)]
+impl<T: std::os::windows::io::AsRawSocket> DatagramSocket for T {}
+
+struct InMsg {
+    len: usize,
+    peer: Option<SocketAddr>,
+    truncated: bool,
+}
+
+fn send_batch(socket: impl DatagramSocket, slots: &mut [DgramOut<'_>]) -> io::Result<usize> {
+    let mut hdrs: Vec<SendMsgHdr<'_, 1>> = slots
+        .iter()
+        .map(|slot| SendMsgHdr::new([IoSlice::new(slot.data)], slot.peer))
+        .collect();
+    let count = platform_send(&socket, &mut hdrs)?;
+    if count == 0 {
+        return Err(io::Error::from(io::ErrorKind::WouldBlock));
+    }
+    let mut accepted = 0;
+    for (hdr, slot) in hdrs.iter().zip(slots.iter()).take(count) {
+        if hdr.n_send != slot.data.len() {
+            break;
+        }
+        accepted += 1;
+    }
+    if accepted == 0 {
+        return Err(io::Error::other("dtls udp datagram was truncated on send"));
+    }
+    Ok(accepted)
+}
+
+fn recv_batch(socket: impl DatagramSocket, slots: &mut [DgramIn<'_>]) -> io::Result<usize> {
+    let metas = {
+        let mut hdrs: Vec<RecvMsgHdr<'_, 1>> = slots
+            .iter_mut()
+            .map(|slot| RecvMsgHdr::new([IoSliceMut::new(slot.buf)]))
+            .collect();
+        platform_recv(&socket, &mut hdrs)?
+    };
+    if metas.is_empty() {
+        return Err(io::Error::from(io::ErrorKind::WouldBlock));
+    }
+    let mut kept = 0;
+    for (index, meta) in metas.iter().enumerate() {
+        if meta.truncated {
+            continue;
+        }
+        if meta.len > slots[kept].buf.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "dtls udp datagram exceeds the receive buffer",
+            ));
+        }
+        if index != kept {
+            let len = meta.len;
+            let (left, right) = slots.split_at_mut(index);
+            left[kept].buf[..len].copy_from_slice(&right[0].buf[..len]);
+            left[kept].len = len;
+            left[kept].peer = meta.peer;
+        } else {
+            slots[kept].len = meta.len;
+            slots[kept].peer = meta.peer;
+        }
+        kept += 1;
+    }
+    if kept == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "dtls udp datagram was truncated",
+        ));
+    }
+    Ok(kept)
+}
+
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "solaris",
+))]
+fn platform_send(
+    socket: &impl DatagramSocket,
+    hdrs: &mut [SendMsgHdr<'_, 1>],
+) -> io::Result<usize> {
+    vey_io_sys::udp::with_sendmmsg_buf(hdrs, |hdrs, msgvec| {
+        let count = vey_io_sys::udp::sendmmsg(socket, msgvec)?;
+        for (hdr, msg) in hdrs.iter_mut().zip(msgvec.iter()).take(count) {
+            hdr.n_send = msg.msg_len as usize;
+        }
+        Ok(count)
+    })
+}
+
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "solaris",
+))]
+fn platform_recv(
+    socket: &impl DatagramSocket,
+    hdrs: &mut [RecvMsgHdr<'_, 1>],
+) -> io::Result<Vec<InMsg>> {
+    let mut accepted = Vec::new();
+    vey_io_sys::udp::with_recvmmsg_buf(hdrs, |hdrs, msgvec| -> io::Result<()> {
+        let count = vey_io_sys::udp::recvmmsg(socket, msgvec)?;
+        for (hdr, msg) in hdrs.iter_mut().zip(msgvec.iter()).take(count) {
+            let len = msg.msg_len as usize;
+            hdr.n_recv = len;
+            accepted.push(InMsg {
+                len,
+                peer: hdr.src_addr(),
+                truncated: msg.msg_hdr.msg_flags & libc::MSG_TRUNC != 0,
+            });
+        }
+        Ok(())
+    })?;
+    Ok(accepted)
+}
+
+#[cfg(target_os = "macos")]
+fn platform_send(
+    socket: &impl DatagramSocket,
+    hdrs: &mut [SendMsgHdr<'_, 1>],
+) -> io::Result<usize> {
+    vey_io_sys::udp::with_sendmsg_x_buf(hdrs, |hdrs, msgvec| {
+        let count = vey_io_sys::udp::sendmsg_x(socket, msgvec)?;
+        for hdr in hdrs.iter_mut().take(count) {
+            hdr.n_send = hdr.iov.iter().map(|iov| iov.len()).sum();
+        }
+        Ok(count)
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn platform_recv(
+    socket: &impl DatagramSocket,
+    hdrs: &mut [RecvMsgHdr<'_, 1>],
+) -> io::Result<Vec<InMsg>> {
+    let mut accepted = Vec::new();
+    vey_io_sys::udp::with_recvmsg_x_buf(hdrs, |hdrs, msgvec| -> io::Result<()> {
+        let count = vey_io_sys::udp::recvmsg_x(socket, msgvec)?;
+        for (hdr, msg) in hdrs.iter_mut().zip(msgvec.iter()).take(count) {
+            let len = msg.msg_datalen;
+            hdr.n_recv = len;
+            accepted.push(InMsg {
+                len,
+                peer: hdr.src_addr(),
+                truncated: msg.msg_flags & libc::MSG_TRUNC != 0,
+            });
+        }
+        Ok(())
+    })?;
+    Ok(accepted)
+}
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "solaris",
+    target_os = "macos",
+)))]
+fn platform_send(
+    socket: &impl DatagramSocket,
+    hdrs: &mut [SendMsgHdr<'_, 1>],
+) -> io::Result<usize> {
+    let mut sent = 0;
+    for hdr in hdrs.iter_mut() {
+        let mut msg = unsafe { hdr.to_msghdr() };
+        match vey_io_sys::udp::sendmsg(socket, &mut msg) {
+            Ok(n) => {
+                hdr.n_send = n;
+                sent += 1;
+            }
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock && sent > 0 => return Ok(sent),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(sent)
+}
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "solaris",
+    target_os = "macos",
+)))]
+fn platform_recv(
+    socket: &impl DatagramSocket,
+    hdrs: &mut [RecvMsgHdr<'_, 1>],
+) -> io::Result<Vec<InMsg>> {
+    let mut accepted = Vec::new();
+    for hdr in hdrs.iter_mut() {
+        let mut control = vey_io_sys::udp::RecvAncillaryBuffer::new();
+        let mut msg = unsafe { hdr.to_msghdr(&mut control) };
+        match vey_io_sys::udp::recvmsg(socket, &mut msg) {
+            Ok(n) => {
+                hdr.n_recv = n;
+                accepted.push(InMsg {
+                    len: n,
+                    peer: hdr.src_addr(),
+                    truncated: datagram_truncated(&msg),
+                });
+            }
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock && !accepted.is_empty() => {
+                return Ok(accepted);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(accepted)
+}
+
+#[cfg(all(
+    unix,
+    not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "solaris",
+        target_os = "macos",
+    )),
+))]
+fn datagram_truncated(msg: &libc::msghdr) -> bool {
+    msg.msg_flags & libc::MSG_TRUNC != 0
+}
+
+#[cfg(windows)]
+fn datagram_truncated(msg: &windows_sys::Win32::Networking::WinSock::WSAMSG) -> bool {
+    // Winsock reports a short datagram with MSG_TRUNC in `dwFlags`.
+    const MSG_TRUNC: u32 = 0x0100;
+    msg.dwFlags & MSG_TRUNC != 0
+}
+
+#[cfg(test)]
+mod tests {
+    use openssl::ssl::DatagramTransport;
+
+    use super::*;
+    use std::future::poll_fn;
+
+    async fn connected_pair() -> (BatchIo, BatchIo) {
+        let left = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let right = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        left.connect(right.local_addr().unwrap()).await.unwrap();
+        right.connect(left.local_addr().unwrap()).await.unwrap();
+        (BatchIo::new(left), BatchIo::new(right))
+    }
+
+    #[tokio::test]
+    async fn one_syscall_moves_three_datagrams() {
+        let (mut sender, mut receiver) = connected_pair().await;
+        let first = b"one";
+        let second = b"two";
+        let third = b"three";
+        let n = poll_fn(|cx| {
+            sender.poll_send(
+                cx,
+                &mut [
+                    DgramOut {
+                        data: first,
+                        peer: None,
+                    },
+                    DgramOut {
+                        data: second,
+                        peer: None,
+                    },
+                    DgramOut {
+                        data: third,
+                        peer: None,
+                    },
+                ],
+                true,
+            )
+        })
+        .await
+        .unwrap();
+        assert_eq!(n, 3);
+        assert_eq!(sender.stats().sendmmsg_calls, 1);
+        assert_eq!(sender.stats().sendmmsg_max_msgs, 3);
+
+        let mut a = [0u8; 8];
+        let mut b = [0u8; 8];
+        let mut c = [0u8; 8];
+        let n = poll_fn(|cx| {
+            receiver.poll_recv(
+                cx,
+                &mut [
+                    DgramIn {
+                        buf: &mut a,
+                        len: 0,
+                        peer: None,
+                    },
+                    DgramIn {
+                        buf: &mut b,
+                        len: 0,
+                        peer: None,
+                    },
+                    DgramIn {
+                        buf: &mut c,
+                        len: 0,
+                        peer: None,
+                    },
+                ],
+                true,
+            )
+        })
+        .await
+        .unwrap();
+        assert_eq!(n, 3);
+        assert_eq!(&a[..3], b"one");
+        assert_eq!(&b[..3], b"two");
+        assert_eq!(&c[..5], b"three");
+        assert_eq!(receiver.stats().recvmmsg_calls, 1);
+        assert_eq!(receiver.stats().recvmmsg_max_msgs, 3);
+    }
+
+    #[tokio::test]
+    async fn peek_returns_the_same_datagram_until_consumed() {
+        let (mut sender, mut receiver) = connected_pair().await;
+        poll_fn(|cx| {
+            sender.poll_send(
+                cx,
+                &mut [DgramOut {
+                    data: b"peek",
+                    peer: None,
+                }],
+                false,
+            )
+        })
+        .await
+        .unwrap();
+
+        receiver.set_peek_mode(true);
+        let mut buf = [0u8; 8];
+        let mut got = 0;
+        let messages = poll_fn(|cx| {
+            let mut slots = [DgramIn {
+                buf: &mut buf,
+                len: 0,
+                peer: None,
+            }];
+            let polled = receiver.poll_recv(cx, &mut slots, false);
+            if let Poll::Ready(Ok(1)) = polled {
+                got = slots[0].len;
+            }
+            polled
+        })
+        .await
+        .unwrap();
+        assert_eq!(messages, 1);
+        assert_eq!(&buf[..got], b"peek");
+        buf.fill(0);
+        got = 0;
+        let messages = poll_fn(|cx| {
+            let mut slots = [DgramIn {
+                buf: &mut buf,
+                len: 0,
+                peer: None,
+            }];
+            let polled = receiver.poll_recv(cx, &mut slots, false);
+            if let Poll::Ready(Ok(1)) = polled {
+                got = slots[0].len;
+            }
+            polled
+        })
+        .await
+        .unwrap();
+        assert_eq!(messages, 1);
+        assert_eq!(&buf[..got], b"peek");
+
+        receiver.set_peek_mode(false);
+        buf.fill(0);
+        got = 0;
+        let messages = poll_fn(|cx| {
+            let mut slots = [DgramIn {
+                buf: &mut buf,
+                len: 0,
+                peer: None,
+            }];
+            let polled = receiver.poll_recv(cx, &mut slots, false);
+            if let Poll::Ready(Ok(1)) = polled {
+                got = slots[0].len;
+            }
+            polled
+        })
+        .await
+        .unwrap();
+        assert_eq!(messages, 1);
+        assert_eq!(&buf[..got], b"peek");
+
+        let pending = tokio::time::timeout(std::time::Duration::from_millis(50), {
+            poll_fn(|cx| {
+                receiver.poll_recv(
+                    cx,
+                    &mut [DgramIn {
+                        buf: &mut buf,
+                        len: 0,
+                        peer: None,
+                    }],
+                    false,
+                )
+            })
+        })
+        .await;
+        assert!(pending.is_err());
+    }
+
+    #[tokio::test]
+    async fn cached_datagram_survives_a_truncated_followup() {
+        let (mut sender, mut receiver) = connected_pair().await;
+        poll_fn(|cx| {
+            sender.poll_send(
+                cx,
+                &mut [
+                    DgramOut {
+                        data: b"keep",
+                        peer: None,
+                    },
+                    DgramOut {
+                        data: &[0u8; 64],
+                        peer: None,
+                    },
+                ],
+                true,
+            )
+        })
+        .await
+        .unwrap();
+
+        receiver.set_peek_mode(true);
+        let mut peek_buf = [0u8; 8];
+        poll_fn(|cx| {
+            receiver.poll_recv(
+                cx,
+                &mut [DgramIn {
+                    buf: &mut peek_buf,
+                    len: 0,
+                    peer: None,
+                }],
+                false,
+            )
+        })
+        .await
+        .unwrap();
+        assert_eq!(&peek_buf[..4], b"keep");
+
+        receiver.set_peek_mode(false);
+        let mut first = [0u8; 8];
+        let mut second = [0u8; 8];
+        let err = poll_fn(|cx| {
+            receiver.poll_recv(
+                cx,
+                &mut [
+                    DgramIn {
+                        buf: &mut first,
+                        len: 0,
+                        peer: None,
+                    },
+                    DgramIn {
+                        buf: &mut second,
+                        len: 0,
+                        peer: None,
+                    },
+                ],
+                true,
+            )
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+
+        let mut again = [0u8; 8];
+        let mut got = 0;
+        let n = poll_fn(|cx| {
+            let mut slots = [DgramIn {
+                buf: &mut again,
+                len: 0,
+                peer: None,
+            }];
+            let polled = receiver.poll_recv(cx, &mut slots, false);
+            if let Poll::Ready(Ok(1)) = polled {
+                got = slots[0].len;
+            }
+            polled
+        })
+        .await
+        .unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(&again[..got], b"keep");
+    }
+
+    #[tokio::test]
+    async fn recv_after_drain_is_pending() {
+        let (mut sender, mut receiver) = connected_pair().await;
+        poll_fn(|cx| {
+            sender.poll_send(
+                cx,
+                &mut [DgramOut {
+                    data: b"once",
+                    peer: None,
+                }],
+                false,
+            )
+        })
+        .await
+        .unwrap();
+
+        let mut buf = [0u8; 8];
+        poll_fn(|cx| {
+            receiver.poll_recv(
+                cx,
+                &mut [DgramIn {
+                    buf: &mut buf,
+                    len: 0,
+                    peer: None,
+                }],
+                true,
+            )
+        })
+        .await
+        .unwrap();
+
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        let polled = receiver.poll_recv(
+            &mut cx,
+            &mut [DgramIn {
+                buf: &mut buf,
+                len: 0,
+                peer: None,
+            }],
+            true,
+        );
+        assert!(polled.is_pending());
+    }
+
+    #[tokio::test]
+    async fn unconnected_send_uses_the_peer_from_the_last_recv() {
+        let sender = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let receiver = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let receiver_addr = receiver.local_addr().unwrap();
+        let mut sender = BatchIo::new(sender);
+        let mut receiver = BatchIo::new(receiver);
+
+        poll_fn(|cx| {
+            sender.poll_send(
+                cx,
+                &mut [DgramOut {
+                    data: b"ping",
+                    peer: Some(receiver_addr),
+                }],
+                false,
+            )
+        })
+        .await
+        .unwrap();
+
+        let mut buf = [0u8; 8];
+        poll_fn(|cx| {
+            receiver.set_waker(cx.waker());
+            receiver.poll_recv(
+                cx,
+                &mut [DgramIn {
+                    buf: &mut buf,
+                    len: 0,
+                    peer: None,
+                }],
+                false,
+            )
+        })
+        .await
+        .unwrap();
+
+        receiver.send(b"pong", None).unwrap();
+        let mut reply = [0u8; 8];
+        let mut got = 0;
+        let n = poll_fn(|cx| {
+            let mut slots = [DgramIn {
+                buf: &mut reply,
+                len: 0,
+                peer: None,
+            }];
+            let polled = sender.poll_recv(cx, &mut slots, false);
+            if let Poll::Ready(Ok(1)) = polled {
+                got = slots[0].len;
+            }
+            polled
+        })
+        .await
+        .unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(&reply[..got], b"pong");
+    }
+
+    #[cfg(dtls_batch)]
+    #[tokio::test]
+    async fn sendmmsg_and_recvmmsg_move_three_datagrams() {
+        use std::ptr;
+
+        use openssl::foreign_types::ForeignTypeRef;
+        use openssl::ssl::{Ssl, SslContext, SslDgram, SslMethod};
+        use openssl_sys::{BIO, BIO_recvmmsg, BIO_sendmmsg, SSL_get_rbio};
+
+        fn attach(socket: UdpSocket) -> SslDgram<BatchIo> {
+            let ctx = SslContext::builder(SslMethod::dtls_server())
+                .unwrap()
+                .build();
+            let ssl = Ssl::new(&ctx).unwrap();
+            SslDgram::new(ssl, BatchIo::new(socket)).unwrap()
+        }
+
+        fn bio_of(session: &SslDgram<BatchIo>) -> *mut BIO {
+            unsafe { SSL_get_rbio(session.ssl().as_ptr()) }
+        }
+
+        let left = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let right = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        left.connect(right.local_addr().unwrap()).await.unwrap();
+        right.connect(left.local_addr().unwrap()).await.unwrap();
+        let mut sender = attach(left);
+        let mut receiver = attach(right);
+
+        let mut payloads = [b"one".to_vec(), b"two".to_vec(), b"three".to_vec()];
+        let mut msgs: Vec<openssl_sys::BIO_MSG> = payloads
+            .iter_mut()
+            .map(|payload| openssl_sys::BIO_MSG {
+                data: payload.as_mut_ptr().cast(),
+                data_len: payload.len(),
+                peer: ptr::null_mut(),
+                local: ptr::null_mut(),
+                flags: 0,
+            })
+            .collect();
+        let sent = poll_fn(|cx| {
+            sender.get_mut().set_waker(cx.waker());
+            let mut processed = 0;
+            let rc = unsafe {
+                BIO_sendmmsg(
+                    bio_of(&sender),
+                    msgs.as_mut_ptr(),
+                    size_of::<openssl_sys::BIO_MSG>(),
+                    msgs.len(),
+                    0,
+                    &mut processed,
+                )
+            };
+            if rc == 1 && processed == 3 {
+                return Poll::Ready(processed);
+            }
+            if sender.get_ref().would_block() {
+                return Poll::Pending;
+            }
+            panic!("BIO_sendmmsg rc={rc} processed={processed}");
+        })
+        .await;
+        assert_eq!(sent, 3);
+        let stats = sender.get_ref().stats();
+        assert_eq!(stats.sendmmsg_calls, 1);
+        assert_eq!(stats.sendmmsg_max_msgs, 3);
+        assert_eq!(stats.write_calls, 0);
+
+        let mut bufs = [vec![0u8; 8], vec![0u8; 8], vec![0u8; 8]];
+        let mut incoming: Vec<openssl_sys::BIO_MSG> = bufs
+            .iter_mut()
+            .map(|buf| openssl_sys::BIO_MSG {
+                data: buf.as_mut_ptr().cast(),
+                data_len: buf.len(),
+                peer: ptr::null_mut(),
+                local: ptr::null_mut(),
+                flags: 0,
+            })
+            .collect();
+        let got = poll_fn(|cx| {
+            receiver.get_mut().set_waker(cx.waker());
+            let mut processed = 0;
+            let rc = unsafe {
+                BIO_recvmmsg(
+                    bio_of(&receiver),
+                    incoming.as_mut_ptr(),
+                    size_of::<openssl_sys::BIO_MSG>(),
+                    incoming.len(),
+                    0,
+                    &mut processed,
+                )
+            };
+            if rc == 1 && processed == 3 {
+                return Poll::Ready(processed);
+            }
+            if receiver.get_ref().would_block() {
+                return Poll::Pending;
+            }
+            panic!("BIO_recvmmsg rc={rc} processed={processed}");
+        })
+        .await;
+        assert_eq!(got, 3);
+        assert_eq!(&bufs[0][..incoming[0].data_len], b"one");
+        assert_eq!(&bufs[1][..incoming[1].data_len], b"two");
+        assert_eq!(&bufs[2][..incoming[2].data_len], b"three");
+        let stats = receiver.get_ref().stats();
+        assert_eq!(stats.recvmmsg_calls, 1);
+        assert_eq!(stats.recvmmsg_max_msgs, 3);
+        assert_eq!(stats.read_calls, 0);
+    }
+}

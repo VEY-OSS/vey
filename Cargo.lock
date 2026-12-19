@@ -2574,9 +2574,9 @@ dependencies = [
 
 [[package]]
 name = "variant-ssl"
-version = "0.18.7"
+version = "0.18.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5787f4c318d16452e750b3ed6491b7f59404cc08541813433f70df1e35803bfa"
+checksum = "fc843d9cb74f0502c73cf080afaf1341b083987cfaaa39f63713441f1f934838"
 dependencies = [
  "bitflags",
  "cfg-if",
@@ -2588,9 +2588,9 @@ dependencies = [
 
 [[package]]
 name = "variant-ssl-sys"
-version = "0.18.7"
+version = "0.18.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "11c93a7559a8341a48e821e28834f0d185ee0cfe077c71e1cbece9d104bbff27"
+checksum = "aa77ac2e073450b1de2307000216b557f3cbcaf412928709657d17fc1491af76"
 dependencies = [
  "aws-lc-fips-sys",
  "aws-lc-sys",
@@ -3501,6 +3501,7 @@ dependencies = [
  "tokio",
  "variant-ssl",
  "variant-ssl-sys",
+ "vey-io-sys",
  "windows-sys 0.101.0",
 ]
 
