@@ -323,8 +323,10 @@ impl BatchIo {
                 self.drive_socket(cx, false, || send_batch(fd, slots))
             }
             _ => {
-                use std::os::windows::io::AsRawSocket;
-                let sock = self.socket.as_raw_socket();
+                use std::os::windows::io::{AsRawSocket, BorrowedSocket};
+                // The `UdpSocket` stays borrowed for this call, so the handle
+                // remains open.
+                let sock = unsafe { BorrowedSocket::borrow_raw(self.socket.as_raw_socket()) };
                 self.drive_socket(cx, false, || send_batch(sock, slots))
             }
         }
@@ -345,8 +347,8 @@ impl BatchIo {
                 self.drive_socket(cx, true, || recv_batch(fd, slots))
             }
             _ => {
-                use std::os::windows::io::AsRawSocket;
-                let sock = self.socket.as_raw_socket();
+                use std::os::windows::io::{AsRawSocket, BorrowedSocket};
+                let sock = unsafe { BorrowedSocket::borrow_raw(self.socket.as_raw_socket()) };
                 self.drive_socket(cx, true, || recv_batch(sock, slots))
             }
         }
