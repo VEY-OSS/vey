@@ -198,6 +198,10 @@ impl KeylessRequest {
 }
 
 /// Decoded Cloudflare Keyless request frame received by a server.
+///
+/// Only the fields used by the server (`id`, `opcode`, `ski`, and `payload`)
+/// are retained; auxiliary routing/padding TLVs (`TAG_DIGEST`, `TAG_SNI`,
+/// `TAG_CLIENT_IP`, `TAG_SERVER_IP`, `TAG_PADDING`) are ignored.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct KeylessRequestFrame {
     pub id: u32,
@@ -206,7 +210,13 @@ pub struct KeylessRequestFrame {
     pub payload: Vec<u8>,
 }
 
-impl T1L2BVParse<'_> for KeylessRequestFrame {
+struct KeylessRequestTlvParser {
+    opcode: Option<u8>,
+    ski: Option<Vec<u8>>,
+    payload: Option<Vec<u8>>,
+}
+
+impl T1L2BVParse<'_> for KeylessRequestTlvParser {
     type Error = KeylessRequestDecodeError;
 
     fn no_enough_data() -> Self::Error {
@@ -217,16 +227,25 @@ impl T1L2BVParse<'_> for KeylessRequestFrame {
         match tag {
             TAG_DIGEST => {}
             TAG_SKI => {
-                self.ski = v.to_vec();
+                if self.ski.is_some() {
+                    return Err(KeylessRequestDecodeError::CorruptedMessage);
+                }
+                self.ski = Some(v.to_vec());
             }
             TAG_OPCODE => {
+                if self.opcode.is_some() {
+                    return Err(KeylessRequestDecodeError::CorruptedMessage);
+                }
                 if v.len() != 1 {
                     return Err(KeylessRequestDecodeError::InvalidItemLength(tag));
                 }
-                self.opcode = v[0];
+                self.opcode = Some(v[0]);
             }
             TAG_PAYLOAD => {
-                self.payload = v.to_vec();
+                if self.payload.is_some() {
+                    return Err(KeylessRequestDecodeError::CorruptedMessage);
+                }
+                self.payload = Some(v.to_vec());
             }
             TAG_PADDING => {}
             _ => {}
@@ -236,6 +255,10 @@ impl T1L2BVParse<'_> for KeylessRequestFrame {
 }
 
 impl KeylessRequestFrame {
+    /// Read and decode one request frame from `reader`.
+    ///
+    /// This method is not cancellation-safe: dropping the returned future mid-read
+    /// leaves `reader` at a partial frame boundary and the connection must be closed.
     pub async fn read<R>(
         reader: &mut R,
         buf: &mut Vec<u8>,
@@ -254,14 +277,21 @@ impl KeylessRequestFrame {
             KeylessFrameError::ReadFailed(err) => KeylessRequestDecodeError::ReadFailed(err),
         })?;
 
-        let mut frame = KeylessRequestFrame {
-            id,
-            opcode: 0,
-            ski: Vec::new(),
-            payload: Vec::new(),
+        let mut parser = KeylessRequestTlvParser {
+            opcode: None,
+            ski: None,
+            payload: None,
         };
-        frame.parse_tlv(buf)?;
-        Ok(frame)
+        parser.parse_tlv(buf)?;
+        let Some(opcode) = parser.opcode else {
+            return Err(KeylessRequestDecodeError::CorruptedMessage);
+        };
+        Ok(KeylessRequestFrame {
+            id,
+            opcode,
+            ski: parser.ski.unwrap_or_default(),
+            payload: parser.payload.unwrap_or_default(),
+        })
     }
 }
 
@@ -436,6 +466,21 @@ mod tests {
         assert!(matches!(
             KeylessRequestFrame::read(&mut bad_op_len, &mut buf).await,
             Err(KeylessRequestDecodeError::InvalidItemLength(TAG_OPCODE))
+        ));
+
+        let mut missing_op: &[u8] = &[0x01, 0x00, 0x00, 0x03, 0, 0, 0, 1, TAG_PAYLOAD, 0x00, 0x00];
+        assert!(matches!(
+            KeylessRequestFrame::read(&mut missing_op, &mut buf).await,
+            Err(KeylessRequestDecodeError::CorruptedMessage)
+        ));
+
+        let mut dup_op: &[u8] = &[
+            0x01, 0x00, 0x00, 0x08, 0, 0, 0, 1, TAG_OPCODE, 0x00, 0x01, 0xF1, TAG_OPCODE, 0x00,
+            0x01, 0xF1,
+        ];
+        assert!(matches!(
+            KeylessRequestFrame::read(&mut dup_op, &mut buf).await,
+            Err(KeylessRequestDecodeError::CorruptedMessage)
         ));
     }
 }

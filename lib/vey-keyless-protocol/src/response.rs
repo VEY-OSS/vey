@@ -9,21 +9,21 @@ use vey_codec::tlv::{T1L2BVParse, TlvParse};
 
 use crate::frame::{KeylessFrameError, read_frame};
 use crate::{
-    ITEM_HEADER_LENGTH, KeylessLocalError, KeylessResponseError, KeylessServerError,
-    MESSAGE_HEADER_LENGTH, PROTOCOL_VERSION_MAJOR, PROTOCOL_VERSION_MINOR, RSP_OPCODE_DATA,
-    RSP_OPCODE_ERROR, RSP_OPCODE_PONG, TAG_OPCODE, TAG_PADDING, TAG_PAYLOAD,
+    ITEM_HEADER_LENGTH, KeylessEncodeError, KeylessLocalError, KeylessResponseError,
+    KeylessServerError, MESSAGE_HEADER_LENGTH, PROTOCOL_VERSION_MAJOR, PROTOCOL_VERSION_MINOR,
+    RSP_OPCODE_DATA, RSP_OPCODE_ERROR, RSP_OPCODE_PONG, TAG_OPCODE, TAG_PADDING, TAG_PAYLOAD,
 };
 
 const RESPONSE_PREFIX_LEN: usize =
     MESSAGE_HEADER_LENGTH + ITEM_HEADER_LENGTH + 1 + ITEM_HEADER_LENGTH;
 
 /// Encode a `Response` (`0xF0`) wire message.
-pub fn encode_data_response(id: u32, payload: &[u8]) -> Vec<u8> {
+pub fn encode_data_response(id: u32, payload: &[u8]) -> Result<Vec<u8>, KeylessEncodeError> {
     encode_payload_response(id, RSP_OPCODE_DATA, payload)
 }
 
 /// Encode a `Pong` (`0xF2`) wire message.
-pub fn encode_pong_response(id: u32, payload: &[u8]) -> Vec<u8> {
+pub fn encode_pong_response(id: u32, payload: &[u8]) -> Result<Vec<u8>, KeylessEncodeError> {
     encode_payload_response(id, RSP_OPCODE_PONG, payload)
 }
 
@@ -50,11 +50,21 @@ pub fn encode_error_response(id: u32, code: u8) -> Vec<u8> {
     ]
 }
 
-fn encode_payload_response(id: u32, opcode: u8, payload: &[u8]) -> Vec<u8> {
-    let item_len = payload.len() as u16;
+fn encode_payload_response(
+    id: u32,
+    opcode: u8,
+    payload: &[u8],
+) -> Result<Vec<u8>, KeylessEncodeError> {
+    let item_len = u16::try_from(payload.len())
+        .map_err(|_| KeylessEncodeError::PayloadTooLong(payload.len()))?;
     let [item_len_h, item_len_l] = item_len.to_be_bytes();
 
-    let msg_len = (payload.len() + RESPONSE_PREFIX_LEN - MESSAGE_HEADER_LENGTH) as u16;
+    let body_len = payload
+        .len()
+        .checked_add(RESPONSE_PREFIX_LEN - MESSAGE_HEADER_LENGTH)
+        .ok_or(KeylessEncodeError::MessageTooLong(usize::MAX))?;
+    let msg_len =
+        u16::try_from(body_len).map_err(|_| KeylessEncodeError::MessageTooLong(body_len))?;
     let [msg_len_h, msg_len_l] = msg_len.to_be_bytes();
 
     let b = id.to_be_bytes();
@@ -78,7 +88,7 @@ fn encode_payload_response(id: u32, opcode: u8, payload: &[u8]) -> Vec<u8> {
     let mut buf = Vec::with_capacity(payload.len() + RESPONSE_PREFIX_LEN);
     buf.extend_from_slice(&prefix);
     buf.extend_from_slice(payload);
-    buf
+    Ok(buf)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -89,8 +99,8 @@ pub enum KeylessResponseBody {
 }
 
 struct KeylessResponseTlvParser<'a> {
-    opcode: u8,
-    payload: &'a [u8],
+    opcode: Option<u8>,
+    payload: Option<&'a [u8]>,
 }
 
 impl<'a> T1L2BVParse<'a> for KeylessResponseTlvParser<'a> {
@@ -103,12 +113,20 @@ impl<'a> T1L2BVParse<'a> for KeylessResponseTlvParser<'a> {
     fn parse_value(&mut self, tag: u8, v: &'a [u8]) -> Result<(), Self::Error> {
         match tag {
             TAG_OPCODE => {
+                if self.opcode.is_some() {
+                    return Err(KeylessLocalError::InvalidItemTag(tag));
+                }
                 if v.len() != 1 {
                     return Err(KeylessLocalError::InvalidItemLength(tag));
                 }
-                self.opcode = v[0];
+                self.opcode = Some(v[0]);
             }
-            TAG_PAYLOAD => self.payload = v,
+            TAG_PAYLOAD => {
+                if self.payload.is_some() {
+                    return Err(KeylessLocalError::InvalidItemTag(tag));
+                }
+                self.payload = Some(v);
+            }
             TAG_PADDING => {}
             _ => return Err(KeylessLocalError::InvalidItemTag(tag)),
         }
@@ -119,25 +137,31 @@ impl<'a> T1L2BVParse<'a> for KeylessResponseTlvParser<'a> {
 impl<'a> KeylessResponseTlvParser<'a> {
     fn new() -> Self {
         KeylessResponseTlvParser {
-            opcode: 0,
-            payload: &[],
+            opcode: None,
+            payload: None,
         }
     }
 
     fn parse_buf(&mut self, buf: &'a [u8]) -> Result<KeylessResponseBody, KeylessLocalError> {
         self.parse_tlv(buf)?;
-        match self.opcode {
-            RSP_OPCODE_DATA => Ok(KeylessResponseBody::Data(self.payload.to_vec())),
-            RSP_OPCODE_PONG => Ok(KeylessResponseBody::Pong(self.payload.to_vec())),
+        let Some(opcode) = self.opcode else {
+            return Err(KeylessLocalError::NotEnoughData);
+        };
+        let Some(payload) = self.payload else {
+            return Err(KeylessLocalError::NotEnoughData);
+        };
+        match opcode {
+            RSP_OPCODE_DATA => Ok(KeylessResponseBody::Data(payload.to_vec())),
+            RSP_OPCODE_PONG => Ok(KeylessResponseBody::Pong(payload.to_vec())),
             RSP_OPCODE_ERROR => {
-                if self.payload.len() != 1 {
+                if payload.len() != 1 {
                     return Err(KeylessLocalError::InvalidItemLength(TAG_PAYLOAD));
                 }
                 Ok(KeylessResponseBody::Error(KeylessServerError::from(
-                    self.payload[0],
+                    payload[0],
                 )))
             }
-            _ => Err(KeylessLocalError::InvalidOpCode(self.opcode)),
+            _ => Err(KeylessLocalError::InvalidOpCode(opcode)),
         }
     }
 }
@@ -168,11 +192,11 @@ impl KeylessResponse {
         self.body
     }
 
-    pub fn encode(&self) -> Vec<u8> {
+    pub fn encode(&self) -> Result<Vec<u8>, KeylessEncodeError> {
         match &self.body {
             KeylessResponseBody::Data(data) => encode_data_response(self.id, data),
             KeylessResponseBody::Pong(data) => encode_pong_response(self.id, data),
-            KeylessResponseBody::Error(err) => encode_error_response(self.id, err.code()),
+            KeylessResponseBody::Error(err) => Ok(encode_error_response(self.id, err.code())),
         }
     }
 
@@ -196,6 +220,10 @@ impl KeylessResponse {
         }
     }
 
+    /// Read and decode one response frame from `reader`.
+    ///
+    /// This method is not cancellation-safe: dropping the returned future mid-read
+    /// leaves `reader` at a partial frame boundary and the connection must be closed.
     pub async fn read<R>(reader: &mut R, buf: &mut Vec<u8>) -> Result<Self, KeylessLocalError>
     where
         R: AsyncRead + Unpin,
@@ -221,7 +249,7 @@ mod tests {
 
     #[tokio::test]
     async fn encode_and_read_data_response() {
-        let raw = encode_data_response(42, b"signature-bytes");
+        let raw = encode_data_response(42, b"signature-bytes").unwrap();
         let mut cursor = raw.as_slice();
         let mut buf = Vec::new();
         let rsp = KeylessResponse::read(&mut cursor, &mut buf).await.unwrap();
@@ -230,7 +258,7 @@ mod tests {
             rsp.body(),
             &KeylessResponseBody::Data(b"signature-bytes".to_vec())
         );
-        assert_eq!(rsp.encode(), raw);
+        assert_eq!(rsp.encode().unwrap(), raw);
         assert_eq!(rsp.clone().into_data().unwrap(), b"signature-bytes");
         assert!(matches!(
             rsp.into_pong(),
@@ -242,12 +270,12 @@ mod tests {
 
     #[tokio::test]
     async fn encode_and_read_pong_response() {
-        let raw = encode_pong_response(7, b"ping-echo");
+        let raw = encode_pong_response(7, b"ping-echo").unwrap();
         let mut cursor = raw.as_slice();
         let mut buf = Vec::new();
         let rsp = KeylessResponse::read(&mut cursor, &mut buf).await.unwrap();
         assert_eq!(rsp.id(), 7);
-        assert_eq!(rsp.encode(), raw);
+        assert_eq!(rsp.encode().unwrap(), raw);
         assert_eq!(rsp.clone().into_pong().unwrap(), b"ping-echo");
         assert!(matches!(
             rsp.into_data(),
@@ -269,7 +297,7 @@ mod tests {
             let expected = KeylessServerError::from(err_code);
             assert_eq!(expected.code(), code);
             assert_eq!(rsp.body(), &KeylessResponseBody::Error(expected));
-            assert_eq!(rsp.encode(), raw);
+            assert_eq!(rsp.encode().unwrap(), raw);
             assert!(matches!(
                 rsp.into_data(),
                 Err(KeylessResponseError::ServerError(e)) if e == expected
@@ -283,6 +311,20 @@ mod tests {
         assert_eq!(
             rsp.body(),
             &KeylessResponseBody::Error(KeylessServerError::Unknown(0x7F))
+        );
+    }
+
+    #[test]
+    fn encode_rejects_oversized_response_payloads() {
+        let max_payload = u16::MAX as usize - (RESPONSE_PREFIX_LEN - MESSAGE_HEADER_LENGTH);
+        assert!(encode_data_response(1, &vec![0u8; max_payload]).is_ok());
+        assert_eq!(
+            encode_data_response(1, &vec![0u8; max_payload + 1]),
+            Err(KeylessEncodeError::MessageTooLong(u16::MAX as usize + 1))
+        );
+        assert_eq!(
+            encode_pong_response(1, &vec![0u8; u16::MAX as usize + 1]),
+            Err(KeylessEncodeError::PayloadTooLong(u16::MAX as usize + 1))
         );
     }
 
@@ -326,8 +368,57 @@ mod tests {
             Err(KeylessLocalError::InvalidItemTag(0x99))
         ));
 
+        // Missing payload item
+        let no_payload = [
+            0x01,
+            0x00,
+            0x00,
+            0x04,
+            0,
+            0,
+            0,
+            1,
+            TAG_OPCODE,
+            0x00,
+            0x01,
+            RSP_OPCODE_DATA,
+        ];
+        let mut c = no_payload.as_slice();
+        assert!(matches!(
+            KeylessResponse::read(&mut c, &mut buf).await,
+            Err(KeylessLocalError::NotEnoughData)
+        ));
+
+        // Duplicate opcode item
+        let dup_op = [
+            0x01,
+            0x00,
+            0x00,
+            0x0B,
+            0,
+            0,
+            0,
+            1,
+            TAG_OPCODE,
+            0x00,
+            0x01,
+            RSP_OPCODE_DATA,
+            TAG_OPCODE,
+            0x00,
+            0x01,
+            RSP_OPCODE_DATA,
+            TAG_PAYLOAD,
+            0x00,
+            0x00,
+        ];
+        let mut c = dup_op.as_slice();
+        assert!(matches!(
+            KeylessResponse::read(&mut c, &mut buf).await,
+            Err(KeylessLocalError::InvalidItemTag(TAG_OPCODE))
+        ));
+
         // Invalid error payload length
-        let bad_err = encode_payload_response(1, RSP_OPCODE_ERROR, &[0x01, 0x02]);
+        let bad_err = encode_payload_response(1, RSP_OPCODE_ERROR, &[0x01, 0x02]).unwrap();
         let mut c = bad_err.as_slice();
         assert!(matches!(
             KeylessResponse::read(&mut c, &mut buf).await,
@@ -335,7 +426,7 @@ mod tests {
         ));
 
         // Invalid opcode
-        let bad_op = encode_payload_response(1, 0xAA, &[]);
+        let bad_op = encode_payload_response(1, 0xAA, &[]).unwrap();
         let mut c = bad_op.as_slice();
         assert!(matches!(
             KeylessResponse::read(&mut c, &mut buf).await,

@@ -111,7 +111,7 @@ async fn serve_stream<S>(
 
 fn handle_request(req: &KeylessRequestFrame) -> Vec<u8> {
     if req.opcode == KeylessOpCode::Ping.as_u8() {
-        return vey_keyless_protocol::encode_pong_response(req.id, &req.payload);
+        return vey_keyless_protocol::encode_pong_response(req.id, &req.payload).unwrap();
     }
     if req.ski == b"missing-key" {
         return vey_keyless_protocol::encode_error_response(
@@ -122,7 +122,7 @@ fn handle_request(req: &KeylessRequestFrame) -> Vec<u8> {
     let mut out = Vec::with_capacity(4 + req.payload.len());
     out.extend_from_slice(b"sig:");
     out.extend_from_slice(&req.payload);
-    vey_keyless_protocol::encode_data_response(req.id, &out)
+    vey_keyless_protocol::encode_data_response(req.id, &out).unwrap()
 }
 
 async fn spawn_mock_tcp_server(
