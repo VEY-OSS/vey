@@ -34,6 +34,21 @@ enum Role {
     Accept,
 }
 
+#[cfg(async_engine)]
+#[derive(Clone, Copy)]
+enum PendingOp {
+    Read,
+    Write,
+    Shutdown,
+}
+
+#[derive(Clone, Copy)]
+enum SslOp {
+    Read,
+    Write,
+    Shutdown,
+}
+
 /// Client handshake over [`DtlsStream`].
 ///
 /// `SslMode::ASYNC` is driven the same way as [`crate::SslConnector`]: an
@@ -68,11 +83,18 @@ struct IoTimer {
 ///
 /// Application reads and writes are one record at a time. The UDP BIO still
 /// accepts a batch whenever OpenSSL calls `BIO_sendmmsg` or `BIO_recvmmsg`.
+///
+/// `SslMode::ASYNC` stays on the handshake worker. Drop detaches the SSL and
+/// drains a paused `ASYNC_JOB` so the engine thread is not left holding it.
 pub struct DtlsStream {
-    bio: SslDgram<BatchIo>,
+    bio: Option<SslDgram<BatchIo>>,
     timer: IoTimer,
     #[cfg(async_engine)]
     async_engine: Option<AsyncEnginePoller>,
+    #[cfg(async_engine)]
+    async_worker: Option<AsyncWorkerHandle>,
+    #[cfg(async_engine)]
+    pending_op: Option<PendingOp>,
 }
 
 impl DtlsConnector {
@@ -119,31 +141,84 @@ impl DtlsAcceptor {
     }
 }
 
+#[cfg(async_engine)]
+impl Drop for DtlsStream {
+    fn drop(&mut self) {
+        let Some(worker) = self.async_worker.clone() else {
+            return;
+        };
+        let waiting = self
+            .bio
+            .as_ref()
+            .is_some_and(|bio| bio.ssl().waiting_for_async());
+        if !waiting {
+            return;
+        }
+        let Some(drain_stream) = worker.run(|| detach_dgram(&mut self.bio)) else {
+            return;
+        };
+        if let Some(async_engine) = self.async_engine.take() {
+            let op = self.pending_op.unwrap_or(PendingOp::Read);
+            worker.spawn_drain(drain_dtls_stream_job(drain_stream, async_engine, op));
+        }
+    }
+}
+
 impl DtlsStream {
+    fn bio(&self) -> &SslDgram<BatchIo> {
+        self.bio.as_ref().expect("dtls bio")
+    }
+
+    fn bio_mut(&mut self) -> &mut SslDgram<BatchIo> {
+        self.bio.as_mut().expect("dtls bio")
+    }
+
     pub fn ssl(&self) -> &SslRef {
-        self.bio.ssl()
+        self.bio().ssl()
     }
 
     pub fn ssl_mut(&mut self) -> &mut SslRef {
-        self.bio.ssl_mut()
+        self.bio_mut().ssl_mut()
     }
 
     pub fn set_mtu(&mut self, mtu: u32) -> Result<(), ErrorStack> {
         self.ssl_mut().set_mtu(mtu)?;
-        self.bio.get_mut().set_mtu(mtu);
+        self.bio_mut().get_mut().set_mtu(mtu);
         Ok(())
     }
 
     pub fn batch_stats(&self) -> DtlsBatchStats {
-        self.bio.get_ref().stats()
+        self.bio().get_ref().stats()
     }
 
     pub fn poll_recv(&mut self, cx: &mut Context<'_>, buf: &mut [u8]) -> Poll<io::Result<usize>> {
-        self.poll_ssl(cx, "read", true, |ssl| ssl_read(ssl, buf))
+        #[cfg(async_engine)]
+        {
+            self.pending_op = Some(PendingOp::Read);
+        }
+        self.poll_ssl(
+            cx,
+            "read",
+            true,
+            SslOp::Read,
+            buf.as_mut_ptr() as usize,
+            buf.len(),
+        )
     }
 
     pub fn poll_send(&mut self, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
-        self.poll_ssl(cx, "write", false, |ssl| ssl_write(ssl, buf))
+        #[cfg(async_engine)]
+        {
+            self.pending_op = Some(PendingOp::Write);
+        }
+        self.poll_ssl(
+            cx,
+            "write",
+            false,
+            SslOp::Write,
+            buf.as_ptr() as usize,
+            buf.len(),
+        )
     }
 
     pub async fn recv(&mut self, buf: &mut [u8]) -> io::Result<usize> {
@@ -155,8 +230,12 @@ impl DtlsStream {
     }
 
     pub fn poll_shutdown(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        #[cfg(async_engine)]
+        {
+            self.pending_op = Some(PendingOp::Shutdown);
+        }
         // `ZERO_RETURN` means the peer already sent `close_notify`.
-        self.poll_ssl(cx, "shutdown", true, ssl_shutdown)
+        self.poll_ssl(cx, "shutdown", true, SslOp::Shutdown, 0, 0)
             .map(|result| result.map(|_| ()))
     }
 
@@ -169,11 +248,17 @@ impl DtlsStream {
         cx: &mut Context<'_>,
         action: &'static str,
         eof_ok: bool,
-        mut op: impl FnMut(*mut openssl_sys::SSL) -> Result<usize, ErrorCode>,
+        op: SslOp,
+        ptr: usize,
+        len: usize,
     ) -> Poll<io::Result<usize>> {
         #[cfg(async_engine)]
         if self.async_engine.is_some() {
-            if let Err(err) = crate::async_job::async_thread_init_from_env() {
+            // The worker thread initializes itself inside `invoke_ssl`. This
+            // thread only needs the init when it runs the SSL call directly.
+            if self.async_worker.is_none()
+                && let Err(err) = crate::async_job::async_thread_init_from_env()
+            {
                 return Poll::Ready(Err(io::Error::other(err)));
             }
             if let Some(engine) = &self.async_engine {
@@ -181,30 +266,45 @@ impl DtlsStream {
             }
         }
         for _ in 0..HANDSHAKE_STEPS {
-            self.bio.get_mut().set_waker(cx.waker());
-            self.bio.get_mut().clear_would_block();
-            if !waiting_for_async(self.bio.ssl()) {
-                let due = self.timer.consume_due(cx, &mut self.bio)?;
-                if due && self.bio.get_ref().would_block() {
-                    self.timer.arm(self.bio.ssl());
+            self.bio_mut().get_mut().set_waker(cx.waker());
+            self.bio_mut().get_mut().clear_would_block();
+            if !waiting_for_async(self.bio().ssl()) {
+                let due = self
+                    .timer
+                    .consume_due(cx, self.bio.as_mut().expect("dtls bio"))?;
+                if due && self.bio.as_ref().expect("dtls bio").get_ref().would_block() {
+                    self.timer.arm(self.bio.as_ref().expect("dtls bio").ssl());
                     if self.timer.already_due(cx) {
                         continue;
                     }
                     return Poll::Pending;
                 }
             }
-            self.bio.get_mut().clear_would_block();
-            let code = op(self.bio.ssl().as_ptr());
+            self.bio_mut().get_mut().clear_would_block();
+            let code = match self.invoke_ssl(op, ptr, len) {
+                Ok(code) => code,
+                Err(err) => return Poll::Ready(Err(err)),
+            };
             match code {
-                Ok(n) => return Poll::Ready(Ok(n)),
+                Ok(n) => {
+                    #[cfg(async_engine)]
+                    {
+                        self.pending_op = None;
+                    }
+                    return Poll::Ready(Ok(n));
+                }
                 Err(ErrorCode::ZERO_RETURN) if eof_ok => {
                     clear_ssl_errors();
+                    #[cfg(async_engine)]
+                    {
+                        self.pending_op = None;
+                    }
                     return Poll::Ready(Ok(0));
                 }
                 Err(code) if wants_io(code) => {
                     clear_ssl_errors();
-                    if self.bio.get_ref().would_block() {
-                        self.timer.arm(self.bio.ssl());
+                    if self.bio.as_ref().expect("dtls bio").get_ref().would_block() {
+                        self.timer.arm(self.bio.as_ref().expect("dtls bio").ssl());
                         if self.timer.already_due(cx) {
                             continue;
                         }
@@ -226,7 +326,7 @@ impl DtlsStream {
                     return Poll::Pending;
                 }
                 Err(code) => {
-                    let bio_err = self.bio.get_mut().take_error();
+                    let bio_err = self.bio_mut().get_mut().take_error();
                     return Poll::Ready(Err(ssl_failure(action, code, bio_err)));
                 }
             }
@@ -234,12 +334,55 @@ impl DtlsStream {
         Poll::Ready(Err(io::Error::other("dtls operation did not settle")))
     }
 
+    /// Run one SSL call. With a worker, the call happens on that thread.
+    ///
+    /// `ptr`/`len` describe the caller's buffer. `AsyncWorkerHandle::run`
+    /// blocks until the closure returns, so the buffer stays borrowed for the
+    /// whole call. The pointer is passed as `usize` because a raw pointer is
+    /// not `Send`.
+    fn invoke_ssl(
+        &mut self,
+        op: SslOp,
+        ptr: usize,
+        len: usize,
+    ) -> io::Result<Result<usize, ErrorCode>> {
+        let ssl = self.bio().ssl().as_ptr() as usize;
+        let invoke = move || -> io::Result<Result<usize, ErrorCode>> {
+            #[cfg(async_engine)]
+            crate::async_job::async_thread_init_from_env().map_err(io::Error::other)?;
+            let ssl = ssl as *mut openssl_sys::SSL;
+            let code = match op {
+                SslOp::Read => {
+                    let buf = unsafe { std::slice::from_raw_parts_mut(ptr as *mut u8, len) };
+                    ssl_read(ssl, buf)
+                }
+                SslOp::Write => {
+                    let buf = unsafe { std::slice::from_raw_parts(ptr as *const u8, len) };
+                    ssl_write(ssl, buf)
+                }
+                SslOp::Shutdown => ssl_shutdown(ssl),
+            };
+            Ok(code)
+        };
+        #[cfg(async_engine)]
+        if let Some(worker) = &self.async_worker {
+            return worker.run(invoke);
+        }
+        invoke()
+    }
+
     #[cfg(async_engine)]
     fn poll_async_engine(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        let Some(engine) = self.async_engine.as_mut() else {
+        let DtlsStream {
+            bio, async_engine, ..
+        } = self;
+        let Some(engine) = async_engine.as_mut() else {
             return Poll::Ready(Err(io::Error::other("async engine poller is not set")));
         };
-        engine.poll_ready(self.bio.ssl(), cx)
+        let Some(bio) = bio.as_ref() else {
+            return Poll::Ready(Err(io::Error::other("dtls bio")));
+        };
+        engine.poll_ready(bio.ssl(), cx)
     }
 }
 
@@ -255,9 +398,9 @@ impl Drop for Handshake {
 }
 
 impl Handshake {
-    fn new(ssl: Ssl, socket: UdpSocket, role: Role) -> io::Result<Self> {
+    fn new(mut ssl: Ssl, socket: UdpSocket, role: Role) -> io::Result<Self> {
         #[cfg(async_engine)]
-        let async_engine = AsyncEnginePoller::new(&ssl).map_err(io::Error::other)?;
+        let async_engine = AsyncEnginePoller::new(&mut ssl).map_err(io::Error::other)?;
         #[cfg(async_engine)]
         let async_worker = AsyncWorkerHandle::for_ssl(&ssl);
         // Leave an MTU the caller already set. Otherwise OpenSSL asks the BIO,
@@ -285,10 +428,14 @@ impl Handshake {
 
     fn into_stream(mut self) -> DtlsStream {
         DtlsStream {
-            bio: self.bio.take().expect("dtls handshake bio"),
+            bio: Some(self.bio.take().expect("dtls handshake bio")),
             timer: IoTimer::new(),
             #[cfg(async_engine)]
             async_engine: self.async_engine.take(),
+            #[cfg(async_engine)]
+            async_worker: self.async_worker.take(),
+            #[cfg(async_engine)]
+            pending_op: None,
         }
     }
 
@@ -606,6 +753,47 @@ fn detach_dgram(bio: &mut Option<SslDgram<BatchIo>>) -> Option<openssl::ssl::Ssl
     let drain = openssl::ssl::SslStream::new(owned, NullIo).ok()?;
     drop(dgram);
     Some(drain)
+}
+
+#[cfg(async_engine)]
+async fn drain_dtls_stream_job(
+    mut stream: openssl::ssl::SslStream<NullIo>,
+    mut async_engine: AsyncEnginePoller,
+    op: PendingOp,
+) {
+    let mut scratch = [0u8; 1];
+    let _ = poll_fn(|cx| -> Poll<io::Result<()>> {
+        async_engine.set_cx(cx);
+        loop {
+            if !stream.ssl().waiting_for_async() {
+                return Poll::Ready(Ok(()));
+            }
+            let err = match op {
+                PendingOp::Read => match stream.ssl_read(&mut scratch) {
+                    Ok(_) => return Poll::Ready(Ok(())),
+                    Err(err) => err,
+                },
+                PendingOp::Write => match stream.ssl_write(&scratch) {
+                    Ok(_) => return Poll::Ready(Ok(())),
+                    Err(err) => err,
+                },
+                PendingOp::Shutdown => match stream.shutdown() {
+                    Ok(_) => return Poll::Ready(Ok(())),
+                    Err(err) => err,
+                },
+            };
+            match err.code() {
+                ErrorCode::WANT_ASYNC => {
+                    ready!(async_engine.poll_ready(stream.ssl(), cx))?;
+                }
+                ErrorCode::WANT_ASYNC_JOB => {
+                    ready!(async_engine.poll_retry_later(cx));
+                }
+                _ => return Poll::Ready(Ok(())),
+            }
+        }
+    })
+    .await;
 }
 
 #[cfg(async_engine)]
