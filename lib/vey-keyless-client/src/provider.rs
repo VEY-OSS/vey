@@ -16,13 +16,14 @@ use openssl::pkey_ctx::PkeyCtx;
 use openssl::rsa::Padding;
 use openssl::sign::{RsaPssSaltlen, Signer};
 
-use vey_keyless_protocol::{KeylessOpCode, KeylessRequestBuilder};
+use vey_keyless_protocol::{KeylessOpCode, KeylessRequestBuilder, KeylessServerError};
 use vey_openssl::{
     DecryptRequest, ExternalKeyProvider, ExternalPrivateKey, MlDsaParam, PrivateKeyId,
     PrivateKeyOperation, RsaDecryptPadding, SignHash, SignRequest,
 };
 
 use crate::KeylessClient;
+use crate::error::KeylessClientError;
 
 /// `ExternalKeyProvider` backed by a Cloudflare Keyless client.
 ///
@@ -74,7 +75,7 @@ impl KeylessExternalKeyProvider {
                             warn!("keyless request failed ({e}), falling back to local key");
                             op.execute(&key)
                         } else {
-                            Err(io::Error::other(e))
+                            Err(map_keyless_error(e))
                         }
                     }
                 }
@@ -303,13 +304,24 @@ impl LocalKeyOp {
                 };
                 ctx.set_rsa_padding(pad).map_err(io::Error::other)?;
                 let mut out = vec![0u8; key.size()];
-                let len = ctx
-                    .decrypt(ciphertext, Some(&mut out))
-                    .map_err(io::Error::other)?;
+                let len = ctx.decrypt(ciphertext, Some(&mut out)).map_err(|e| {
+                    // Surface PKCS#1 decrypt failures as InvalidData so OpenSSL's
+                    // TLS 1.2 RSA path can apply RFC 5246 §7.4.7.1 random-PMS fallback.
+                    io::Error::new(io::ErrorKind::InvalidData, e)
+                })?;
                 out.truncate(len);
                 Ok(out)
             }
         }
+    }
+}
+
+fn map_keyless_error(err: KeylessClientError) -> io::Error {
+    match err {
+        KeylessClientError::ServerError(KeylessServerError::CryptographyFailure) => {
+            io::Error::new(io::ErrorKind::InvalidData, err)
+        }
+        other => io::Error::other(other),
     }
 }
 
@@ -373,5 +385,26 @@ fn mldsa_opcode(param: MlDsaParam) -> KeylessOpCode {
         MlDsaParam::MlDsa44 => KeylessOpCode::MlDsa44Sign,
         MlDsaParam::MlDsa65 => KeylessOpCode::MlDsa65Sign,
         MlDsaParam::MlDsa87 => KeylessOpCode::MlDsa87Sign,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cryptography_failure_maps_to_invalid_data() {
+        let err = map_keyless_error(KeylessClientError::ServerError(
+            KeylessServerError::CryptographyFailure,
+        ));
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn other_server_errors_stay_other() {
+        let err = map_keyless_error(KeylessClientError::ServerError(
+            KeylessServerError::KeyNotFound,
+        ));
+        assert_eq!(err.kind(), io::ErrorKind::Other);
     }
 }

@@ -19,8 +19,8 @@ use openssl_sys::{SSL, SSL_CTX, SSL_get_SSL_CTX, SSL_get_certificate};
 
 use super::slot::with_current_slot;
 use super::{
-    DecryptRequest, ExternalKeyProvider, ExternalPrivateKey, MlDsaParam, RsaDecryptPadding,
-    SignHash, SignRequest, SslContextPrivateKeyExt, SslPrivateKeyExt,
+    DecryptRequest, ExternalKeyProvider, ExternalPrivateKey, MlDsaParam, PrivateKeyId,
+    RsaDecryptPadding, SignHash, SignRequest, SslContextPrivateKeyExt, SslPrivateKeyExt,
 };
 
 const SSL_PRIVATE_KEY_SUCCESS: c_int = 0;
@@ -109,13 +109,21 @@ impl CtxPrivateKeyData {
             }
         }
         let cert_ptr = unsafe { SSL_get_certificate(ssl) };
-        if !cert_ptr.is_null()
-            && let Some(key) = self
+        if !cert_ptr.is_null() {
+            if let Some(key) = self
                 .keys
                 .iter()
                 .find(|key| key.certificate().as_ptr() == cert_ptr)
-        {
-            return Some(key.clone());
+            {
+                return Some(key.clone());
+            }
+            // Pointer equality can miss re-parsed certificate copies; fall back to SKI.
+            let cert = unsafe { X509Ref::from_ptr(cert_ptr) };
+            if let Ok(ski) = PrivateKeyId::from_x509(cert)
+                && let Some(key) = self.keys.iter().find(|key| *key.ski() == ski)
+            {
+                return Some(key.clone());
+            }
         }
         if self.keys.len() == 1 {
             return Some(self.keys[0].clone());
@@ -161,13 +169,12 @@ impl SslContextPrivateKeyExt for SslContextBuilder {
         let idx = ctx_ex_index()?;
         {
             let Some(data) = self.ex_data_mut(idx) else {
-                return Err(ErrorStack::get().into());
+                return Err(anyhow::anyhow!("external private key provider is not set"));
             };
-            if let Some(existing) = data
-                .keys
-                .iter_mut()
-                .find(|existing| existing.certificate().as_ptr() == key.certificate().as_ptr())
-            {
+            if let Some(existing) = data.keys.iter_mut().find(|existing| {
+                existing.certificate().as_ptr() == key.certificate().as_ptr()
+                    || existing.ski() == key.ski()
+            }) {
                 *existing = key.clone();
             } else {
                 data.keys.push(key.clone());

@@ -42,6 +42,7 @@ const OSSL_PARAM_INTEGER: c_uint = 1;
 const OSSL_PARAM_UNSIGNED_INTEGER: c_uint = 2;
 const OSSL_PARAM_UTF8_STRING: c_uint = 4;
 const OSSL_PARAM_OCTET_STRING: c_uint = 5;
+const OSSL_PARAM_UTF8_PTR: c_uint = 6;
 
 const OSSL_FUNC_PROVIDER_TEARDOWN: c_int = 1024;
 const OSSL_FUNC_PROVIDER_GETTABLE_PARAMS: c_int = 1025;
@@ -305,14 +306,18 @@ fn pending_import_map() -> &'static Mutex<HashMap<u64, Arc<ExternalKeyData>>> {
 fn insert_import_token(data: Arc<ExternalKeyData>) -> u64 {
     static NEXT_ID: AtomicU64 = AtomicU64::new(1);
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    if let Ok(mut map) = pending_import_map().lock() {
-        map.insert(id, data);
-    }
+    pending_import_map()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(id, data);
     id
 }
 
 fn take_import_token(id: u64) -> Option<Arc<ExternalKeyData>> {
-    pending_import_map().lock().ok()?.remove(&id)
+    pending_import_map()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&id)
 }
 
 fn ctx_ex_index() -> Result<Index<SslContext, Arc<dyn ExternalKeyProvider>>, ErrorStack> {
@@ -373,7 +378,9 @@ fn import_external_pkey(
     ensure_provider_loaded()?;
     let pubkey = leaf_cert.public_key()?;
     let Some(kind) = detect_key_kind(&pubkey) else {
-        return Err(ErrorStack::get().into());
+        return Err(anyhow::anyhow!(
+            "unsupported public key type for external private key"
+        ));
     };
     let bits = pubkey.bits() as c_int;
     let max_size = pubkey.size() as c_int;
@@ -469,7 +476,7 @@ impl SslContextPrivateKeyExt for SslContextBuilder {
         let idx = ctx_ex_index()?;
         let provider = {
             let Some(p) = self.ex_data_mut(idx) else {
-                return Err(ErrorStack::get().into());
+                return Err(anyhow::anyhow!("external private key provider is not set"));
             };
             Arc::clone(p)
         };
@@ -1160,7 +1167,9 @@ fn read_param_str(p: *const OSSL_PARAM) -> Option<String> {
         return None;
     }
     let param = unsafe { &*p };
-    if param.data_type == OSSL_PARAM_UTF8_STRING && !param.data.is_null() {
+    if (param.data_type == OSSL_PARAM_UTF8_STRING || param.data_type == OSSL_PARAM_UTF8_PTR)
+        && !param.data.is_null()
+    {
         let mut ptr_val: *const c_char = ptr::null();
         if unsafe { OSSL_PARAM_get_utf8_string_ptr(p, &mut ptr_val) } == 1 && !ptr_val.is_null() {
             return unsafe { CStr::from_ptr(ptr_val) }
@@ -1311,7 +1320,13 @@ unsafe extern "C" fn sig_set_ctx_params(ctx: *mut c_void, params: *const OSSL_PA
                 let Ok(cstr) = CString::new(s) else {
                     return 0;
                 };
-                if parse_md_name(cstr.as_ptr()).is_none() {
+                let Some(mgf1) = parse_md_name(cstr.as_ptr()) else {
+                    return 0;
+                };
+                if let Some(digest) = ctx.hash
+                    && digest != mgf1
+                {
+                    // SignRequest::RsaPss cannot express mismatched digests.
                     return 0;
                 }
             }
@@ -1321,14 +1336,16 @@ unsafe extern "C" fn sig_set_ctx_params(ctx: *mut c_void, params: *const OSSL_PA
         if !p.is_null() {
             if let Some(s) = read_param_str(p) {
                 match s.to_ascii_lowercase().as_str() {
+                    // Only DIGEST-length salts can be carried by SignRequest::RsaPss.
                     "digest" => ctx.saltlen = -1,
-                    "max" => ctx.saltlen = -3,
-                    "auto" => ctx.saltlen = -2,
                     _ => return 0,
                 }
             } else {
                 let mut val: c_int = 0;
                 if OSSL_PARAM_get_int(p, &mut val) == 1 {
+                    if val != -1 {
+                        return 0;
+                    }
                     ctx.saltlen = val;
                 } else {
                     return 0;
@@ -1412,8 +1429,16 @@ unsafe extern "C" fn sig_get_ctx_params(ctx: *mut c_void, params: *mut OSSL_PARA
                 if OSSL_PARAM_set_int(p, ctx.saltlen) != 1 {
                     return 0;
                 }
-            } else if OSSL_PARAM_set_utf8_string(p, c"digest".as_ptr()) != 1 {
-                return 0;
+            } else {
+                let s = match ctx.saltlen {
+                    -1 => c"digest".as_ptr(),
+                    -2 => c"auto".as_ptr(),
+                    -3 => c"max".as_ptr(),
+                    _ => c"digest".as_ptr(),
+                };
+                if OSSL_PARAM_set_utf8_string(p, s) != 1 {
+                    return 0;
+                }
             }
         }
     }
@@ -1466,10 +1491,16 @@ fn dispatch_sign_op(
                     hash,
                     digest: input,
                 },
-                RsaSigPadMode::Pss => SignRequest::RsaPss {
-                    hash,
-                    digest: input,
-                },
+                RsaSigPadMode::Pss => {
+                    if ctx.saltlen != -1 {
+                        // SignRequest::RsaPss always uses DIGEST-length salts.
+                        return 0;
+                    }
+                    SignRequest::RsaPss {
+                        hash,
+                        digest: input,
+                    }
+                }
             }
         }
         KeyKind::Ec => {

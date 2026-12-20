@@ -282,7 +282,10 @@ impl ExternalKeyProvider for MockKeylessProvider {
                 let (tx, rx) = oneshot::channel();
                 tokio::spawn(async move {
                     tokio::time::sleep(Duration::from_millis(5)).await;
-                    let _ = tx.send(Err(io::Error::other("mock decrypt failure")));
+                    let _ = tx.send(Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "mock cryptography failure",
+                    )));
                 });
                 return Ok(Box::new(ChannelOp { rx }));
             }
@@ -516,6 +519,32 @@ async fn rsa_tls12_static_rsa_async_decrypt() {
 
     assert_eq!(provider.decrypt_calls(), 1);
     assert_eq!(provider.used_key_ids(), vec![key_id]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn rsa_tls12_static_rsa_crypto_failure_uses_random_pms_fallback() {
+    let (cert, pkey, key_id) = gen_rsa_cert();
+    let provider = MockKeylessProvider::new(vec![(key_id, pkey)], ProviderMode::AlwaysError);
+
+    let mut builder = OpensslAcceptor::mozilla_intermediate_v6(SslMethod::tls_server()).unwrap();
+    builder.set_cipher_list("AES128-GCM-SHA256").unwrap();
+    builder.set_external_key_provider(provider.clone()).unwrap();
+    builder
+        .set_certificate_with_external_key(&cert, None)
+        .unwrap();
+    let ctx = builder.build().into_context();
+
+    // With InvalidData, OpenSSL substitutes a random PMS (RFC 5246 §7.4.7.1)
+    // instead of aborting decrypt immediately. The handshake still fails later
+    // because the Premaster Secret does not match, but decrypt was accepted.
+    let res = run_handshake(&ctx, |c| {
+        c.set_min_proto_version(Some(SslVersion::TLS1_2)).unwrap();
+        c.set_max_proto_version(Some(SslVersion::TLS1_2)).unwrap();
+        c.set_cipher_list("AES128-GCM-SHA256").unwrap();
+    })
+    .await;
+    assert!(res.is_err());
+    assert_eq!(provider.decrypt_calls(), 1);
 }
 
 #[tokio::test(flavor = "current_thread")]
