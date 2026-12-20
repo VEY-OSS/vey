@@ -11,9 +11,11 @@
 //!
 //! `poll_send` / `poll_recv` are one batch syscall where the platform has it.
 //! Those syscalls go through `UdpSocket::try_io`, so a `WouldBlock` clears
-//! Tokio's readiness cache instead of spinning. A peeked datagram stays in
-//! `cached` until a non-peek read consumes it.
+//! Tokio's readiness cache instead of spinning. A peeked datagram stays at the
+//! front of `cached` until a non-peek read consumes it. Datagrams that do not
+//! fit the next output slot during batch compaction are queued behind it.
 
+use std::collections::VecDeque;
 use std::io::{self, IoSlice, IoSliceMut};
 use std::net::SocketAddr;
 use std::task::{Context, Poll};
@@ -28,6 +30,7 @@ use super::DtlsBatchStats;
 
 const DEFAULT_MTU: u32 = 1200;
 
+#[derive(Clone)]
 struct CachedDatagram {
     data: Vec<u8>,
     peer: Option<SocketAddr>,
@@ -50,7 +53,7 @@ pub(crate) struct BatchIo {
     would_block: bool,
     last_error: Option<io::Error>,
     waker: Option<std::task::Waker>,
-    cached: Option<CachedDatagram>,
+    cached: VecDeque<CachedDatagram>,
     peer: Option<SocketAddr>,
     stats: DtlsBatchStats,
 }
@@ -64,7 +67,7 @@ impl BatchIo {
             would_block: false,
             last_error: None,
             waker: None,
-            cached: None,
+            cached: VecDeque::new(),
             peer: None,
             stats: DtlsBatchStats::default(),
         }
@@ -160,15 +163,24 @@ impl BatchIo {
         }
 
         let mut filled = 0;
-        match self.take_cached_into(&mut slots[0]) {
-            Ok(true) => {
-                filled = 1;
-                if self.peek_mode {
-                    return Poll::Ready(Ok(1));
+        while filled < slots.len() {
+            match self.take_cached_into(&mut slots[filled]) {
+                Ok(true) => {
+                    filled += 1;
+                    if self.peek_mode {
+                        return Poll::Ready(Ok(filled));
+                    }
+                }
+                Ok(false) => break,
+                Err(err) => {
+                    // The next cached datagram does not fit this slot. Deliver
+                    // the prefix already copied and leave the rest queued.
+                    if filled > 0 {
+                        return Poll::Ready(Ok(filled));
+                    }
+                    return Poll::Ready(Err(self.fail(err)));
                 }
             }
-            Ok(false) => {}
-            Err(err) => return Poll::Ready(Err(self.fail(err))),
         }
 
         if self.peek_mode {
@@ -181,16 +193,25 @@ impl BatchIo {
         }
 
         match self.drive_recv(cx, &mut slots[filled..]) {
-            Poll::Ready(Ok(n)) => {
+            Poll::Ready(Ok((n, overflow))) => {
+                self.cached.extend(overflow);
+                if n == 0 {
+                    if filled > 0 {
+                        return Poll::Ready(Ok(filled));
+                    }
+                    return Poll::Ready(Err(self.fail(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "dtls udp datagram exceeds the receive buffer",
+                    ))));
+                }
                 self.remember_peers(&slots[filled..filled + n]);
                 filled += n;
                 self.note_recv(batch_api, n);
                 Poll::Ready(Ok(filled))
             }
             Poll::Ready(Err(err)) if filled > 0 => {
-                // `slots[0]` holds the cached datagram. Put it back so the
-                // error does not drop it, and report the receive failure.
-                self.restore_cached(&slots[0]);
+                // Put the cached prefix back so the error does not drop it.
+                self.restore_cached(&slots[..filled]);
                 Poll::Ready(Err(self.fail(err)))
             }
             Poll::Ready(Err(e)) => {
@@ -206,23 +227,23 @@ impl BatchIo {
     }
 
     fn take_cached_into(&mut self, slot: &mut DgramIn<'_>) -> io::Result<bool> {
-        let Some(packet) = self.cached.as_ref() else {
+        let Some(len) = self.cached.front().map(|packet| packet.data.len()) else {
             return Ok(false);
         };
-        if slot.buf.len() < packet.data.len() {
+        if slot.buf.len() < len {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "dtls udp receive buffer is smaller than the datagram",
             ));
         }
-        let data = packet.data.clone();
-        let peer = packet.peer;
-        slot.buf[..data.len()].copy_from_slice(&data);
-        slot.len = data.len();
-        slot.peer = peer;
-        if !self.peek_mode {
-            self.cached = None;
-        }
+        let packet = if self.peek_mode {
+            self.cached.front().expect("cached datagram").clone()
+        } else {
+            self.cached.pop_front().expect("cached datagram")
+        };
+        slot.buf[..packet.data.len()].copy_from_slice(&packet.data);
+        slot.len = packet.data.len();
+        slot.peer = packet.peer;
         Ok(true)
     }
 
@@ -240,11 +261,25 @@ impl BatchIo {
                 peer: None,
             }];
             match self.drive_recv(cx, &mut one) {
-                Poll::Ready(Ok(0)) => PeekOutcome::Empty,
-                Poll::Ready(Ok(_)) => PeekOutcome::Packet {
-                    len: one[0].len,
-                    peer: one[0].peer,
-                },
+                Poll::Ready(Ok((0, overflow))) => {
+                    self.cached.extend(overflow);
+                    if self.cached.is_empty() {
+                        PeekOutcome::Empty
+                    } else {
+                        PeekOutcome::Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "dtls udp datagram exceeds the receive buffer",
+                        ))
+                    }
+                }
+                Poll::Ready(Ok((_, overflow))) => {
+                    let packet = PeekOutcome::Packet {
+                        len: one[0].len,
+                        peer: one[0].peer,
+                    };
+                    self.cached.extend(overflow);
+                    packet
+                }
                 Poll::Ready(Err(e)) => PeekOutcome::Err(e),
                 Poll::Pending => PeekOutcome::Pending,
             }
@@ -256,7 +291,7 @@ impl BatchIo {
                 slot.len = len;
                 slot.peer = peer;
                 self.remember_peer(peer);
-                self.cached = Some(CachedDatagram {
+                self.cached.push_front(CachedDatagram {
                     data: buf[..len].to_vec(),
                     peer,
                 });
@@ -299,9 +334,9 @@ impl BatchIo {
         &mut self,
         cx: &mut Context<'_>,
         slots: &mut [DgramIn<'_>],
-    ) -> Poll<io::Result<usize>> {
+    ) -> Poll<io::Result<(usize, Vec<CachedDatagram>)>> {
         if slots.is_empty() {
-            return Poll::Ready(Ok(0));
+            return Poll::Ready(Ok((0, Vec::new())));
         }
         cfg_select! {
             unix => {
@@ -319,12 +354,12 @@ impl BatchIo {
 
     /// Run one socket operation through `try_io` so `WouldBlock` clears Tokio's
     /// readiness bit. Polling readiness alone leaves that bit set and spins.
-    fn drive_socket(
+    fn drive_socket<T>(
         &mut self,
         cx: &mut Context<'_>,
         read: bool,
-        mut op: impl FnMut() -> io::Result<usize>,
-    ) -> Poll<io::Result<usize>> {
+        mut op: impl FnMut() -> io::Result<T>,
+    ) -> Poll<io::Result<T>> {
         let interest = if read {
             Interest::READABLE
         } else {
@@ -341,18 +376,20 @@ impl BatchIo {
                 Poll::Ready(Ok(())) => {}
             }
             match self.socket.try_io(interest, &mut op) {
-                Ok(n) => return Poll::Ready(Ok(n)),
+                Ok(value) => return Poll::Ready(Ok(value)),
                 Err(err) if err.kind() == io::ErrorKind::WouldBlock => continue,
                 Err(err) => return Poll::Ready(Err(err)),
             }
         }
     }
 
-    fn restore_cached(&mut self, slot: &DgramIn<'_>) {
-        self.cached = Some(CachedDatagram {
-            data: slot.buf[..slot.len].to_vec(),
-            peer: slot.peer,
-        });
+    fn restore_cached(&mut self, slots: &[DgramIn<'_>]) {
+        for slot in slots.iter().rev() {
+            self.cached.push_front(CachedDatagram {
+                data: slot.buf[..slot.len].to_vec(),
+                peer: slot.peer,
+            });
+        }
     }
 
     fn remember_peer(&mut self, peer: Option<SocketAddr>) {
@@ -498,7 +535,7 @@ impl DatagramTransport for BatchIo {
                     let peer = Some(peer);
                     self.remember_peer(peer);
                     if self.peek_mode {
-                        self.cached = Some(CachedDatagram {
+                        self.cached.push_front(CachedDatagram {
                             data: buf[..n].to_vec(),
                             peer,
                         });
@@ -584,7 +621,10 @@ fn send_batch(socket: impl DatagramSocket, slots: &mut [DgramOut<'_>]) -> io::Re
     Ok(accepted)
 }
 
-fn recv_batch(socket: impl DatagramSocket, slots: &mut [DgramIn<'_>]) -> io::Result<usize> {
+fn recv_batch(
+    socket: impl DatagramSocket,
+    slots: &mut [DgramIn<'_>],
+) -> io::Result<(usize, Vec<CachedDatagram>)> {
     let metas = {
         let mut hdrs: Vec<RecvMsgHdr<'_, 1>> = slots
             .iter_mut()
@@ -596,15 +636,19 @@ fn recv_batch(socket: impl DatagramSocket, slots: &mut [DgramIn<'_>]) -> io::Res
         return Err(io::Error::from(io::ErrorKind::WouldBlock));
     }
     let mut kept = 0;
+    let mut overflow = Vec::new();
     for (index, meta) in metas.iter().enumerate() {
-        if meta.truncated {
+        if meta.truncated || meta.len > slots[index].buf.len() {
             continue;
         }
-        if meta.len > slots[kept].buf.len() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "dtls udp datagram exceeds the receive buffer",
-            ));
+        // Once a datagram does not fit the next output slot, every later
+        // datagram has to wait too. Delivering past it would reorder records.
+        if !overflow.is_empty() || meta.len > slots[kept].buf.len() {
+            overflow.push(CachedDatagram {
+                data: slots[index].buf[..meta.len].to_vec(),
+                peer: meta.peer,
+            });
+            continue;
         }
         if index != kept {
             let len = meta.len;
@@ -618,13 +662,13 @@ fn recv_batch(socket: impl DatagramSocket, slots: &mut [DgramIn<'_>]) -> io::Res
         }
         kept += 1;
     }
-    if kept == 0 {
+    if kept == 0 && overflow.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "dtls udp datagram was truncated",
         ));
     }
-    Ok(kept)
+    Ok((kept, overflow))
 }
 
 #[cfg(any(
@@ -1055,6 +1099,88 @@ mod tests {
         .unwrap();
         assert_eq!(n, 1);
         assert_eq!(&again[..got], b"keep");
+    }
+
+    #[tokio::test]
+    async fn compaction_keeps_prefix_when_a_later_datagram_does_not_fit() {
+        let (mut sender, mut receiver) = connected_pair().await;
+        let wide = [b'w'; 24];
+        poll_fn(|cx| {
+            sender.poll_send(
+                cx,
+                &mut [
+                    DgramOut {
+                        data: b"keep",
+                        peer: None,
+                    },
+                    DgramOut {
+                        data: &[0u8; 16],
+                        peer: None,
+                    },
+                    DgramOut {
+                        data: &wide,
+                        peer: None,
+                    },
+                ],
+                true,
+            )
+        })
+        .await
+        .unwrap();
+
+        // Slot 1 is shorter than `wide`, and the middle datagram is truncated,
+        // so compaction would have to move `wide` into that short slot.
+        let mut first = [0u8; 32];
+        let mut short = [0u8; 8];
+        let mut third = [0u8; 32];
+        let mut first_len = 0;
+        let n = poll_fn(|cx| {
+            let mut slots = [
+                DgramIn {
+                    buf: &mut first,
+                    len: 0,
+                    peer: None,
+                },
+                DgramIn {
+                    buf: &mut short,
+                    len: 0,
+                    peer: None,
+                },
+                DgramIn {
+                    buf: &mut third,
+                    len: 0,
+                    peer: None,
+                },
+            ];
+            let polled = receiver.poll_recv(cx, &mut slots, true);
+            if let Poll::Ready(Ok(_)) = polled {
+                first_len = slots[0].len;
+            }
+            polled
+        })
+        .await
+        .unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(&first[..first_len], b"keep");
+
+        let mut again = [0u8; 32];
+        let mut got = 0;
+        let n = poll_fn(|cx| {
+            let mut slots = [DgramIn {
+                buf: &mut again,
+                len: 0,
+                peer: None,
+            }];
+            let polled = receiver.poll_recv(cx, &mut slots, false);
+            if let Poll::Ready(Ok(1)) = polled {
+                got = slots[0].len;
+            }
+            polled
+        })
+        .await
+        .unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(&again[..got], &wide);
     }
 
     #[tokio::test]
