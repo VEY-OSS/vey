@@ -124,7 +124,11 @@ impl<S> SslStream<S> {
 
     fn set_cx(&mut self, cx: &mut Context<'_>) {
         self.inner.as_mut().unwrap().get_mut().set_cx(cx);
-        #[cfg(async_engine)]
+        self.arm_async_engine(cx);
+    }
+
+    #[cfg(async_engine)]
+    fn arm_async_engine(&mut self, cx: &mut Context<'_>) {
         if let Some(async_engine) = &self.async_engine {
             async_engine.set_cx(cx);
             if self.async_worker.is_none()
@@ -134,6 +138,9 @@ impl<S> SslStream<S> {
             }
         }
     }
+
+    #[cfg(not(async_engine))]
+    fn arm_async_engine(&mut self, _cx: &mut Context<'_>) {}
 
     #[cfg(async_engine)]
     fn poll_async_engine(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -146,6 +153,102 @@ impl<S> SslStream<S> {
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> SslStream<S> {
+    #[cfg(async_engine)]
+    fn clear_pending_op(&mut self) {
+        self.pending_op = None;
+    }
+
+    #[cfg(not(async_engine))]
+    fn clear_pending_op(&mut self) {}
+
+    #[cfg(async_engine)]
+    fn ssl_read_uninit(
+        &mut self,
+        unfilled: &mut [std::mem::MaybeUninit<u8>],
+    ) -> Result<usize, ssl::Error> {
+        if let Some(worker) = &self.async_worker {
+            let inner = AssertSend(self.inner.as_mut().unwrap());
+            let unfilled = AssertSend(unfilled);
+            worker.run(move || {
+                let inner = inner;
+                let unfilled = unfilled;
+                inner.0.ssl_read_uninit(unfilled.0)
+            })
+        } else {
+            self.inner.as_mut().unwrap().ssl_read_uninit(unfilled)
+        }
+    }
+
+    #[cfg(not(async_engine))]
+    fn ssl_read_uninit(
+        &mut self,
+        unfilled: &mut [std::mem::MaybeUninit<u8>],
+    ) -> Result<usize, ssl::Error> {
+        self.inner.as_mut().unwrap().ssl_read_uninit(unfilled)
+    }
+
+    #[cfg(async_engine)]
+    fn ssl_peek_uninit(
+        &mut self,
+        unfilled: &mut [std::mem::MaybeUninit<u8>],
+    ) -> Result<usize, ssl::Error> {
+        if let Some(worker) = &self.async_worker {
+            let inner = AssertSend(self.inner.as_mut().unwrap());
+            let unfilled = AssertSend(unfilled);
+            worker.run(move || {
+                let inner = inner;
+                let unfilled = unfilled;
+                inner.0.ssl_peek_uninit(unfilled.0)
+            })
+        } else {
+            self.inner.as_mut().unwrap().ssl_peek_uninit(unfilled)
+        }
+    }
+
+    #[cfg(not(async_engine))]
+    fn ssl_peek_uninit(
+        &mut self,
+        unfilled: &mut [std::mem::MaybeUninit<u8>],
+    ) -> Result<usize, ssl::Error> {
+        self.inner.as_mut().unwrap().ssl_peek_uninit(unfilled)
+    }
+
+    #[cfg(async_engine)]
+    fn ssl_write(&mut self, buf: &[u8]) -> Result<usize, ssl::Error> {
+        if let Some(worker) = &self.async_worker {
+            let inner = AssertSend(self.inner.as_mut().unwrap());
+            worker.run(move || {
+                let inner = inner;
+                inner.0.ssl_write(buf)
+            })
+        } else {
+            self.inner.as_mut().unwrap().ssl_write(buf)
+        }
+    }
+
+    #[cfg(not(async_engine))]
+    fn ssl_write(&mut self, buf: &[u8]) -> Result<usize, ssl::Error> {
+        self.inner.as_mut().unwrap().ssl_write(buf)
+    }
+
+    #[cfg(async_engine)]
+    fn ssl_shutdown(&mut self) -> Result<ssl::ShutdownResult, ssl::Error> {
+        if let Some(worker) = &self.async_worker {
+            let inner = AssertSend(self.inner.as_mut().unwrap());
+            worker.run(move || {
+                let inner = inner;
+                inner.0.shutdown()
+            })
+        } else {
+            self.inner.as_mut().unwrap().shutdown()
+        }
+    }
+
+    #[cfg(not(async_engine))]
+    fn ssl_shutdown(&mut self) -> Result<ssl::ShutdownResult, ssl::Error> {
+        self.inner.as_mut().unwrap().shutdown()
+    }
+
     fn poll_read_unpin(
         &mut self,
         cx: &mut Context<'_>,
@@ -155,47 +258,20 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SslStream<S> {
 
         loop {
             let unfilled = unsafe { buf.unfilled_mut() };
-            let res = {
-                #[cfg(async_engine)]
-                if let Some(worker) = &self.async_worker {
-                    let inner = AssertSend(self.inner.as_mut().unwrap());
-                    let unfilled = AssertSend(unfilled);
-                    worker.run(move || {
-                        let inner = inner;
-                        let unfilled = unfilled;
-                        inner.0.ssl_read_uninit(unfilled.0)
-                    })
-                } else {
-                    self.inner.as_mut().unwrap().ssl_read_uninit(unfilled)
-                }
-                #[cfg(not(async_engine))]
-                {
-                    self.inner.as_mut().unwrap().ssl_read_uninit(unfilled)
-                }
-            };
-            match res {
+            match self.ssl_read_uninit(unfilled) {
                 Ok(n) => {
-                    #[cfg(async_engine)]
-                    {
-                        self.pending_op = None;
-                    }
+                    self.clear_pending_op();
                     unsafe { buf.assume_init(n) };
                     buf.advance(n);
                     return Poll::Ready(Ok(()));
                 }
                 Err(e) => match e.code() {
                     ErrorCode::ZERO_RETURN => {
-                        #[cfg(async_engine)]
-                        {
-                            self.pending_op = None;
-                        }
+                        self.clear_pending_op();
                         return Poll::Ready(Ok(()));
                     }
                     ErrorCode::WANT_READ => {
-                        #[cfg(async_engine)]
-                        {
-                            self.pending_op = None;
-                        }
+                        self.clear_pending_op();
                         if e.io_error().is_none() {
                             continue;
                         } else {
@@ -203,10 +279,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SslStream<S> {
                         }
                     }
                     ErrorCode::WANT_WRITE => {
-                        #[cfg(async_engine)]
-                        {
-                            self.pending_op = None;
-                        }
+                        self.clear_pending_op();
                         return Poll::Pending;
                     }
                     #[cfg(async_engine)]
@@ -223,10 +296,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SslStream<S> {
                         return Poll::Pending;
                     }
                     _ => {
-                        #[cfg(async_engine)]
-                        {
-                            self.pending_op = None;
-                        }
+                        self.clear_pending_op();
                         return Poll::Ready(Err(e
                             .into_io_error()
                             .unwrap_or_else(|e| e.build_io_error(SslErrorAction::Read))));
@@ -245,47 +315,20 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SslStream<S> {
 
         loop {
             let unfilled = unsafe { buf.unfilled_mut() };
-            let res = {
-                #[cfg(async_engine)]
-                if let Some(worker) = &self.async_worker {
-                    let inner = AssertSend(self.inner.as_mut().unwrap());
-                    let unfilled = AssertSend(unfilled);
-                    worker.run(move || {
-                        let inner = inner;
-                        let unfilled = unfilled;
-                        inner.0.ssl_peek_uninit(unfilled.0)
-                    })
-                } else {
-                    self.inner.as_mut().unwrap().ssl_peek_uninit(unfilled)
-                }
-                #[cfg(not(async_engine))]
-                {
-                    self.inner.as_mut().unwrap().ssl_peek_uninit(unfilled)
-                }
-            };
-            match res {
+            match self.ssl_peek_uninit(unfilled) {
                 Ok(n) => {
-                    #[cfg(async_engine)]
-                    {
-                        self.pending_op = None;
-                    }
+                    self.clear_pending_op();
                     unsafe { buf.assume_init(n) };
                     buf.advance(n);
                     return Poll::Ready(Ok(n));
                 }
                 Err(e) => match e.code() {
                     ErrorCode::ZERO_RETURN => {
-                        #[cfg(async_engine)]
-                        {
-                            self.pending_op = None;
-                        }
+                        self.clear_pending_op();
                         return Poll::Ready(Ok(0));
                     }
                     ErrorCode::WANT_READ => {
-                        #[cfg(async_engine)]
-                        {
-                            self.pending_op = None;
-                        }
+                        self.clear_pending_op();
                         if e.io_error().is_none() {
                             continue;
                         } else {
@@ -293,10 +336,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SslStream<S> {
                         }
                     }
                     ErrorCode::WANT_WRITE => {
-                        #[cfg(async_engine)]
-                        {
-                            self.pending_op = None;
-                        }
+                        self.clear_pending_op();
                         return Poll::Pending;
                     }
                     #[cfg(async_engine)]
@@ -313,10 +353,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SslStream<S> {
                         return Poll::Pending;
                     }
                     _ => {
-                        #[cfg(async_engine)]
-                        {
-                            self.pending_op = None;
-                        }
+                        self.clear_pending_op();
                         return Poll::Ready(Err(e
                             .into_io_error()
                             .unwrap_or_else(|e| e.build_io_error(SslErrorAction::Peek))));
@@ -335,36 +372,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SslStream<S> {
         self.set_cx(cx);
 
         loop {
-            let res = {
-                #[cfg(async_engine)]
-                if let Some(worker) = &self.async_worker {
-                    let inner = AssertSend(self.inner.as_mut().unwrap());
-                    worker.run(move || {
-                        let inner = inner;
-                        inner.0.ssl_write(buf)
-                    })
-                } else {
-                    self.inner.as_mut().unwrap().ssl_write(buf)
-                }
-                #[cfg(not(async_engine))]
-                {
-                    self.inner.as_mut().unwrap().ssl_write(buf)
-                }
-            };
-            match res {
+            match self.ssl_write(buf) {
                 Ok(n) => {
-                    #[cfg(async_engine)]
-                    {
-                        self.pending_op = None;
-                    }
+                    self.clear_pending_op();
                     return Poll::Ready(Ok(n));
                 }
                 Err(e) => match e.code() {
                     ErrorCode::WANT_READ => {
-                        #[cfg(async_engine)]
-                        {
-                            self.pending_op = None;
-                        }
+                        self.clear_pending_op();
                         if e.io_error().is_none() {
                             continue;
                         } else {
@@ -372,10 +387,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SslStream<S> {
                         }
                     }
                     ErrorCode::WANT_WRITE => {
-                        #[cfg(async_engine)]
-                        {
-                            self.pending_op = None;
-                        }
+                        self.clear_pending_op();
                         return Poll::Pending;
                     }
                     #[cfg(async_engine)]
@@ -392,10 +404,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SslStream<S> {
                         return Poll::Pending;
                     }
                     _ => {
-                        #[cfg(async_engine)]
-                        {
-                            self.pending_op = None;
-                        }
+                        self.clear_pending_op();
                         return Poll::Ready(Err(e
                             .into_io_error()
                             .unwrap_or_else(|e| e.build_io_error(SslErrorAction::Write))));
@@ -408,45 +417,20 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SslStream<S> {
     fn poll_shutdown_unpin(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         self.set_cx(cx);
 
-        #[allow(clippy::never_loop)]
+        #[cfg_attr(not(async_engine), allow(clippy::never_loop))]
         loop {
-            let res = {
-                #[cfg(async_engine)]
-                if let Some(worker) = &self.async_worker {
-                    let inner = AssertSend(self.inner.as_mut().unwrap());
-                    worker.run(move || {
-                        let inner = inner;
-                        inner.0.shutdown()
-                    })
-                } else {
-                    self.inner.as_mut().unwrap().shutdown()
-                }
-                #[cfg(not(async_engine))]
-                {
-                    self.inner.as_mut().unwrap().shutdown()
-                }
-            };
-            match res {
+            match self.ssl_shutdown() {
                 Ok(_) => {
-                    #[cfg(async_engine)]
-                    {
-                        self.pending_op = None;
-                    }
+                    self.clear_pending_op();
                     break;
                 }
                 Err(e) => match e.code() {
                     ErrorCode::ZERO_RETURN => {
-                        #[cfg(async_engine)]
-                        {
-                            self.pending_op = None;
-                        }
+                        self.clear_pending_op();
                         break;
                     }
                     ErrorCode::WANT_READ | ErrorCode::WANT_WRITE => {
-                        #[cfg(async_engine)]
-                        {
-                            self.pending_op = None;
-                        }
+                        self.clear_pending_op();
                         return Poll::Pending;
                     }
                     #[cfg(async_engine)]
@@ -463,10 +447,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SslStream<S> {
                         return Poll::Pending;
                     }
                     _ => {
-                        #[cfg(async_engine)]
-                        {
-                            self.pending_op = None;
-                        }
+                        self.clear_pending_op();
                         return Poll::Ready(Err(e
                             .into_io_error()
                             .unwrap_or_else(|e| e.build_io_error(SslErrorAction::Shutdown))));

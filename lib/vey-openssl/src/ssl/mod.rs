@@ -43,26 +43,20 @@ pub trait SslContextExt {
 }
 
 impl SslContextExt for SslContext {
-    fn new_ssl(
-        &self,
-        #[cfg_attr(not(async_engine), allow(unused_variables))] tls_use_async_job: bool,
-    ) -> Result<Ssl, ErrorStack> {
-        cfg_select! {
-            async_engine => {
-                {
-                    use openssl::ssl::SslMode;
+    #[cfg(async_engine)]
+    fn new_ssl(&self, tls_use_async_job: bool) -> Result<Ssl, ErrorStack> {
+        use openssl::ssl::SslMode;
 
-                    let mut ssl = Ssl::new(self)?;
-                    if tls_use_async_job {
-                        ssl.set_mode(SslMode::ASYNC);
-                    }
-                    Ok(ssl)
-                }
-            }
-            _ => {
-                Ssl::new(self)
-            }
+        let mut ssl = Ssl::new(self)?;
+        if tls_use_async_job {
+            ssl.set_mode(SslMode::ASYNC);
         }
+        Ok(ssl)
+    }
+
+    #[cfg(not(async_engine))]
+    fn new_ssl(&self, _tls_use_async_job: bool) -> Result<Ssl, ErrorStack> {
+        Ssl::new(self)
     }
 }
 

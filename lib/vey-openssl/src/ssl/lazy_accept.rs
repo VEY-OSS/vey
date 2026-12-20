@@ -26,24 +26,24 @@ pub struct SslLazyAcceptor<S> {
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> SslLazyAcceptor<S> {
-    pub fn new(
-        #[cfg_attr(not(async_engine), allow(unused_mut))] mut ssl: Ssl,
-        stream: S,
-    ) -> Result<Self, ErrorStack> {
-        #[cfg(async_engine)]
+    #[cfg(async_engine)]
+    pub fn new(mut ssl: Ssl, stream: S) -> Result<Self, ErrorStack> {
         let async_engine = AsyncEnginePoller::new(&mut ssl)?;
-
         ssl::SslStream::new(ssl, SslIoWrapper::new(stream)).map(|inner| SslLazyAcceptor {
             inner,
-            #[cfg(async_engine)]
             async_engine,
         })
+    }
+
+    #[cfg(not(async_engine))]
+    pub fn new(ssl: Ssl, stream: S) -> Result<Self, ErrorStack> {
+        ssl::SslStream::new(ssl, SslIoWrapper::new(stream)).map(|inner| SslLazyAcceptor { inner })
     }
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> SslLazyAcceptor<S> {
+    #[cfg(async_engine)]
     pub fn poll_accept(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        #[cfg(async_engine)]
         if self.async_engine.is_none() && self.inner.ssl().is_async() {
             match AsyncEnginePoller::new(self.inner.ssl_mut()) {
                 Ok(engine) => self.async_engine = engine,
@@ -52,7 +52,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SslLazyAcceptor<S> {
         }
 
         self.inner.get_mut().set_cx(cx);
-        #[cfg(async_engine)]
         if let Some(async_engine) = &self.async_engine {
             async_engine.set_cx(cx);
             if let Err(e) = crate::async_job::async_thread_init_from_env() {
@@ -60,7 +59,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SslLazyAcceptor<S> {
             }
         }
 
-        #[cfg_attr(not(async_engine), allow(clippy::never_loop))]
         loop {
             match self.inner.accept() {
                 Ok(_) => return Poll::Ready(Ok(())),
@@ -70,7 +68,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SslLazyAcceptor<S> {
                     ErrorCode::WANT_CLIENT_HELLO_CB => return Poll::Ready(Ok(())),
                     #[cfg(any(awslc, boringssl))]
                     ErrorCode::PENDING_CERTIFICATE => return Poll::Ready(Ok(())),
-                    #[cfg(async_engine)]
                     ErrorCode::WANT_ASYNC => {
                         if let Some(async_engine) = &mut self.async_engine {
                             ready!(async_engine.poll_ready(self.inner.ssl(), cx))?;
@@ -80,7 +77,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SslLazyAcceptor<S> {
                             )));
                         }
                     }
-                    #[cfg(async_engine)]
                     ErrorCode::WANT_ASYNC_JOB => {
                         if let Some(async_engine) = &mut self.async_engine {
                             ready!(async_engine.poll_retry_later(cx));
@@ -98,22 +94,42 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SslLazyAcceptor<S> {
         }
     }
 
+    #[cfg(not(async_engine))]
+    pub fn poll_accept(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.inner.get_mut().set_cx(cx);
+        match self.inner.accept() {
+            Ok(_) => Poll::Ready(Ok(())),
+            Err(e) => match e.code() {
+                ErrorCode::WANT_READ | ErrorCode::WANT_WRITE => Poll::Pending,
+                #[cfg(not(any(awslc, boringssl)))]
+                ErrorCode::WANT_CLIENT_HELLO_CB => Poll::Ready(Ok(())),
+                #[cfg(any(awslc, boringssl))]
+                ErrorCode::PENDING_CERTIFICATE => Poll::Ready(Ok(())),
+                _ => Poll::Ready(Err(e
+                    .into_io_error()
+                    .unwrap_or_else(|e| e.build_io_error(SslErrorAction::Accept)))),
+            },
+        }
+    }
+
     pub async fn accept(&mut self) -> io::Result<()> {
         future::poll_fn(|cx| self.poll_accept(cx)).await
     }
 
+    #[cfg(async_engine)]
     pub fn into_acceptor(self, timeout: Duration) -> Result<SslAcceptor<S>, ErrorStack>
     where
         S: Send,
     {
-        #[cfg(async_engine)]
-        {
-            SslAcceptor::with_inner(self.inner, self.async_engine, timeout)
-        }
-        #[cfg(not(async_engine))]
-        {
-            SslAcceptor::with_inner(self.inner, timeout)
-        }
+        SslAcceptor::with_inner(self.inner, self.async_engine, timeout)
+    }
+
+    #[cfg(not(async_engine))]
+    pub fn into_acceptor(self, timeout: Duration) -> Result<SslAcceptor<S>, ErrorStack>
+    where
+        S: Send,
+    {
+        SslAcceptor::with_inner(self.inner, timeout)
     }
 
     pub fn ssl(&self) -> &SslRef {
