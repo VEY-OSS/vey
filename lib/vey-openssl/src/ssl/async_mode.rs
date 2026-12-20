@@ -107,11 +107,11 @@ impl AsyncEnginePoller {
 
     fn poll_ready_by_waits(&mut self, ssl: &SslRef, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         let (add, del) = ssl.get_changed_fds().map_err(io::Error::other)?;
-        for fd in add {
-            self.waits.track(fd)?;
-        }
         for fd in del {
             self.waits.untrack(fd);
+        }
+        for fd in add {
+            self.waits.track(fd)?;
         }
 
         match self.waits.poll_ready(cx) {

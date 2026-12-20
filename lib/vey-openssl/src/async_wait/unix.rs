@@ -24,6 +24,9 @@ impl WaitSet {
     }
 
     pub(crate) fn track(&mut self, fd: OsslAsyncFd) -> io::Result<()> {
+        if self.tracked.iter().any(|v| *v.get_ref() == fd) {
+            return Ok(());
+        }
         // SAFETY: OpenSSL just reported `fd` as an added async wait descriptor.
         // It stays open until `untrack` drops this `AsyncFd`, and
         // `RawFd::as_raw_fd` returns that same value.
@@ -96,6 +99,45 @@ mod tests {
 
             let polled = poll_fn(|cx| Poll::Ready(waits.poll_ready(cx))).await;
             std::assert_matches!(polled, Poll::Pending);
+
+            drop(waits);
+            unsafe {
+                libc::close(read_fd);
+                libc::close(write_fd);
+            }
+        });
+    }
+
+    #[test]
+    fn untrack_then_retrack_same_fd_and_deduplicate() {
+        let rt = runtime();
+        rt.block_on(async {
+            let mut fds = [0; 2];
+            assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+            for fd in fds {
+                let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+                assert!(flags >= 0);
+                assert_eq!(
+                    unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) },
+                    0
+                );
+            }
+            let read_fd = fds[0];
+            let write_fd = fds[1];
+
+            let mut waits = WaitSet::new();
+            waits.track(read_fd).unwrap();
+            // Duplicate track must be a no-op instead of failing epoll registration.
+            waits.track(read_fd).unwrap();
+            assert_eq!(waits.tracked.len(), 1);
+
+            // Simulate del + add of the same fd number after an engine reopens it.
+            waits.untrack(read_fd);
+            waits.track(read_fd).unwrap();
+            assert_eq!(waits.tracked.len(), 1);
+
+            assert_eq!(unsafe { libc::write(write_fd, b"x".as_ptr().cast(), 1) }, 1);
+            poll_fn(|cx| waits.poll_ready(cx)).await.unwrap();
 
             drop(waits);
             unsafe {

@@ -197,11 +197,11 @@ impl<T: SyncOperation> TaskState<T> {
                 ffi::ASYNC_PAUSE => match self.wait_ctx.get_callback_status() {
                     ffi::ASYNC_STATUS_UNSUPPORTED => {
                         let (add, del) = self.wait_ctx.get_changed_fds()?;
-                        for fd in add {
-                            self.waits.track(fd)?;
-                        }
                         for fd in del {
                             self.waits.untrack(fd);
+                        }
+                        for fd in add {
+                            self.waits.track(fd)?;
                         }
                         ready!(self.waits.poll_ready(cx))?;
                     }

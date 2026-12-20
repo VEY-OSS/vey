@@ -72,6 +72,9 @@ impl WaitSet {
                 "invalid openssl async wait handle",
             ));
         }
+        if self.tracked.iter().any(|tracked| tracked.handle == fd) {
+            return Ok(());
+        }
         let state = Arc::new(WaitState {
             ready: AtomicBool::new(false),
             waker: AtomicWaker::new(),
