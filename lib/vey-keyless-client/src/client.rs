@@ -114,7 +114,12 @@ impl KeylessClient {
         let pool_req = KeylessPoolRequest::new(req, deadline, rsp_sender);
 
         match tokio::time::timeout_at(deadline, self.inner.req_sender.send(pool_req)).await {
-            Ok(Ok(())) => {}
+            Ok(Ok(())) => {
+                let saturated = stats.saturated_channels();
+                if saturated > 0 && saturated >= self.inner.pool_handle.alive_connections() {
+                    self.inner.pool_handle.request_new_connection();
+                }
+            }
             Ok(Err(_)) => {
                 stats.add_request_dropped();
                 return Err(KeylessClientError::PoolClosed);

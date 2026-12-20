@@ -114,4 +114,10 @@ impl StreamSharedState {
         };
         old.into_iter().for_each(|(id, v)| handle(id, v));
     }
+
+    pub(super) fn prune_closed(&self) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.cur_cache.retain(|_, pending| !pending.is_closed());
+        inner.old_cache.retain(|_, pending| !pending.is_closed());
+    }
 }

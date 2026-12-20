@@ -23,6 +23,7 @@ use crate::pool::{
 };
 
 const WRITE_BATCH_MAX: usize = 32;
+const SATURATED_PRUNE_INTERVAL: Duration = Duration::from_millis(50);
 
 pub(super) struct KeylessSendTask {
     config: MultiplexedConnectionConfig,
@@ -146,7 +147,13 @@ impl KeylessSendTask {
                     let _ = writer.shutdown().await;
                     return Ok(());
                 }
-                r = recv_with_permit(&self.semaphore, &self.req_receiver, scale_handle.as_ref()) => {
+                r = recv_with_permit(
+                    &self.semaphore,
+                    &self.req_receiver,
+                    &self.stats,
+                    &self.shared_state,
+                    scale_handle.as_ref(),
+                ) => {
                     match r {
                         Ok((first_req, first_permit)) => {
                             if self.shared_state.is_shutting_down() {
@@ -319,18 +326,39 @@ impl KeylessSendTask {
 async fn recv_with_permit(
     semaphore: &Option<Arc<Semaphore>>,
     req_receiver: &kanal::AsyncReceiver<KeylessPoolRequest>,
+    stats: &Arc<KeylessPoolStats>,
+    shared_state: &StreamSharedState,
     scale_handle: Option<&KeylessPoolScaleHandle>,
 ) -> Result<(KeylessPoolRequest, Option<OwnedSemaphorePermit>), kanal::ReceiveError> {
     let permit = if let Some(sem) = semaphore {
         if let Ok(p) = sem.clone().try_acquire_owned() {
             Some(p)
         } else {
-            if !req_receiver.is_empty()
-                && let Some(handle) = scale_handle
-            {
-                handle.request_new_connection();
+            shared_state.prune_closed();
+            if let Ok(p) = sem.clone().try_acquire_owned() {
+                Some(p)
+            } else {
+                let _saturated_guard = stats.inc_saturated_channel();
+                if !req_receiver.is_empty()
+                    && let Some(handle) = scale_handle
+                {
+                    handle.request_new_connection();
+                }
+                loop {
+                    match tokio::time::timeout(
+                        SATURATED_PRUNE_INTERVAL,
+                        sem.clone().acquire_owned(),
+                    )
+                    .await
+                    {
+                        Ok(Ok(p)) => break Some(p),
+                        Ok(Err(_)) => break None,
+                        Err(_) => {
+                            shared_state.prune_closed();
+                        }
+                    }
+                }
             }
-            sem.clone().acquire_owned().await.ok()
         }
     } else {
         None

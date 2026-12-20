@@ -12,6 +12,7 @@ pub struct KeylessPoolStats {
     conn_established: AtomicU64,
     alive_connection: AtomicIsize,
     ready_channel: AtomicIsize,
+    saturated_channel: AtomicIsize,
 
     request_total: AtomicU64,
     request_sent: AtomicU64,
@@ -59,6 +60,18 @@ impl KeylessPoolStats {
 
     pub fn ready_channels(&self) -> usize {
         self.ready_channel
+            .load(Ordering::Acquire)
+            .try_into()
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn inc_saturated_channel(self: &Arc<Self>) -> KeylessSaturatedChannelGuard {
+        self.saturated_channel.fetch_add(1, Ordering::AcqRel);
+        KeylessSaturatedChannelGuard(self.clone())
+    }
+
+    pub(crate) fn saturated_channels(&self) -> usize {
+        self.saturated_channel
             .load(Ordering::Acquire)
             .try_into()
             .unwrap_or_default()
@@ -134,5 +147,13 @@ pub struct KeylessReadyChannelGuard(Arc<KeylessPoolStats>);
 impl Drop for KeylessReadyChannelGuard {
     fn drop(&mut self) {
         self.0.ready_channel.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+pub(crate) struct KeylessSaturatedChannelGuard(Arc<KeylessPoolStats>);
+
+impl Drop for KeylessSaturatedChannelGuard {
+    fn drop(&mut self) {
+        self.0.saturated_channel.fetch_sub(1, Ordering::AcqRel);
     }
 }

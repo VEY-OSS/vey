@@ -730,3 +730,205 @@ async fn reader_close_with_full_request_buffer_does_not_deadlock_or_livelock() {
 
     handle.abort();
 }
+
+struct FlakyDialConnector {
+    addr: SocketAddr,
+    fail_times: AtomicUsize,
+    attempts: AtomicUsize,
+    multiplex_config: MultiplexedConnectionConfig,
+}
+
+#[async_trait::async_trait]
+impl KeylessConnector for FlakyDialConnector {
+    type Connection =
+        MultiplexedConnection<tokio::net::tcp::OwnedReadHalf, tokio::net::tcp::OwnedWriteHalf>;
+
+    async fn new_connection(
+        &self,
+        req_receiver: kanal::AsyncReceiver<KeylessPoolRequest>,
+        req_sender: kanal::AsyncSender<KeylessPoolRequest>,
+        quit_notifier: broadcast::Receiver<()>,
+        pool_stats: Arc<KeylessPoolStats>,
+    ) -> anyhow::Result<Self::Connection> {
+        let n = self.attempts.fetch_add(1, Ordering::Relaxed);
+        if n < self.fail_times.load(Ordering::Relaxed) {
+            return Err(anyhow::anyhow!("transient dial failure #{n}"));
+        }
+        let stream = tokio::net::TcpStream::connect(self.addr).await?;
+        let (r, w) = stream.into_split();
+        Ok(MultiplexedConnection::new(
+            self.multiplex_config,
+            pool_stats,
+            r,
+            w,
+            req_receiver,
+            req_sender,
+            quit_notifier,
+        ))
+    }
+}
+
+#[tokio::test]
+async fn dial_failure_retries_even_when_check_interval_is_zero() {
+    let (addr, _conn_count, _req_count, _closed, server) =
+        spawn_mock_tcp_server(ServerBehavior::Normal).await;
+
+    let mut pool_cfg = ConnectionPoolConfig::new(2, 1);
+    pool_cfg.set_check_interval(Duration::ZERO);
+    let pool_config = KeylessPoolConfig {
+        connection_pool: pool_cfg,
+        request_timeout: Duration::from_secs(2),
+        graceful_close_wait: Duration::from_millis(10),
+        ..Default::default()
+    };
+
+    let connector = Arc::new(FlakyDialConnector {
+        addr,
+        fail_times: AtomicUsize::new(2),
+        attempts: AtomicUsize::new(0),
+        multiplex_config: MultiplexedConnectionConfig::default(),
+    });
+    let client = KeylessClient::with_connector(pool_config, connector.clone()).unwrap();
+
+    let req = KeylessRequestBuilder::with_ski(b"ski", KeylessOpCode::Ed25519Sign)
+        .build(b"after-retry")
+        .unwrap();
+    let rsp = client.request(req).await.unwrap();
+    assert_eq!(rsp, b"sig:after-retry");
+    assert!(connector.attempts.load(Ordering::Relaxed) >= 3);
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn close_graceful_waits_for_graceful_close_wait() {
+    let (addr, _conn_count, _req_count, closed, server) =
+        spawn_mock_tcp_server(ServerBehavior::Normal).await;
+
+    let mut config = config_for(addr);
+    config.set_graceful_close_wait(Duration::from_millis(80));
+    let client = KeylessClient::new(config).unwrap();
+
+    let req = KeylessRequestBuilder::with_ski(b"ski", KeylessOpCode::Ed25519Sign)
+        .build(b"hello")
+        .unwrap();
+    assert_eq!(client.request(req).await.unwrap(), b"sig:hello");
+
+    let start = Instant::now();
+    client.close_graceful().await;
+    assert!(
+        start.elapsed() >= Duration::from_millis(70),
+        "close_graceful should wait for graceful_close_wait before returning"
+    );
+
+    tokio::time::timeout(Duration::from_secs(1), closed.notified())
+        .await
+        .expect("server connection should close after close_graceful");
+    server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn staggered_requests_scale_out_when_max_concurrent_requests_saturated() {
+    let (addr, conn_count, _req_count, _closed, server) =
+        spawn_mock_tcp_server(ServerBehavior::SlowSerial(Duration::from_millis(160))).await;
+
+    let mut config = config_for(addr);
+    config.set_connection_pool(ConnectionPoolConfig::new(4, 1));
+    config.set_max_concurrent_requests(1);
+    config.set_request_timeout(Duration::from_secs(2));
+    config.set_response_timeout(Duration::from_secs(2));
+
+    let client = KeylessClient::new(config).unwrap();
+    for _ in 0..50 {
+        if client.ready_channels() == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    let start = Instant::now();
+    let c1 = client.clone();
+    let t1 = tokio::spawn(async move {
+        let req = KeylessRequestBuilder::with_ski(b"ski", KeylessOpCode::Ed25519Sign)
+            .build(b"req-a")
+            .unwrap();
+        c1.request(req).await.unwrap()
+    });
+
+    // Wait long enough for conn #1 to send req-a and block in recv_with_permit.
+    tokio::time::sleep(Duration::from_millis(30)).await;
+
+    let c2 = client.clone();
+    let t2 = tokio::spawn(async move {
+        let req = KeylessRequestBuilder::with_ski(b"ski", KeylessOpCode::Ed25519Sign)
+            .build(b"req-b")
+            .unwrap();
+        c2.request(req).await.unwrap()
+    });
+
+    assert_eq!(t1.await.unwrap(), b"sig:req-a");
+    assert_eq!(t2.await.unwrap(), b"sig:req-b");
+    let elapsed = start.elapsed();
+    assert!(
+        conn_count.load(Ordering::Relaxed) >= 2,
+        "pool should open a second connection for staggered request while conn #1 is saturated"
+    );
+    assert!(
+        elapsed < Duration::from_millis(280),
+        "staggered request should run in parallel on a new connection, elapsed={elapsed:?}"
+    );
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn timed_out_request_releases_concurrency_permit_promptly() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut buf = Vec::with_capacity(READ_BUF_CAPACITY);
+        let mut idx = 0usize;
+        while let Ok(req) = KeylessRequestFrame::read(&mut stream, &mut buf).await {
+            idx += 1;
+            if idx == 1 {
+                // Drop the first request silently to force caller-side request_timeout.
+                continue;
+            }
+            let rsp = handle_request(&req);
+            if stream.write_all(&rsp).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    let mut config = config_for(addr);
+    config.set_connection_pool(ConnectionPoolConfig::new(1, 1));
+    config.set_max_concurrent_requests(1);
+    config.set_request_timeout(Duration::from_millis(80));
+    config.set_response_timeout(Duration::from_secs(5));
+
+    let client = KeylessClient::new(config).unwrap();
+
+    let req1 = KeylessRequestBuilder::with_ski(b"ski", KeylessOpCode::Ed25519Sign)
+        .build(b"lost")
+        .unwrap();
+    let err = client.request(req1).await.unwrap_err();
+    assert!(matches!(err, KeylessClientError::RequestTimeout));
+
+    let start = Instant::now();
+    let req2 = KeylessRequestBuilder::with_ski(b"ski", KeylessOpCode::Ed25519Sign)
+        .build(b"recovered")
+        .unwrap();
+    let rsp = client
+        .request_with_timeout(req2, Duration::from_secs(1))
+        .await
+        .unwrap();
+    assert_eq!(rsp, b"sig:recovered");
+    assert!(
+        start.elapsed() < Duration::from_millis(500),
+        "permit from timed-out request should be pruned promptly without waiting response_timeout"
+    );
+
+    server.abort();
+}

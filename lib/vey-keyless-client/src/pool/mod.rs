@@ -23,6 +23,7 @@ mod stats;
 pub use stats::{KeylessAliveConnectionGuard, KeylessPoolStats, KeylessReadyChannelGuard};
 
 const CMD_CHANNEL_SIZE: usize = 32;
+const DIAL_RETRY_BACKOFF: Duration = Duration::from_millis(100);
 
 pub struct KeylessPoolRequest {
     pub(crate) req: KeylessRequest,
@@ -63,7 +64,7 @@ impl KeylessPoolRequest {
 
 enum KeylessPoolCmd {
     UpdatePeers,
-    CloseGraceful,
+    CloseGraceful(Option<oneshot::Sender<()>>),
     NewConnection,
 }
 
@@ -92,11 +93,21 @@ impl KeylessConnectionPoolHandle {
     }
 
     pub async fn close_graceful(&self) {
-        let _ = self.cmd_sender.send(KeylessPoolCmd::CloseGraceful).await;
+        let (tx, rx) = oneshot::channel();
+        if self
+            .cmd_sender
+            .send(KeylessPoolCmd::CloseGraceful(Some(tx)))
+            .await
+            .is_ok()
+        {
+            let _ = rx.await;
+        }
     }
 
     pub fn try_close_graceful(&self) {
-        let _ = self.cmd_sender.try_send(KeylessPoolCmd::CloseGraceful);
+        let _ = self
+            .cmd_sender
+            .try_send(KeylessPoolCmd::CloseGraceful(None));
     }
 
     pub fn request_new_connection(&self) {
@@ -251,11 +262,14 @@ where
                                 .max(self.config.min_idle_count());
                             self.check_create_connection(0, target);
                         }
-                        KeylessPoolCmd::CloseGraceful => {
+                        KeylessPoolCmd::CloseGraceful(done) => {
                             if !self.graceful_close_wait.is_zero() {
                                 tokio::time::sleep(self.graceful_close_wait).await;
                             }
                             let _ = self.connection_quit_notifier.send(());
+                            if let Some(tx) = done {
+                                let _ = tx.send(());
+                            }
                             break;
                         }
                         KeylessPoolCmd::NewConnection => {
@@ -316,6 +330,8 @@ where
         let alive_guard = self.stats.inc_alive_connection();
 
         tokio::spawn(async move {
+            let retry_req_receiver = req_receiver.clone();
+            let mut retry_quit_notifier = connection_quit_notifier.resubscribe();
             match connector
                 .new_connection(
                     req_receiver,
@@ -338,6 +354,14 @@ where
                 Err(e) => {
                     debug!("failed to create keyless connection #{connection_id}: {e}");
                     drop(alive_guard);
+                    if min_idle_count > 0 || !retry_req_receiver.is_empty() {
+                        tokio::select! {
+                            _ = tokio::time::sleep(DIAL_RETRY_BACKOFF) => {
+                                let _ = connection_close_sender.try_send(connection_id);
+                            }
+                            _ = retry_quit_notifier.recv() => {}
+                        }
+                    }
                 }
             }
         });

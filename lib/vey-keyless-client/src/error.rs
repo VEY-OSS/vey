@@ -17,8 +17,6 @@ pub enum KeylessClientError {
     ServerError(#[from] KeylessServerError),
     #[error("keyless protocol error: {0}")]
     ProtocolError(#[from] KeylessLocalError),
-    #[error("request queue is full")]
-    QueueFull,
     #[error("request timed out")]
     RequestTimeout,
     #[error("no available keyless connection")]

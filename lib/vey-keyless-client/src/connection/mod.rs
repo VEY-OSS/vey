@@ -13,6 +13,7 @@ use async_trait::async_trait;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::sync::broadcast;
+use tokio::time::Instant;
 
 use vey_io_ext::AsyncStream;
 #[cfg(unix)]
@@ -92,12 +93,16 @@ impl KeylessStreamConnector {
         }
     }
 
-    async fn resolve_upstream(&self, upstream: &UpstreamAddr) -> anyhow::Result<Vec<SocketAddr>> {
+    async fn resolve_upstream(
+        &self,
+        upstream: &UpstreamAddr,
+        deadline: Instant,
+    ) -> anyhow::Result<Vec<SocketAddr>> {
         match upstream.host() {
             Host::Ip(ip) => Ok(vec![SocketAddr::new(*ip, upstream.port())]),
             Host::Domain(domain) => {
-                let addrs = match tokio::time::timeout(
-                    self.config.connect_timeout,
+                let addrs = match tokio::time::timeout_at(
+                    deadline,
                     tokio::net::lookup_host((domain.as_str(), upstream.port())),
                 )
                 .await
@@ -119,9 +124,13 @@ impl KeylessStreamConnector {
     }
 
     async fn tcp_connect(&self, upstream: &UpstreamAddr) -> anyhow::Result<TcpStream> {
-        let peers = self.resolve_upstream(upstream).await?;
+        let deadline = Instant::now() + self.config.connect_timeout;
+        let peers = self.resolve_upstream(upstream, deadline).await?;
         let mut last_err = None;
         for peer in peers {
+            if Instant::now() >= deadline {
+                return Err(anyhow!("timeout connecting to keyless peer {upstream}"));
+            }
             let socket = match vey_socket::tcp::new_socket_to(
                 peer.ip(),
                 &Default::default(),
@@ -135,13 +144,13 @@ impl KeylessStreamConnector {
                     continue;
                 }
             };
-            match tokio::time::timeout(self.config.connect_timeout, socket.connect(peer)).await {
+            match tokio::time::timeout_at(deadline, socket.connect(peer)).await {
                 Ok(Ok(stream)) => return Ok(stream),
                 Ok(Err(e)) => {
                     last_err = Some(anyhow!("failed to connect to keyless peer {peer}: {e}"));
                 }
                 Err(_) => {
-                    last_err = Some(anyhow!("timeout connecting to keyless peer {peer}"));
+                    return Err(anyhow!("timeout connecting to keyless peer {peer}"));
                 }
             }
         }
