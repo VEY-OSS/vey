@@ -398,11 +398,16 @@ impl Drop for Handshake {
 }
 
 impl Handshake {
-    fn new(mut ssl: Ssl, socket: UdpSocket, role: Role) -> io::Result<Self> {
+    fn new(ssl: Ssl, socket: UdpSocket, role: Role) -> io::Result<Self> {
+        // `mut` is only needed to install the async waker. BoringSSL and the
+        // other backends compile this with `async_engine` unset.
         #[cfg(async_engine)]
-        let async_engine = AsyncEnginePoller::new(&mut ssl).map_err(io::Error::other)?;
-        #[cfg(async_engine)]
-        let async_worker = AsyncWorkerHandle::for_ssl(&ssl);
+        let (async_engine, async_worker, ssl) = {
+            let mut ssl = ssl;
+            let async_engine = AsyncEnginePoller::new(&mut ssl).map_err(io::Error::other)?;
+            let async_worker = AsyncWorkerHandle::for_ssl(&ssl);
+            (async_engine, async_worker, ssl)
+        };
         // Leave an MTU the caller already set. Otherwise OpenSSL asks the BIO,
         // which answers with `BatchIo`'s default.
         let bio = SslDgram::new(ssl, BatchIo::new(socket)).map_err(io::Error::other)?;
