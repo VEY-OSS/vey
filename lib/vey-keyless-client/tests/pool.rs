@@ -3,20 +3,26 @@
  * SPDX-FileCopyrightText: 2026 VEY-OSS Developers.
  */
 
+use std::io;
 use std::net::SocketAddr;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use openssl::ssl::{Ssl, SslAcceptor as OpensslAcceptor, SslMethod};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Notify, broadcast, mpsc};
 
-use vey_keyless_client::{KeylessClient, KeylessClientConfig, KeylessClientError};
+use vey_keyless_client::{
+    KeylessClient, KeylessClientConfig, KeylessClientError, KeylessConnector, KeylessPoolConfig,
+    KeylessPoolRequest, KeylessPoolStats, MultiplexedConnection, MultiplexedConnectionConfig,
+};
 use vey_keyless_protocol::{
-    KeylessOpCode, KeylessRequestBuilder, KeylessRequestFrame, KeylessServerError,
-    READ_BUF_CAPACITY,
+    KeylessLocalError, KeylessOpCode, KeylessRequestBuilder, KeylessRequestFrame,
+    KeylessServerError, READ_BUF_CAPACITY,
 };
 use vey_openssl::SslAcceptor;
 use vey_tls_cert::builder::{RootCertBuilder, TlsServerCertBuilder};
@@ -571,4 +577,156 @@ async fn unix_socket_end_to_end() {
     drop(client);
     server.abort();
     let _ = std::fs::remove_file(&path);
+}
+
+struct FlushFailWriter;
+
+impl AsyncWrite for FlushFailWriter {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        _cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Poll::Ready(Ok(buf.len()))
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Err(io::Error::new(
+            io::ErrorKind::BrokenPipe,
+            "flush failed",
+        )))
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+}
+
+struct PendingReader;
+
+impl AsyncRead for PendingReader {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        _cx: &mut Context<'_>,
+        _buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Poll::Pending
+    }
+}
+
+struct FlushFailConnector {
+    multiplex_config: MultiplexedConnectionConfig,
+}
+
+#[async_trait::async_trait]
+impl KeylessConnector for FlushFailConnector {
+    type Connection = MultiplexedConnection<PendingReader, FlushFailWriter>;
+
+    async fn new_connection(
+        &self,
+        req_receiver: kanal::AsyncReceiver<KeylessPoolRequest>,
+        req_sender: kanal::AsyncSender<KeylessPoolRequest>,
+        quit_notifier: broadcast::Receiver<()>,
+        pool_stats: Arc<KeylessPoolStats>,
+    ) -> anyhow::Result<Self::Connection> {
+        Ok(MultiplexedConnection::new(
+            self.multiplex_config,
+            pool_stats,
+            PendingReader,
+            FlushFailWriter,
+            req_receiver,
+            req_sender,
+            quit_notifier,
+        ))
+    }
+}
+
+#[tokio::test]
+async fn flush_failure_fails_batched_requests_immediately() {
+    let multiplex_config = MultiplexedConnectionConfig {
+        response_timeout: Duration::from_secs(10),
+        ..Default::default()
+    };
+
+    let pool_config = KeylessPoolConfig {
+        connection_pool: ConnectionPoolConfig::new(1, 0),
+        request_timeout: Duration::from_secs(5),
+        graceful_close_wait: Duration::from_millis(10),
+        ..Default::default()
+    };
+
+    let connector = Arc::new(FlushFailConnector { multiplex_config });
+    let client = KeylessClient::with_connector(pool_config, connector).unwrap();
+
+    let start = Instant::now();
+    let req = KeylessRequestBuilder::with_ski(b"ski", KeylessOpCode::Ed25519Sign)
+        .build(b"msg")
+        .unwrap();
+    let err = client.request(req).await.unwrap_err();
+    assert!(
+        matches!(
+            err,
+            KeylessClientError::ProtocolError(KeylessLocalError::WriteFailed(_))
+        ),
+        "expected WriteFailed, got {err:?}"
+    );
+    assert!(
+        start.elapsed() < Duration::from_secs(1),
+        "flush failure should fail immediately without waiting for response_timeout"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reader_close_with_full_request_buffer_does_not_deadlock_or_livelock() {
+    let (addr, _conn_count, _req_count, _closed, handle) =
+        spawn_mock_tcp_server(ServerBehavior::CrashFirstConnection).await;
+
+    let mut config = config_for(addr);
+    // Keep max_idle_count = 1, max_concurrent_requests = 1, and request_buffer_size = 1 so
+    // the request channel fills up while the first connection's reader closes on request #1.
+    config.set_connection_pool(ConnectionPoolConfig::new(1, 1));
+    config.set_max_concurrent_requests(1);
+    config.set_request_buffer_size(1);
+    config.set_request_timeout(Duration::from_secs(2));
+    config.set_response_timeout(Duration::from_secs(2));
+
+    let client = KeylessClient::new(config).unwrap();
+    // Wait until the initial min_idle connection is ready.
+    for _ in 0..50 {
+        if client.ready_channels() == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    let mut tasks = Vec::new();
+    for i in 0..8u8 {
+        let c = client.clone();
+        tasks.push(tokio::spawn(async move {
+            let req = KeylessRequestBuilder::with_ski(b"ski", KeylessOpCode::Ed25519Sign)
+                .build(&[i])
+                .unwrap();
+            c.request(req).await
+        }));
+    }
+
+    let results = tokio::time::timeout(Duration::from_secs(3), async {
+        let mut out = Vec::new();
+        for t in tasks {
+            out.push(t.await.unwrap());
+        }
+        out
+    })
+    .await
+    .expect("requests must finish without deadlock or livelock");
+
+    assert!(results.iter().any(|r| r.is_ok()));
+
+    // Subsequent requests after reconnect must succeed cleanly.
+    let req = KeylessRequestBuilder::with_ski(b"ski", KeylessOpCode::Ed25519Sign)
+        .build(b"after-reconnect")
+        .unwrap();
+    assert_eq!(client.request(req).await.unwrap(), b"sig:after-reconnect");
+
+    handle.abort();
 }

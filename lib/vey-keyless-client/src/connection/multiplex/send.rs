@@ -65,10 +65,33 @@ impl KeylessSendTask {
         let _ = self.ready_guard.take();
     }
 
-    async fn requeue_request(&self, req: KeylessPoolRequest, permit: Option<OwnedSemaphorePermit>) {
+    fn requeue_request(&self, req: KeylessPoolRequest, permit: Option<OwnedSemaphorePermit>) {
         drop(permit);
-        if self.req_sender.send(req).await.is_err() {
-            self.stats.add_request_dropped();
+        if self.req_sender.is_full() {
+            if !req.rsp_sender.is_closed() {
+                self.stats.add_request_dropped();
+            }
+            req.fail_closed();
+            return;
+        }
+        match self.req_sender.try_send(req) {
+            Ok(true) => {}
+            Ok(false) | Err(_) => {
+                self.stats.add_request_dropped();
+            }
+        }
+    }
+
+    fn fail_batch_pending(&self, ids: &[u32], err: &io::Error) {
+        for &id in ids {
+            if let Some(pending) = self.shared_state.fetch_request(id) {
+                if !pending.is_closed() {
+                    self.stats.add_request_dropped();
+                }
+                pending.send_error(KeylessClientError::ProtocolError(
+                    KeylessLocalError::WriteFailed(io::Error::new(err.kind(), err.to_string())),
+                ));
+            }
         }
     }
 
@@ -110,12 +133,30 @@ impl KeylessSendTask {
             tokio::select! {
                 biased;
 
+                r = &mut reader_close_receiver => {
+                    self.release_ready_channel();
+                    let _ = writer.shutdown().await;
+                    return match r {
+                        Ok(e) => Err(anyhow!("reader side closed with error: {e}")),
+                        Err(_) => Ok(()),
+                    };
+                }
+                _ = self.quit_notifier.recv() => {
+                    self.release_ready_channel();
+                    let _ = writer.shutdown().await;
+                    return Ok(());
+                }
                 r = recv_with_permit(&self.semaphore, &self.req_receiver, scale_handle.as_ref()) => {
                     match r {
                         Ok((first_req, first_permit)) => {
                             if self.shared_state.is_shutting_down() {
-                                self.requeue_request(first_req, first_permit).await;
-                                continue;
+                                self.release_ready_channel();
+                                self.requeue_request(first_req, first_permit);
+                                let _ = writer.shutdown().await;
+                                return match reader_close_receiver.try_recv() {
+                                    Ok(e) => Err(anyhow!("reader side closed with error: {e}")),
+                                    Err(_) => Ok(()),
+                                };
                             }
                             if first_req.is_expired() {
                                 if !first_req.rsp_sender.is_closed() {
@@ -128,9 +169,19 @@ impl KeylessSendTask {
                                 idle_sleep.as_mut().reset(Instant::now() + idle_timeout);
                             }
 
-                            self.write_request(&mut writer, first_req, first_permit)
+                            let mut batch_ids = [0u32; WRITE_BATCH_MAX];
+                            let first_id = match self
+                                .write_request(&mut writer, first_req, first_permit)
                                 .await
-                                .map_err(|e| anyhow!("send keyless request failed: {e}"))?;
+                            {
+                                Ok(id) => id,
+                                Err(e) => {
+                                    self.shared_state.begin_shutdown();
+                                    self.release_ready_channel();
+                                    return Err(anyhow!("send keyless request failed: {e}"));
+                                }
+                            };
+                            batch_ids[0] = first_id;
                             request_count += 1;
 
                             let mut batch = 1usize;
@@ -141,8 +192,13 @@ impl KeylessSendTask {
                                     break;
                                 };
                                 if self.shared_state.is_shutting_down() {
-                                    self.requeue_request(req, permit).await;
-                                    break;
+                                    self.release_ready_channel();
+                                    self.requeue_request(req, permit);
+                                    let _ = writer.shutdown().await;
+                                    return match reader_close_receiver.try_recv() {
+                                        Ok(e) => Err(anyhow!("reader side closed with error: {e}")),
+                                        Err(_) => Ok(()),
+                                    };
                                 }
                                 if req.is_expired() {
                                     if !req.rsp_sender.is_closed() {
@@ -151,19 +207,30 @@ impl KeylessSendTask {
                                     req.fail_timeout();
                                     continue;
                                 }
-                                self.write_request(&mut writer, req, permit)
-                                    .await
-                                    .map_err(|e| anyhow!("send keyless request failed: {e}"))?;
+                                let id = match self.write_request(&mut writer, req, permit).await {
+                                    Ok(id) => id,
+                                    Err(e) => {
+                                        self.shared_state.begin_shutdown();
+                                        self.release_ready_channel();
+                                        self.fail_batch_pending(&batch_ids[..batch], &e);
+                                        return Err(anyhow!("send keyless request failed: {e}"));
+                                    }
+                                };
+                                batch_ids[batch] = id;
                                 request_count += 1;
                                 batch += 1;
                             }
 
                             if let Err(e) = writer.flush().await {
+                                self.shared_state.begin_shutdown();
+                                self.release_ready_channel();
+                                self.fail_batch_pending(&batch_ids[..batch], &e);
                                 let _ = writer.shutdown().await;
                                 return Err(anyhow!("flush keyless request failed: {e}"));
                             }
 
                             if max_request_count > 0 && request_count >= max_request_count {
+                                self.release_ready_channel();
                                 let _ = writer.shutdown().await;
                                 return Ok(());
                             }
@@ -177,21 +244,11 @@ impl KeylessSendTask {
                             }
                         }
                         Err(_) => {
+                            self.release_ready_channel();
                             let _ = writer.shutdown().await;
                             return Ok(());
                         }
                     }
-                }
-                _ = self.quit_notifier.recv() => {
-                    let _ = writer.shutdown().await;
-                    return Ok(());
-                }
-                r = &mut reader_close_receiver => {
-                    self.release_ready_channel();
-                    return match r {
-                        Ok(e) => Err(anyhow!("reader side closed with error: {e}")),
-                        Err(_) => Ok(()),
-                    };
                 }
                 _ = async {
                     if has_alive_limit {
@@ -200,6 +257,7 @@ impl KeylessSendTask {
                         future::pending::<()>().await;
                     }
                 } => {
+                    self.release_ready_channel();
                     let _ = writer.shutdown().await;
                     return Ok(());
                 }
@@ -211,6 +269,7 @@ impl KeylessSendTask {
                     }
                 } => {
                     if self.stats.alive_connections() > min_idle_count {
+                        self.release_ready_channel();
                         let _ = writer.shutdown().await;
                         return Ok(());
                     }
@@ -225,7 +284,7 @@ impl KeylessSendTask {
         writer: &mut W,
         mut data: KeylessPoolRequest,
         permit: Option<OwnedSemaphorePermit>,
-    ) -> io::Result<()>
+    ) -> io::Result<u32>
     where
         W: AsyncWrite + Unpin,
     {
@@ -238,11 +297,13 @@ impl KeylessSendTask {
         match writer.write_all(data.req.as_bytes()).await {
             Ok(_) => {
                 self.stats.add_request_sent();
-                Ok(())
+                Ok(id)
             }
             Err(e) => {
-                self.stats.add_request_dropped();
                 if let Some(pending) = self.shared_state.fetch_request(id) {
+                    if !pending.is_closed() {
+                        self.stats.add_request_dropped();
+                    }
                     let kind = e.kind();
                     pending.send_error(KeylessClientError::ProtocolError(
                         KeylessLocalError::WriteFailed(io::Error::new(kind, e.to_string())),

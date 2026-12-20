@@ -53,6 +53,12 @@ impl KeylessPoolRequest {
             .rsp_sender
             .send(Err(KeylessClientError::RequestTimeout));
     }
+
+    pub(crate) fn fail_closed(self) {
+        let _ = self
+            .rsp_sender
+            .send(Err(KeylessClientError::ConnectionClosed));
+    }
 }
 
 enum KeylessPoolCmd {
