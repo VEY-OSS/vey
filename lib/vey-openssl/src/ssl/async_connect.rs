@@ -129,6 +129,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SslConnector<S> {
         Ok(SslStream::with_async_engine(
             self.inner.take().unwrap(),
             self.async_engine.take(),
+            self.async_worker.take(),
         ))
     }
 }
