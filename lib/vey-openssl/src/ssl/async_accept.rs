@@ -42,9 +42,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Drop for SslAcceptor<S> {
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> SslAcceptor<S> {
-    pub fn new(ssl: Ssl, stream: S, timeout: Duration) -> Result<Self, ErrorStack> {
+    pub fn new(mut ssl: Ssl, stream: S, timeout: Duration) -> Result<Self, ErrorStack> {
         let wrapper = SslIoWrapper::new(stream);
-        let async_engine = AsyncEnginePoller::new(&ssl)?;
+        let async_engine = AsyncEnginePoller::new(&mut ssl)?;
         let async_worker = AsyncWorkerHandle::for_ssl(&ssl);
         let sleep_future = tokio::time::sleep(timeout);
 
@@ -59,10 +59,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SslAcceptor<S> {
     }
 
     pub(crate) fn with_inner(
-        inner: ssl::SslStream<SslIoWrapper<S>>,
+        mut inner: ssl::SslStream<SslIoWrapper<S>>,
+        async_engine: Option<AsyncEnginePoller>,
         timeout: Duration,
     ) -> Result<Self, ErrorStack> {
-        let async_engine = AsyncEnginePoller::new(inner.ssl())?;
+        let async_engine = match async_engine {
+            Some(engine) => Some(engine),
+            None => AsyncEnginePoller::new(inner.ssl_mut())?,
+        };
         let async_worker = AsyncWorkerHandle::for_ssl(inner.ssl());
         let sleep_future = tokio::time::sleep(timeout);
         Ok(SslAcceptor {
@@ -131,10 +135,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SslAcceptor<S> {
             return Poll::Ready(Ok(()));
         }
 
-        if !async_engine.is_poll_pending() {
-            return Poll::Ready(Ok(()));
-        }
-
         let res = {
             let external_key = &mut self.external_key;
             if let Some(worker) = &self.async_worker {
@@ -147,7 +147,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SslAcceptor<S> {
         match res {
             Ok(_) => Poll::Ready(Ok(())),
             Err(e) => match e.code() {
-                ErrorCode::WANT_READ | ErrorCode::WANT_WRITE => Poll::Pending,
+                ErrorCode::WANT_READ | ErrorCode::WANT_WRITE => Poll::Ready(Ok(())),
                 ErrorCode::WANT_ASYNC => async_engine.poll_ready(inner.ssl(), cx),
                 ErrorCode::WANT_ASYNC_JOB => Poll::Ready(Ok(())),
                 _ => Poll::Ready(Err(e
@@ -167,6 +167,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SslAcceptor<S> {
                 && !inner.ssl().waiting_for_async()
             {
                 self.async_worker = AsyncWorkerHandle::for_ssl(inner.ssl());
+            }
+            if self.async_worker.is_none()
+                && self.async_engine.is_some()
+                && let Err(e) = crate::async_job::async_thread_init_from_env()
+            {
+                log::warn!("failed to init openssl async jobs: {e}");
             }
         }
 

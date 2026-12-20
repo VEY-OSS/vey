@@ -4,23 +4,26 @@
  * SPDX-FileCopyrightText: 2026 VEY-OSS Developers.
  */
 
+use std::ptr;
 use std::sync::Arc;
 
 use atomic_waker::AtomicWaker;
 use libc::{c_int, c_void};
 use openssl::error::ErrorStack;
-use openssl::foreign_types::foreign_type;
 
 use crate::async_wait::read_changed_fds;
 use crate::ffi;
 use crate::ffi::OsslAsyncFd;
 
-foreign_type! {
-    type CType = ffi::ASYNC_WAIT_CTX;
-    fn drop = ffi::ASYNC_WAIT_CTX_free;
+pub(crate) struct AsyncWaitCtx(*mut ffi::ASYNC_WAIT_CTX);
 
-    pub struct AsyncWaitCtx;
-    pub struct AsyncWaitCtxRef;
+impl Drop for AsyncWaitCtx {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = ffi::ASYNC_WAIT_CTX_set_callback(self.0, None, ptr::null_mut());
+            ffi::ASYNC_WAIT_CTX_free(self.0);
+        }
+    }
 }
 
 impl AsyncWaitCtx {
@@ -31,6 +34,10 @@ impl AsyncWaitCtx {
         } else {
             Ok(AsyncWaitCtx(wait_ctx))
         }
+    }
+
+    pub(crate) fn as_ptr(&self) -> *mut ffi::ASYNC_WAIT_CTX {
+        self.0
     }
 
     pub(crate) fn get_changed_fds(
@@ -59,7 +66,8 @@ impl AsyncWaitCtx {
 }
 
 extern "C" fn wake(arg: *mut c_void) -> c_int {
-    let waker = unsafe { arg.cast::<AtomicWaker>().as_ref().unwrap() };
-    waker.wake();
+    if let Some(waker) = unsafe { arg.cast::<AtomicWaker>().as_ref() } {
+        waker.wake();
+    }
     0
 }

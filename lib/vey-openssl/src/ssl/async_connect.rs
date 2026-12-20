@@ -31,9 +31,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Drop for SslConnector<S> {
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> SslConnector<S> {
-    pub fn new(ssl: Ssl, stream: S) -> Result<Self, ErrorStack> {
+    pub fn new(mut ssl: Ssl, stream: S) -> Result<Self, ErrorStack> {
         let wrapper = SslIoWrapper::new(stream);
-        let async_engine = AsyncEnginePoller::new(&ssl)?;
+        let async_engine = AsyncEnginePoller::new(&mut ssl)?;
         let async_worker = AsyncWorkerHandle::for_ssl(&ssl);
 
         ssl::SslStream::new(ssl, wrapper).map(|inner| SslConnector {
@@ -65,11 +65,18 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SslConnector<S> {
     }
 
     pub fn poll_connect(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        if self.async_worker.is_none()
-            && let Some(inner) = self.inner.as_ref()
-            && !inner.ssl().waiting_for_async()
-        {
-            self.async_worker = AsyncWorkerHandle::for_ssl(inner.ssl());
+        if self.async_worker.is_none() {
+            if let Some(inner) = self.inner.as_ref()
+                && !inner.ssl().waiting_for_async()
+            {
+                self.async_worker = AsyncWorkerHandle::for_ssl(inner.ssl());
+            }
+            if self.async_worker.is_none()
+                && self.async_engine.is_some()
+                && let Err(e) = crate::async_job::async_thread_init_from_env()
+            {
+                log::warn!("failed to init openssl async jobs: {e}");
+            }
         }
 
         let Some(inner) = self.inner.as_mut() else {

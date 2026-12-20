@@ -15,7 +15,6 @@ use anyhow::anyhow;
 use atomic_waker::AtomicWaker;
 use libc::{c_int, c_void};
 use openssl::error::ErrorStack;
-use openssl::foreign_types::ForeignType;
 use thiserror::Error;
 use tokio::time::Sleep;
 

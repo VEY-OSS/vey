@@ -5,12 +5,13 @@
  */
 
 use std::io;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
 
 use atomic_waker::AtomicWaker;
 use libc::{c_int, c_void};
 use openssl::error::ErrorStack;
+use openssl::ex_data::Index;
 use openssl::foreign_types::{ForeignType, ForeignTypeRef};
 use openssl::ssl::{self, Ssl, SslMode, SslRef};
 use openssl_sys::SSL;
@@ -20,13 +21,23 @@ use crate::async_wait::{WaitSet, read_changed_fds};
 use crate::ffi::{self, OsslAsyncFd};
 use crate::retry::RetryLater;
 
+static ASYNC_WAKER_EX_INDEX: OnceLock<Index<Ssl, Arc<AtomicWaker>>> = OnceLock::new();
+
+fn async_waker_ex_index() -> Result<Index<Ssl, Arc<AtomicWaker>>, ErrorStack> {
+    if let Some(&idx) = ASYNC_WAKER_EX_INDEX.get() {
+        return Ok(idx);
+    }
+    let idx = Ssl::new_ex_index()?;
+    Ok(*ASYNC_WAKER_EX_INDEX.get_or_init(|| idx))
+}
+
 pub(crate) trait SslAsyncModeExt {
     fn is_async(&self) -> bool;
     fn waiting_for_async(&self) -> bool;
     /// Status from `SSL_get_async_status`. The C call returns 1 and writes the
     /// `ASYNC_STATUS_*` value through an out pointer; that return code is not the status.
     fn async_status(&self) -> Result<c_int, ErrorStack>;
-    fn set_async_engine_waker(&self, waker: &Arc<AtomicWaker>) -> Result<(), ErrorStack>;
+    fn set_async_engine_waker(&mut self, waker: &Arc<AtomicWaker>) -> Result<(), ErrorStack>;
     /// Engines that do not implement the async callback report wait descriptors.
     fn get_changed_fds(&self) -> Result<(Vec<OsslAsyncFd>, Vec<OsslAsyncFd>), ErrorStack>;
 }
@@ -50,7 +61,9 @@ impl SslAsyncModeExt for SslRef {
         }
     }
 
-    fn set_async_engine_waker(&self, waker: &Arc<AtomicWaker>) -> Result<(), ErrorStack> {
+    fn set_async_engine_waker(&mut self, waker: &Arc<AtomicWaker>) -> Result<(), ErrorStack> {
+        let ex_index = async_waker_ex_index()?;
+
         let r = unsafe { ffi::SSL_set_async_callback(self.as_ptr(), Some(async_engine_wake)) };
         if r != 1 {
             return Err(ErrorStack::get());
@@ -62,7 +75,15 @@ impl SslAsyncModeExt for SslRef {
                 Arc::as_ptr(waker).cast::<c_void>().cast_mut(),
             )
         };
-        (r == 1).ok_or_else(ErrorStack::get)
+        if r != 1 {
+            return Err(ErrorStack::get());
+        }
+
+        // Keep an Arc clone alive inside SSL ex_data so the callback argument
+        // remains valid for the entire lifetime of the SSL object even if the
+        // poller is dropped or replaced.
+        self.set_ex_data(ex_index, Arc::clone(waker));
+        Ok(())
     }
 
     fn get_changed_fds(&self) -> Result<(Vec<OsslAsyncFd>, Vec<OsslAsyncFd>), ErrorStack> {
@@ -76,12 +97,11 @@ impl SslAsyncModeExt for SslRef {
 pub(crate) struct AsyncEnginePoller {
     waits: WaitSet,
     atomic_waker: Arc<AtomicWaker>,
-    poll_pending: bool,
     retry: RetryLater,
 }
 
 impl AsyncEnginePoller {
-    pub(crate) fn new(ssl: &SslRef) -> Result<Option<Self>, ErrorStack> {
+    pub(crate) fn new(ssl: &mut SslRef) -> Result<Option<Self>, ErrorStack> {
         if !ssl.is_async() {
             return Ok(None);
         }
@@ -92,13 +112,8 @@ impl AsyncEnginePoller {
         Ok(Some(AsyncEnginePoller {
             waits: WaitSet::new(),
             atomic_waker,
-            poll_pending: false,
             retry: RetryLater::default(),
         }))
-    }
-
-    pub(crate) fn is_poll_pending(&self) -> bool {
-        self.poll_pending
     }
 
     pub(crate) fn set_cx(&self, cx: &mut Context<'_>) {
@@ -114,13 +129,7 @@ impl AsyncEnginePoller {
             self.waits.track(fd)?;
         }
 
-        match self.waits.poll_ready(cx) {
-            Poll::Ready(result) => return Poll::Ready(result),
-            Poll::Pending => {}
-        }
-
-        self.poll_pending = true;
-        Poll::Pending
+        self.waits.poll_ready(cx)
     }
 
     pub(crate) fn poll_retry_later(&mut self, cx: &mut Context<'_>) -> Poll<()> {
@@ -132,8 +141,6 @@ impl AsyncEnginePoller {
         ssl: &SslRef,
         cx: &mut Context<'_>,
     ) -> Poll<io::Result<()>> {
-        self.poll_pending = false;
-
         let status = match ssl.async_status() {
             Ok(status) => status,
             Err(e) => return Poll::Ready(Err(io::Error::other(e))),
@@ -143,14 +150,10 @@ impl AsyncEnginePoller {
             ffi::ASYNC_STATUS_ERR => Poll::Ready(Err(io::Error::other(ErrorStack::get()))),
             ffi::ASYNC_STATUS_OK => {
                 // submitted, wait for the callback
-                self.poll_pending = true;
                 Poll::Pending
             }
             ffi::ASYNC_STATUS_EAGAIN => match self.poll_retry_later(cx) {
-                Poll::Pending => {
-                    self.poll_pending = true;
-                    Poll::Pending
-                }
+                Poll::Pending => Poll::Pending,
                 Poll::Ready(()) => Poll::Ready(Ok(())),
             },
             r => Poll::Ready(Err(io::Error::other(format!(
@@ -161,8 +164,9 @@ impl AsyncEnginePoller {
 }
 
 extern "C" fn async_engine_wake(_ssl: *mut SSL, arg: *mut c_void) -> c_int {
-    let waker = unsafe { arg.cast::<AtomicWaker>().as_ref().unwrap() };
-    waker.wake();
+    if let Some(waker) = unsafe { arg.cast::<AtomicWaker>().as_ref() } {
+        waker.wake();
+    }
     0
 }
 
@@ -220,5 +224,23 @@ mod tests {
         // No ASYNC_WAIT_CTX yet, so the C function returns 0. That code is not
         // ASYNC_STATUS_UNSUPPORTED.
         assert!(ssl.async_status().is_err());
+    }
+
+    #[test]
+    fn ssl_ex_data_keeps_async_waker_alive_after_poller_drop() {
+        let ctx = SslContext::builder(SslMethod::tls_server())
+            .unwrap()
+            .build();
+        let mut ssl = Ssl::new(&ctx).unwrap();
+        ssl.set_mode(SslMode::ASYNC);
+
+        let poller = AsyncEnginePoller::new(&mut ssl).unwrap().unwrap();
+        let weak = Arc::downgrade(&poller.atomic_waker);
+        drop(poller);
+
+        // The SSL ex_data must still retain an Arc clone until `ssl` is dropped.
+        assert!(weak.upgrade().is_some());
+        drop(ssl);
+        assert!(weak.upgrade().is_none());
     }
 }
