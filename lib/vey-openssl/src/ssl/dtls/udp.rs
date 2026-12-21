@@ -502,11 +502,57 @@ struct InMsg {
 }
 
 fn send_batch(socket: impl DatagramSocket, slots: &mut [DgramOut<'_>]) -> io::Result<usize> {
+    // `sendmsg_x` batches only a connected socket, whose destination is the
+    // connection itself. An explicit peer goes out through `sendmsg`.
+    if slots.iter().any(|slot| slot.peer.is_some()) {
+        return send_to_peers(&socket, slots);
+    }
+    let mut hdrs: Vec<SendMsgHdr<'_, 1>> = slots
+        .iter()
+        .map(|slot| SendMsgHdr::new([IoSlice::new(slot.data)], None))
+        .collect();
+    let count = platform_send(&socket, &mut hdrs)?;
+    accepted_datagrams(&hdrs, slots, count)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn send_to_peers(socket: &impl DatagramSocket, slots: &mut [DgramOut<'_>]) -> io::Result<usize> {
     let mut hdrs: Vec<SendMsgHdr<'_, 1>> = slots
         .iter()
         .map(|slot| SendMsgHdr::new([IoSlice::new(slot.data)], slot.peer))
         .collect();
-    let count = platform_send(&socket, &mut hdrs)?;
+    let count = platform_send(socket, &mut hdrs)?;
+    accepted_datagrams(&hdrs, slots, count)
+}
+
+#[cfg(target_os = "macos")]
+fn send_to_peers(socket: &impl DatagramSocket, slots: &mut [DgramOut<'_>]) -> io::Result<usize> {
+    let mut hdrs: Vec<SendMsgHdr<'_, 1>> = slots
+        .iter()
+        .map(|slot| SendMsgHdr::new([IoSlice::new(slot.data)], slot.peer))
+        .collect();
+    let mut sent = 0;
+    for hdr in hdrs.iter_mut() {
+        let mut msg = unsafe { hdr.to_msghdr() };
+        match vey_io_sys::udp::sendmsg(socket, &mut msg) {
+            Ok(n) => {
+                hdr.n_send = n;
+                sent += 1;
+            }
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock && sent > 0 => {
+                return accepted_datagrams(&hdrs, slots, sent);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    accepted_datagrams(&hdrs, slots, sent)
+}
+
+fn accepted_datagrams(
+    hdrs: &[SendMsgHdr<'_, 1>],
+    slots: &[DgramOut<'_>],
+    count: usize,
+) -> io::Result<usize> {
     if count == 0 {
         return Err(io::Error::from(io::ErrorKind::WouldBlock));
     }
@@ -523,17 +569,58 @@ fn send_batch(socket: impl DatagramSocket, slots: &mut [DgramOut<'_>]) -> io::Re
     Ok(accepted)
 }
 
+#[cfg(not(target_os = "macos"))]
+fn read_into_slots(
+    socket: &impl DatagramSocket,
+    slots: &mut [DgramIn<'_>],
+) -> io::Result<Vec<InMsg>> {
+    let mut hdrs: Vec<RecvMsgHdr<'_, 1>> = slots
+        .iter_mut()
+        .map(|slot| RecvMsgHdr::new([IoSliceMut::new(slot.buf)]))
+        .collect();
+    platform_recv(socket, &mut hdrs)
+}
+
+#[cfg(target_os = "macos")]
+fn read_into_slots(
+    socket: &impl DatagramSocket,
+    slots: &mut [DgramIn<'_>],
+) -> io::Result<Vec<InMsg>> {
+    // `recvmsg_x` copies only what fits and leaves `msg_flags` clear, so a
+    // short buffer is indistinguishable from a datagram of that exact size.
+    // One extra byte makes a datagram that does not fit report a longer length.
+    let sizes: Vec<usize> = slots
+        .iter()
+        .map(|slot| slot.buf.len().saturating_add(1))
+        .collect();
+    let mut storage = vec![0u8; sizes.iter().sum::<usize>()];
+    let mut chunks = Vec::with_capacity(sizes.len());
+    let mut rest = storage.as_mut_slice();
+    for size in &sizes {
+        let (chunk, tail) = rest.split_at_mut(*size);
+        rest = tail;
+        chunks.push(chunk);
+    }
+    let mut hdrs: Vec<RecvMsgHdr<'_, 1>> = chunks
+        .iter_mut()
+        .map(|chunk| RecvMsgHdr::new([IoSliceMut::new(&mut chunk[..])]))
+        .collect();
+    let mut metas = platform_recv(socket, &mut hdrs)?;
+    for (hdr, (meta, slot)) in hdrs.iter().zip(metas.iter_mut().zip(slots.iter_mut())) {
+        if meta.truncated || meta.len > slot.buf.len() {
+            meta.truncated = true;
+            continue;
+        }
+        slot.buf[..meta.len].copy_from_slice(&hdr.iov[0][..meta.len]);
+    }
+    Ok(metas)
+}
+
 fn recv_batch(
     socket: impl DatagramSocket,
     slots: &mut [DgramIn<'_>],
 ) -> io::Result<(usize, Vec<CachedDatagram>)> {
-    let metas = {
-        let mut hdrs: Vec<RecvMsgHdr<'_, 1>> = slots
-            .iter_mut()
-            .map(|slot| RecvMsgHdr::new([IoSliceMut::new(slot.buf)]))
-            .collect();
-        platform_recv(&socket, &mut hdrs)?
-    };
+    let metas = read_into_slots(&socket, slots)?;
     if metas.is_empty() {
         return Err(io::Error::from(io::ErrorKind::WouldBlock));
     }

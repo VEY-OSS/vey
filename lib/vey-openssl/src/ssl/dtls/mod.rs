@@ -11,7 +11,6 @@ mod stream;
 mod transport;
 mod udp;
 
-pub use openssl::ssl::PollDescriptor;
 pub use stream::{DtlsAcceptor, DtlsConnector, DtlsStream};
 pub use transport::{AsyncDatagram, RecvBatch};
 

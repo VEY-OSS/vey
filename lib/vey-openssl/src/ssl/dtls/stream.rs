@@ -999,9 +999,19 @@ fn ssl_write(ssl: *mut openssl_sys::SSL, buf: &[u8]) -> Result<usize, ErrorCode>
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
-    use std::os::fd::AsRawFd;
+    #[cfg(unix)]
+    use std::os::fd::{AsRawFd, RawFd};
+    #[cfg(windows)]
+    use std::os::windows::io::AsRawSocket;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
+
+    #[cfg(windows)]
+    use windows_sys::Win32::Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE};
+    #[cfg(windows)]
+    use windows_sys::Win32::Networking::WinSock::{SD_SEND, SOCKET, closesocket, shutdown};
+    #[cfg(windows)]
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
     use atomic_waker::AtomicWaker;
 
@@ -1135,8 +1145,7 @@ mod tests {
             .unwrap();
 
         let client_ssl = Ssl::new(&client_ctx).unwrap();
-        let write_fd = unsafe { libc::dup(client_sock.as_raw_fd()) };
-        assert!(write_fd >= 0);
+        let write_side = duplicate_for_shutdown(&client_sock);
         let client = DtlsConnector::new(client_ssl, client_sock).unwrap();
         let mut connect = std::pin::pin!(client.connect());
 
@@ -1155,8 +1164,7 @@ mod tests {
         .await
         .expect("client hello timed out");
         assert!(first > 0);
-        assert_eq!(unsafe { libc::shutdown(write_fd, libc::SHUT_WR) }, 0);
-        unsafe { libc::close(write_fd) };
+        shutdown_write(write_side);
 
         let err = match tokio::time::timeout(Duration::from_secs(5), connect)
             .await
@@ -1166,6 +1174,44 @@ mod tests {
             Err(err) => err,
         };
         assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
+    }
+
+    #[cfg(unix)]
+    fn duplicate_for_shutdown(socket: &UdpSocket) -> RawFd {
+        let fd = unsafe { libc::dup(socket.as_raw_fd()) };
+        assert!(fd >= 0);
+        fd
+    }
+
+    #[cfg(unix)]
+    fn shutdown_write(fd: RawFd) {
+        assert_eq!(unsafe { libc::shutdown(fd, libc::SHUT_WR) }, 0);
+        unsafe { libc::close(fd) };
+    }
+
+    #[cfg(windows)]
+    fn duplicate_for_shutdown(socket: &UdpSocket) -> HANDLE {
+        let mut duplicated: HANDLE = std::ptr::null_mut();
+        let copied = unsafe {
+            DuplicateHandle(
+                GetCurrentProcess(),
+                socket.as_raw_socket() as usize as HANDLE,
+                GetCurrentProcess(),
+                &mut duplicated,
+                0,
+                0,
+                DUPLICATE_SAME_ACCESS,
+            )
+        };
+        assert_ne!(copied, 0);
+        duplicated
+    }
+
+    #[cfg(windows)]
+    fn shutdown_write(handle: HANDLE) {
+        let socket = handle as usize as SOCKET;
+        assert_eq!(unsafe { shutdown(socket, SD_SEND) }, 0);
+        assert_eq!(unsafe { closesocket(socket) }, 0);
     }
 
     async fn connected_udp_pair() -> (UdpSocket, UdpSocket) {
