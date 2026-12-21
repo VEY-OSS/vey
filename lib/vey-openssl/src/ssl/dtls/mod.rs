@@ -3,12 +3,17 @@
  * SPDX-FileCopyrightText: 2026 VEY-OSS Developers.
  */
 
-//! DTLS over a UDP socket. The datagram BIO lives in variant-ssl.
+//! DTLS over a datagram transport. A UDP socket is one transport; any
+//! [`AsyncDatagram`] can carry the association. The datagram BIO lives in
+//! variant-ssl.
 
 mod stream;
+mod transport;
 mod udp;
 
+pub use openssl::ssl::PollDescriptor;
 pub use stream::{DtlsAcceptor, DtlsConnector, DtlsStream};
+pub use transport::{AsyncDatagram, RecvBatch};
 
 /// How many times OpenSSL entered the batch BIO, and the largest batch.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

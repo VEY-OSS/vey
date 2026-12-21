@@ -13,12 +13,12 @@ use std::task::{Context, Poll};
 use openssl::error::ErrorStack;
 use openssl::foreign_types::ForeignTypeRef;
 use openssl::ssl::{ErrorCode, Ssl, SslDgram, SslRef};
-use tokio::net::UdpSocket;
 use tokio::time::Sleep;
 
 #[cfg(async_engine)]
 use super::super::{AsyncEnginePoller, NullIo, SslAsyncModeExt};
 use super::DtlsBatchStats;
+use super::transport::AsyncDatagram;
 use super::udp::BatchIo;
 #[cfg(async_engine)]
 use crate::async_pool::AsyncWorkerHandle;
@@ -32,6 +32,15 @@ enum Role {
     Connect,
     Accept,
 }
+
+#[cfg(async_engine)]
+struct AssertSend<T>(T);
+
+// SAFETY: `AsyncWorkerHandle::run` blocks the calling thread until the closure
+// returns, so this borrow of the DTLS BIO is not used concurrently and does not
+// outlive the call. The transport does not have to be `Send`.
+#[cfg(async_engine)]
+unsafe impl<T> Send for AssertSend<T> {}
 
 #[cfg(async_engine)]
 #[derive(Clone, Copy)]
@@ -50,20 +59,23 @@ enum SslOp {
 
 /// Client handshake over [`DtlsStream`].
 ///
+/// `T` is the datagram transport. [`tokio::net::UdpSocket`] sends and receives
+/// in batches; any other [`AsyncDatagram`] moves one datagram at a time.
+///
 /// `SslMode::ASYNC` is driven the same way as [`crate::SslConnector`]: an
 /// engine poller, a worker thread on multi-thread runtimes, and a drain of any
 /// paused `ASYNC_JOB` on drop.
-pub struct DtlsConnector {
-    inner: Handshake,
+pub struct DtlsConnector<T: AsyncDatagram> {
+    inner: Handshake<T>,
 }
 
 /// Server handshake over [`DtlsStream`].
-pub struct DtlsAcceptor {
-    inner: Handshake,
+pub struct DtlsAcceptor<T: AsyncDatagram> {
+    inner: Handshake<T>,
 }
 
-struct Handshake {
-    bio: Option<SslDgram<BatchIo>>,
+struct Handshake<T: AsyncDatagram> {
+    bio: Option<SslDgram<BatchIo<T>>>,
     timer: IoTimer,
     role: Role,
     #[cfg(async_engine)]
@@ -78,15 +90,15 @@ struct IoTimer {
     sleep: Option<Pin<Box<Sleep>>>,
 }
 
-/// A DTLS session on a UDP socket.
+/// A DTLS session on a datagram transport.
 ///
-/// Application reads and writes are one record at a time. The UDP BIO still
+/// Application reads and writes are one record at a time. The BIO still
 /// accepts a batch whenever OpenSSL calls `BIO_sendmmsg` or `BIO_recvmmsg`.
 ///
 /// `SslMode::ASYNC` stays on the handshake worker. Drop detaches the SSL and
 /// drains a paused `ASYNC_JOB` so the engine thread is not left holding it.
-pub struct DtlsStream {
-    bio: Option<SslDgram<BatchIo>>,
+pub struct DtlsStream<T: AsyncDatagram> {
+    bio: Option<SslDgram<BatchIo<T>>>,
     timer: IoTimer,
     #[cfg(async_engine)]
     async_engine: Option<AsyncEnginePoller>,
@@ -96,11 +108,11 @@ pub struct DtlsStream {
     pending_op: Option<PendingOp>,
 }
 
-impl DtlsConnector {
+impl<T: AsyncDatagram> DtlsConnector<T> {
     /// `ssl` must already be a DTLS client.
-    pub fn new(ssl: Ssl, socket: UdpSocket) -> io::Result<Self> {
+    pub fn new(ssl: Ssl, transport: T) -> io::Result<Self> {
         Ok(DtlsConnector {
-            inner: Handshake::new(ssl, socket, Role::Connect)?,
+            inner: Handshake::new(ssl, transport, Role::Connect)?,
         })
     }
 
@@ -112,17 +124,17 @@ impl DtlsConnector {
         self.inner.poll_handshake(cx)
     }
 
-    pub async fn connect(mut self) -> io::Result<DtlsStream> {
+    pub async fn connect(mut self) -> io::Result<DtlsStream<T>> {
         poll_fn(|cx| self.poll_connect(cx)).await?;
         Ok(self.inner.into_stream())
     }
 }
 
-impl DtlsAcceptor {
+impl<T: AsyncDatagram> DtlsAcceptor<T> {
     /// `ssl` must already be a DTLS server.
-    pub fn new(ssl: Ssl, socket: UdpSocket) -> io::Result<Self> {
+    pub fn new(ssl: Ssl, transport: T) -> io::Result<Self> {
         Ok(DtlsAcceptor {
-            inner: Handshake::new(ssl, socket, Role::Accept)?,
+            inner: Handshake::new(ssl, transport, Role::Accept)?,
         })
     }
 
@@ -134,14 +146,14 @@ impl DtlsAcceptor {
         self.inner.poll_handshake(cx)
     }
 
-    pub async fn accept(mut self) -> io::Result<DtlsStream> {
+    pub async fn accept(mut self) -> io::Result<DtlsStream<T>> {
         poll_fn(|cx| self.poll_accept(cx)).await?;
         Ok(self.inner.into_stream())
     }
 }
 
 #[cfg(async_engine)]
-impl Drop for DtlsStream {
+impl<T: AsyncDatagram> Drop for DtlsStream<T> {
     fn drop(&mut self) {
         let Some(worker) = self.async_worker.clone() else {
             return;
@@ -153,7 +165,11 @@ impl Drop for DtlsStream {
         if !waiting {
             return;
         }
-        let Some(drain_stream) = worker.run(|| detach_dgram(&mut self.bio)) else {
+        let bio = AssertSend(&mut self.bio);
+        let Some(drain_stream) = worker.run(move || {
+            let bio = bio;
+            detach_dgram(bio.0)
+        }) else {
             return;
         };
         if let Some(async_engine) = self.async_engine.take() {
@@ -163,12 +179,12 @@ impl Drop for DtlsStream {
     }
 }
 
-impl DtlsStream {
-    fn bio(&self) -> &SslDgram<BatchIo> {
+impl<T: AsyncDatagram> DtlsStream<T> {
+    fn bio(&self) -> &SslDgram<BatchIo<T>> {
         self.bio.as_ref().expect("dtls bio")
     }
 
-    fn bio_mut(&mut self) -> &mut SslDgram<BatchIo> {
+    fn bio_mut(&mut self) -> &mut SslDgram<BatchIo<T>> {
         self.bio.as_mut().expect("dtls bio")
     }
 
@@ -385,7 +401,7 @@ impl DtlsStream {
 }
 
 #[cfg(async_engine)]
-impl Drop for Handshake {
+impl<T: AsyncDatagram> Drop for Handshake<T> {
     fn drop(&mut self) {
         self.abort_paused_external_key(io::Error::new(
             io::ErrorKind::Interrupted,
@@ -395,14 +411,14 @@ impl Drop for Handshake {
     }
 }
 
-impl Handshake {
+impl<T: AsyncDatagram> Handshake<T> {
     #[cfg(async_engine)]
-    fn new(mut ssl: Ssl, socket: UdpSocket, role: Role) -> io::Result<Self> {
+    fn new(mut ssl: Ssl, transport: T, role: Role) -> io::Result<Self> {
         let async_engine = AsyncEnginePoller::new(&mut ssl).map_err(io::Error::other)?;
         let async_worker = AsyncWorkerHandle::for_ssl(&ssl);
         // Leave an MTU the caller already set. Otherwise OpenSSL asks the BIO,
         // which answers with `BatchIo`'s default.
-        let bio = SslDgram::new(ssl, BatchIo::new(socket)).map_err(io::Error::other)?;
+        let bio = SslDgram::new(ssl, BatchIo::new(transport)).map_err(io::Error::other)?;
         Ok(Handshake {
             bio: Some(bio),
             timer: IoTimer::new(),
@@ -414,10 +430,10 @@ impl Handshake {
     }
 
     #[cfg(not(async_engine))]
-    fn new(ssl: Ssl, socket: UdpSocket, role: Role) -> io::Result<Self> {
+    fn new(ssl: Ssl, transport: T, role: Role) -> io::Result<Self> {
         // Leave an MTU the caller already set. Otherwise OpenSSL asks the BIO,
         // which answers with `BatchIo`'s default.
-        let bio = SslDgram::new(ssl, BatchIo::new(socket)).map_err(io::Error::other)?;
+        let bio = SslDgram::new(ssl, BatchIo::new(transport)).map_err(io::Error::other)?;
         Ok(Handshake {
             bio: Some(bio),
             timer: IoTimer::new(),
@@ -435,7 +451,7 @@ impl Handshake {
     }
 
     #[cfg(async_engine)]
-    fn into_stream(mut self) -> DtlsStream {
+    fn into_stream(mut self) -> DtlsStream<T> {
         DtlsStream {
             bio: Some(self.bio.take().expect("dtls handshake bio")),
             timer: IoTimer::new(),
@@ -446,7 +462,7 @@ impl Handshake {
     }
 
     #[cfg(not(async_engine))]
-    fn into_stream(mut self) -> DtlsStream {
+    fn into_stream(mut self) -> DtlsStream<T> {
         DtlsStream {
             bio: Some(self.bio.take().expect("dtls handshake bio")),
             timer: IoTimer::new(),
@@ -676,7 +692,11 @@ impl Handshake {
             return;
         }
         let role = self.role;
-        let Some(drain_stream) = worker.run(|| detach_dgram(&mut self.bio)) else {
+        let bio = AssertSend(&mut self.bio);
+        let Some(drain_stream) = worker.run(move || {
+            let bio = bio;
+            detach_dgram(bio.0)
+        }) else {
             return;
         };
         if let Some(async_engine) = self.async_engine.take() {
@@ -696,10 +716,10 @@ impl IoTimer {
             .map(|dur| Box::pin(tokio::time::sleep(dur)));
     }
 
-    fn consume_due(
+    fn consume_due<T: AsyncDatagram>(
         &mut self,
         cx: &mut Context<'_>,
-        bio: &mut SslDgram<BatchIo>,
+        bio: &mut SslDgram<BatchIo<T>>,
     ) -> io::Result<bool> {
         let Some(timer) = self.sleep.as_mut() else {
             return Ok(false);
@@ -797,7 +817,9 @@ fn handshake_call(role: Role, ssl: *mut openssl_sys::SSL) -> Result<(), ErrorCod
 }
 
 #[cfg(async_engine)]
-fn detach_dgram(bio: &mut Option<SslDgram<BatchIo>>) -> Option<openssl::ssl::SslStream<NullIo>> {
+fn detach_dgram<T: AsyncDatagram>(
+    bio: &mut Option<SslDgram<BatchIo<T>>>,
+) -> Option<openssl::ssl::SslStream<NullIo>> {
     use openssl::foreign_types::ForeignType;
 
     let dgram = bio.take()?;
@@ -976,8 +998,12 @@ fn ssl_write(ssl: *mut openssl_sys::SSL, buf: &[u8]) -> Result<usize, ErrorCode>
 
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
     use std::os::fd::AsRawFd;
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
+
+    use atomic_waker::AtomicWaker;
 
     use openssl::asn1::Asn1Time;
     use openssl::bn::BigNum;
@@ -989,6 +1015,7 @@ mod tests {
     use openssl::x509::{X509, X509NameBuilder};
     use tokio::net::UdpSocket;
 
+    use super::super::AsyncDatagram;
     use super::*;
 
     fn cert_and_key() -> (X509, PKey<openssl::pkey::Private>) {
@@ -1048,26 +1075,15 @@ mod tests {
     #[cfg(not(async_engine))]
     fn set_async_mode(_ssl: &mut Ssl, _async_mode: bool) {}
 
-    async fn handshake_and_ping(async_mode: bool) {
+    async fn handshake_and_ping<T: AsyncDatagram>(async_mode: bool, client_io: T, server_io: T) {
         let (client_ctx, server_ctx) = dtls_pair();
-        let client_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let server_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        client_sock
-            .connect(server_sock.local_addr().unwrap())
-            .await
-            .unwrap();
-        server_sock
-            .connect(client_sock.local_addr().unwrap())
-            .await
-            .unwrap();
-
         let mut client_ssl = Ssl::new(&client_ctx).unwrap();
         let mut server_ssl = Ssl::new(&server_ctx).unwrap();
         set_async_mode(&mut client_ssl, async_mode);
         set_async_mode(&mut server_ssl, async_mode);
 
-        let mut client = DtlsConnector::new(client_ssl, client_sock).unwrap();
-        let mut server = DtlsAcceptor::new(server_ssl, server_sock).unwrap();
+        let mut client = DtlsConnector::new(client_ssl, client_io).unwrap();
+        let mut server = DtlsAcceptor::new(server_ssl, server_io).unwrap();
         client.set_mtu(300).unwrap();
         server.set_mtu(300).unwrap();
 
@@ -1152,20 +1168,123 @@ mod tests {
         assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
     }
 
+    async fn connected_udp_pair() -> (UdpSocket, UdpSocket) {
+        let client_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let server_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        client_sock
+            .connect(server_sock.local_addr().unwrap())
+            .await
+            .unwrap();
+        server_sock
+            .connect(client_sock.local_addr().unwrap())
+            .await
+            .unwrap();
+        (client_sock, server_sock)
+    }
+
+    /// In-memory datagram pair. This is not a socket: each side queues packets
+    /// for the other and wakes its receive side.
+    struct Pipe {
+        inbound: Arc<Mutex<VecDeque<Vec<u8>>>>,
+        outbound: Arc<Mutex<VecDeque<Vec<u8>>>>,
+        recv_waker: Arc<AtomicWaker>,
+        peer_waker: Arc<AtomicWaker>,
+    }
+
+    fn pipe_pair() -> (Pipe, Pipe) {
+        let left_to_right = Arc::new(Mutex::new(VecDeque::new()));
+        let right_to_left = Arc::new(Mutex::new(VecDeque::new()));
+        let left_waker = Arc::new(AtomicWaker::new());
+        let right_waker = Arc::new(AtomicWaker::new());
+        let left = Pipe {
+            inbound: Arc::clone(&right_to_left),
+            outbound: Arc::clone(&left_to_right),
+            recv_waker: Arc::clone(&left_waker),
+            peer_waker: Arc::clone(&right_waker),
+        };
+        let right = Pipe {
+            inbound: left_to_right,
+            outbound: right_to_left,
+            recv_waker: right_waker,
+            peer_waker: left_waker,
+        };
+        (left, right)
+    }
+
+    impl Pipe {
+        fn take_packet(
+            &self,
+            buf: &mut [u8],
+        ) -> Option<io::Result<(usize, Option<std::net::SocketAddr>)>> {
+            let mut queue = self.inbound.lock().unwrap();
+            let len = queue.front()?.len();
+            if len > buf.len() {
+                return Some(Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "dtls datagram exceeds the receive buffer",
+                )));
+            }
+            let packet = queue.pop_front().expect("datagram");
+            buf[..packet.len()].copy_from_slice(&packet);
+            Some(Ok((packet.len(), None)))
+        }
+    }
+
+    impl AsyncDatagram for Pipe {
+        fn poll_send(
+            &mut self,
+            _cx: &mut Context<'_>,
+            data: &[u8],
+            _peer: Option<std::net::SocketAddr>,
+        ) -> Poll<io::Result<usize>> {
+            self.outbound.lock().unwrap().push_back(data.to_vec());
+            self.peer_waker.wake();
+            Poll::Ready(Ok(data.len()))
+        }
+
+        fn poll_recv(
+            &mut self,
+            cx: &mut Context<'_>,
+            buf: &mut [u8],
+        ) -> Poll<io::Result<(usize, Option<std::net::SocketAddr>)>> {
+            if let Some(result) = self.take_packet(buf) {
+                return Poll::Ready(result);
+            }
+            self.recv_waker.register(cx.waker());
+            if let Some(result) = self.take_packet(buf) {
+                return Poll::Ready(result);
+            }
+            Poll::Pending
+        }
+
+        fn is_connected(&self) -> bool {
+            true
+        }
+    }
+
     #[tokio::test]
     async fn handshake_and_one_record_use_the_datagram_bio() {
-        handshake_and_ping(false).await;
+        let (client_sock, server_sock) = connected_udp_pair().await;
+        handshake_and_ping(false, client_sock, server_sock).await;
+    }
+
+    #[tokio::test]
+    async fn handshake_over_a_memory_pipe() {
+        let (client_io, server_io) = pipe_pair();
+        handshake_and_ping(false, client_io, server_io).await;
     }
 
     #[cfg(async_engine)]
     #[tokio::test]
     async fn async_mode_handshake_and_one_record() {
-        handshake_and_ping(true).await;
+        let (client_sock, server_sock) = connected_udp_pair().await;
+        handshake_and_ping(true, client_sock, server_sock).await;
     }
 
     #[cfg(async_engine)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn async_mode_handshake_runs_on_a_worker_thread() {
-        handshake_and_ping(true).await;
+        let (client_sock, server_sock) = connected_udp_pair().await;
+        handshake_and_ping(true, client_sock, server_sock).await;
     }
 }

@@ -3,30 +3,35 @@
  * SPDX-FileCopyrightText: 2026 VEY-OSS Developers.
  */
 
-//! UDP transport for one DTLS association.
+//! Datagram BIO state for one DTLS association, plus the UDP socket transport.
 //!
-//! A connected socket sends with `try_send`. An unconnected socket sends to the
-//! address on the datagram, or to the peer learned from the last receive.
-//! OpenSSL's single-datagram `BIO_write` does not carry an address.
+//! A connected transport sends without a peer. An unconnected transport sends
+//! to the address on the datagram, or to the peer learned from the last
+//! receive. OpenSSL's single-datagram `BIO_write` does not carry an address.
 //!
-//! `poll_send` / `poll_recv` are one batch syscall where the platform has it.
-//! Those syscalls go through `UdpSocket::try_io`, so a `WouldBlock` clears
-//! Tokio's readiness cache instead of spinning. A peeked datagram stays at the
-//! front of `cached` until a non-peek read consumes it. Datagrams that do not
-//! fit the next output slot during batch compaction are queued behind it.
+//! `UdpSocket` sends and receives with one batch syscall where the platform
+//! has it. Those syscalls go through `UdpSocket::try_io`, so a `WouldBlock`
+//! clears Tokio's readiness cache instead of spinning. A peeked datagram stays
+//! at the front of `cached` until a non-peek read consumes it. Datagrams that
+//! do not fit the next output slot during batch compaction are queued behind it.
 
 use std::collections::VecDeque;
 use std::io::{self, IoSlice, IoSliceMut};
 use std::net::SocketAddr;
+#[cfg(unix)]
+use std::os::fd::AsRawFd;
+#[cfg(windows)]
+use std::os::windows::io::{AsRawSocket, BorrowedSocket};
 use std::task::{Context, Poll};
 
-use openssl::ssl::{DatagramTransport, DgramIn, DgramOut};
+use openssl::ssl::{DatagramTransport, DgramIn, DgramOut, PollDescriptor};
 use tokio::io::Interest;
 use tokio::net::UdpSocket;
 
 use vey_io_sys::udp::{RecvMsgHdr, SendMsgHdr};
 
 use super::DtlsBatchStats;
+use super::transport::{AsyncDatagram, RecvBatch};
 
 const DEFAULT_MTU: u32 = 1200;
 
@@ -46,8 +51,8 @@ enum PeekOutcome {
     Pending,
 }
 
-pub(crate) struct BatchIo {
-    socket: UdpSocket,
+pub(crate) struct BatchIo<T> {
+    transport: T,
     mtu: u32,
     peek_mode: bool,
     would_block: bool,
@@ -58,10 +63,10 @@ pub(crate) struct BatchIo {
     stats: DtlsBatchStats,
 }
 
-impl BatchIo {
-    pub(crate) fn new(socket: UdpSocket) -> Self {
+impl<T: AsyncDatagram> BatchIo<T> {
+    pub(crate) fn new(transport: T) -> Self {
         BatchIo {
-            socket,
+            transport,
             mtu: DEFAULT_MTU,
             peek_mode: false,
             would_block: false,
@@ -104,12 +109,6 @@ impl BatchIo {
         self.waker.clone()
     }
 
-    #[cfg(unix)]
-    pub(crate) fn as_raw_fd(&self) -> std::os::fd::RawFd {
-        use std::os::fd::AsRawFd;
-        self.socket.as_raw_fd()
-    }
-
     /// Send `slots` in one batch. `batch_api` selects which stat counter moves.
     pub(crate) fn poll_send(
         &mut self,
@@ -122,8 +121,7 @@ impl BatchIo {
             return Poll::Ready(Ok(0));
         }
 
-        let connected = self.socket.peer_addr().is_ok();
-        if connected {
+        if self.transport.is_connected() {
             for slot in slots.iter_mut() {
                 slot.peer = None;
             }
@@ -135,7 +133,7 @@ impl BatchIo {
             }
         }
 
-        match self.drive_send(cx, slots) {
+        match self.transport.poll_send_batch(cx, slots) {
             Poll::Ready(Ok(n)) => {
                 self.note_send(batch_api, n);
                 Poll::Ready(Ok(n))
@@ -192,9 +190,10 @@ impl BatchIo {
             return Poll::Ready(Ok(filled));
         }
 
-        match self.drive_recv(cx, &mut slots[filled..]) {
-            Poll::Ready(Ok((n, overflow))) => {
-                self.cached.extend(overflow);
+        match self.transport.poll_recv_batch(cx, &mut slots[filled..]) {
+            Poll::Ready(Ok(batch)) => {
+                let n = batch.count;
+                self.cached.extend(cache_overflow(batch.overflow));
                 if n == 0 {
                     if filled > 0 {
                         return Poll::Ready(Ok(filled));
@@ -260,25 +259,28 @@ impl BatchIo {
                 len: 0,
                 peer: None,
             }];
-            match self.drive_recv(cx, &mut one) {
-                Poll::Ready(Ok((0, overflow))) => {
-                    self.cached.extend(overflow);
-                    if self.cached.is_empty() {
-                        PeekOutcome::Empty
+            match self.transport.poll_recv_batch(cx, &mut one) {
+                Poll::Ready(Ok(batch)) => {
+                    let count = batch.count;
+                    let overflow = cache_overflow(batch.overflow);
+                    if count == 0 {
+                        self.cached.extend(overflow);
+                        if self.cached.is_empty() {
+                            PeekOutcome::Empty
+                        } else {
+                            PeekOutcome::Err(io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                "dtls udp datagram exceeds the receive buffer",
+                            ))
+                        }
                     } else {
-                        PeekOutcome::Err(io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            "dtls udp datagram exceeds the receive buffer",
-                        ))
+                        let packet = PeekOutcome::Packet {
+                            len: one[0].len,
+                            peer: one[0].peer,
+                        };
+                        self.cached.extend(overflow);
+                        packet
                     }
-                }
-                Poll::Ready(Ok((_, overflow))) => {
-                    let packet = PeekOutcome::Packet {
-                        len: one[0].len,
-                        peer: one[0].peer,
-                    };
-                    self.cached.extend(overflow);
-                    packet
                 }
                 Poll::Ready(Err(e)) => PeekOutcome::Err(e),
                 Poll::Pending => PeekOutcome::Pending,
@@ -306,81 +308,6 @@ impl BatchIo {
             PeekOutcome::Pending => {
                 self.would_block = true;
                 Poll::Pending
-            }
-        }
-    }
-
-    fn drive_send(
-        &mut self,
-        cx: &mut Context<'_>,
-        slots: &mut [DgramOut<'_>],
-    ) -> Poll<io::Result<usize>> {
-        // The raw handle is copied so the `try_io` closure does not borrow the socket.
-        cfg_select! {
-            unix => {
-                use std::os::fd::AsRawFd;
-                let fd = self.socket.as_raw_fd();
-                self.drive_socket(cx, false, || send_batch(fd, slots))
-            }
-            _ => {
-                use std::os::windows::io::{AsRawSocket, BorrowedSocket};
-                // The `UdpSocket` stays borrowed for this call, so the handle
-                // remains open.
-                let sock = unsafe { BorrowedSocket::borrow_raw(self.socket.as_raw_socket()) };
-                self.drive_socket(cx, false, || send_batch(sock, slots))
-            }
-        }
-    }
-
-    fn drive_recv(
-        &mut self,
-        cx: &mut Context<'_>,
-        slots: &mut [DgramIn<'_>],
-    ) -> Poll<io::Result<(usize, Vec<CachedDatagram>)>> {
-        if slots.is_empty() {
-            return Poll::Ready(Ok((0, Vec::new())));
-        }
-        cfg_select! {
-            unix => {
-                use std::os::fd::AsRawFd;
-                let fd = self.socket.as_raw_fd();
-                self.drive_socket(cx, true, || recv_batch(fd, slots))
-            }
-            _ => {
-                use std::os::windows::io::{AsRawSocket, BorrowedSocket};
-                let sock = unsafe { BorrowedSocket::borrow_raw(self.socket.as_raw_socket()) };
-                self.drive_socket(cx, true, || recv_batch(sock, slots))
-            }
-        }
-    }
-
-    /// Run one socket operation through `try_io` so `WouldBlock` clears Tokio's
-    /// readiness bit. Polling readiness alone leaves that bit set and spins.
-    fn drive_socket<T>(
-        &mut self,
-        cx: &mut Context<'_>,
-        read: bool,
-        mut op: impl FnMut() -> io::Result<T>,
-    ) -> Poll<io::Result<T>> {
-        let interest = if read {
-            Interest::READABLE
-        } else {
-            Interest::WRITABLE
-        };
-        loop {
-            match if read {
-                self.socket.poll_recv_ready(cx)
-            } else {
-                self.socket.poll_send_ready(cx)
-            } {
-                Poll::Pending => return Poll::Pending,
-                Poll::Ready(Err(err)) => return Poll::Ready(Err(err)),
-                Poll::Ready(Ok(())) => {}
-            }
-            match self.socket.try_io(interest, &mut op) {
-                Ok(value) => return Poll::Ready(Ok(value)),
-                Err(err) if err.kind() == io::ErrorKind::WouldBlock => continue,
-                Err(err) => return Poll::Ready(Err(err)),
             }
         }
     }
@@ -430,14 +357,6 @@ impl BatchIo {
         }
     }
 
-    fn poll_ready(&mut self, cx: &mut Context<'_>, read: bool) -> Poll<io::Result<()>> {
-        if read {
-            self.socket.poll_recv_ready(cx)
-        } else {
-            self.socket.poll_send_ready(cx)
-        }
-    }
-
     fn block(&mut self) -> io::Error {
         self.would_block = true;
         io::Error::new(io::ErrorKind::WouldBlock, "dtls udp bio")
@@ -464,49 +383,34 @@ impl BatchIo {
     }
 }
 
-impl DatagramTransport for BatchIo {
+impl<T: AsyncDatagram> DatagramTransport for BatchIo<T> {
     fn send(&mut self, data: &[u8], peer: Option<SocketAddr>) -> io::Result<usize> {
         if data.is_empty() {
             return Ok(0);
         }
         let waker = self
             .copy_waker()
-            .ok_or_else(|| io::Error::other("dtls udp bio has no waker"))?;
+            .ok_or_else(|| io::Error::other("dtls datagram bio has no waker"))?;
         let mut cx = Context::from_waker(&waker);
         self.would_block = false;
-        let connected = self.socket.peer_addr().is_ok();
+        let connected = self.transport.is_connected();
         let dest = if connected { None } else { peer.or(self.peer) };
         if !connected && dest.is_none() {
             return Err(self.fail(io::Error::new(
                 io::ErrorKind::NotConnected,
-                "dtls udp socket is not connected and no peer address is known",
+                "dtls transport is not connected and no peer address is known",
             )));
         }
-        loop {
-            let sent = if let Some(dest) = dest {
-                self.socket.try_send_to(data, dest)
-            } else {
-                self.socket.try_send(data)
-            };
-            match sent {
-                Ok(n) if n == data.len() => {
-                    self.note_send(false, 1);
-                    return Ok(n);
-                }
-                Ok(_) => {
-                    return Err(
-                        self.fail(io::Error::other("dtls udp datagram was truncated on send"))
-                    );
-                }
-                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                    match self.poll_ready(&mut cx, false) {
-                        Poll::Ready(Ok(())) => continue,
-                        Poll::Ready(Err(err)) => return Err(self.fail(err)),
-                        Poll::Pending => return Err(self.block()),
-                    }
-                }
-                Err(err) => return Err(self.fail(err)),
+        match self.transport.poll_send(&mut cx, data, dest) {
+            Poll::Ready(Ok(n)) if n == data.len() => {
+                self.note_send(false, 1);
+                Ok(n)
             }
+            Poll::Ready(Ok(_)) => {
+                Err(self.fail(io::Error::other("dtls datagram was truncated on send")))
+            }
+            Poll::Ready(Err(err)) => Err(self.fail(err)),
+            Poll::Pending => Err(self.block()),
         }
     }
 
@@ -528,32 +432,23 @@ impl DatagramTransport for BatchIo {
         }
         let waker = self
             .copy_waker()
-            .ok_or_else(|| io::Error::other("dtls udp bio has no waker"))?;
+            .ok_or_else(|| io::Error::other("dtls datagram bio has no waker"))?;
         let mut cx = Context::from_waker(&waker);
         self.would_block = false;
-        loop {
-            match self.socket.try_recv_from(buf) {
-                Ok((n, peer)) => {
-                    let peer = Some(peer);
-                    self.remember_peer(peer);
-                    if self.peek_mode {
-                        self.cached.push_front(CachedDatagram {
-                            data: buf[..n].to_vec(),
-                            peer,
-                        });
-                    }
-                    self.note_recv(false, 1);
-                    return Ok((n, peer));
+        match self.transport.poll_recv(&mut cx, buf) {
+            Poll::Ready(Ok((n, peer))) => {
+                self.remember_peer(peer);
+                if self.peek_mode {
+                    self.cached.push_front(CachedDatagram {
+                        data: buf[..n].to_vec(),
+                        peer,
+                    });
                 }
-                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                    match self.poll_ready(&mut cx, true) {
-                        Poll::Ready(Ok(())) => continue,
-                        Poll::Ready(Err(err)) => return Err(self.fail(err)),
-                        Poll::Pending => return Err(self.block()),
-                    }
-                }
-                Err(err) => return Err(self.fail(err)),
+                self.note_recv(false, 1);
+                Ok((n, peer))
             }
+            Poll::Ready(Err(err)) => Err(self.fail(err)),
+            Poll::Pending => Err(self.block()),
         }
     }
 
@@ -577,12 +472,17 @@ impl DatagramTransport for BatchIo {
         self.peek_mode = enabled;
     }
 
-    fn poll_fd(&self) -> Option<std::os::raw::c_int> {
-        cfg_select! {
-            unix => Some(self.as_raw_fd()),
-            _ => None,
-        }
+    fn poll_descriptor(&self, write: bool) -> Option<PollDescriptor> {
+        self.transport.poll_descriptor(write)
     }
+}
+
+fn cache_overflow(
+    packets: Vec<(Vec<u8>, Option<SocketAddr>)>,
+) -> impl Iterator<Item = CachedDatagram> {
+    packets
+        .into_iter()
+        .map(|(data, peer)| CachedDatagram { data, peer })
 }
 
 #[cfg(unix)]
@@ -591,9 +491,9 @@ trait DatagramSocket: std::os::fd::AsRawFd {}
 impl<T: std::os::fd::AsRawFd> DatagramSocket for T {}
 
 #[cfg(windows)]
-trait DatagramSocket: std::os::windows::io::AsRawSocket {}
+trait DatagramSocket: AsRawSocket {}
 #[cfg(windows)]
-impl<T: std::os::windows::io::AsRawSocket> DatagramSocket for T {}
+impl<T: AsRawSocket> DatagramSocket for T {}
 
 struct InMsg {
     len: usize,
@@ -845,6 +745,158 @@ fn datagram_truncated(msg: &windows_sys::Win32::Networking::WinSock::WSAMSG) -> 
     msg.dwFlags & MSG_TRUNC != 0
 }
 
+impl AsyncDatagram for UdpSocket {
+    fn poll_send(
+        &mut self,
+        cx: &mut Context<'_>,
+        data: &[u8],
+        peer: Option<SocketAddr>,
+    ) -> Poll<io::Result<usize>> {
+        loop {
+            let sent = if let Some(dest) = peer {
+                self.try_send_to(data, dest)
+            } else {
+                self.try_send(data)
+            };
+            match sent {
+                Ok(n) => return Poll::Ready(Ok(n)),
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                    match self.poll_send_ready(cx) {
+                        Poll::Ready(Ok(())) => continue,
+                        Poll::Ready(Err(err)) => return Poll::Ready(Err(err)),
+                        Poll::Pending => return Poll::Pending,
+                    }
+                }
+                Err(err) => return Poll::Ready(Err(err)),
+            }
+        }
+    }
+
+    fn poll_recv(
+        &mut self,
+        cx: &mut Context<'_>,
+        buf: &mut [u8],
+    ) -> Poll<io::Result<(usize, Option<SocketAddr>)>> {
+        loop {
+            match self.try_recv_from(buf) {
+                Ok((n, peer)) => return Poll::Ready(Ok((n, Some(peer)))),
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                    match self.poll_recv_ready(cx) {
+                        Poll::Ready(Ok(())) => continue,
+                        Poll::Ready(Err(err)) => return Poll::Ready(Err(err)),
+                        Poll::Pending => return Poll::Pending,
+                    }
+                }
+                Err(err) => return Poll::Ready(Err(err)),
+            }
+        }
+    }
+
+    fn poll_send_batch(
+        &mut self,
+        cx: &mut Context<'_>,
+        slots: &mut [DgramOut<'_>],
+    ) -> Poll<io::Result<usize>> {
+        // The raw handle is copied so the `try_io` closure does not borrow the socket.
+        cfg_select! {
+            unix => {
+                let fd = self.as_raw_fd();
+                drive_socket(self, cx, false, || send_batch(fd, slots))
+            }
+            _ => {
+                // The `UdpSocket` stays borrowed for this call, so the handle
+                // remains open.
+                let sock = unsafe { BorrowedSocket::borrow_raw(self.as_raw_socket()) };
+                drive_socket(self, cx, false, || send_batch(sock, slots))
+            }
+        }
+    }
+
+    fn poll_recv_batch(
+        &mut self,
+        cx: &mut Context<'_>,
+        slots: &mut [DgramIn<'_>],
+    ) -> Poll<io::Result<RecvBatch>> {
+        if slots.is_empty() {
+            return Poll::Ready(Ok(RecvBatch::from_parts(0, Vec::new())));
+        }
+        cfg_select! {
+            unix => {
+                let fd = self.as_raw_fd();
+                match drive_socket(self, cx, true, || recv_batch(fd, slots)) {
+                    Poll::Ready(Ok((count, overflow))) => {
+                        Poll::Ready(Ok(recv_batch_result(count, overflow)))
+                    }
+                    Poll::Ready(Err(err)) => Poll::Ready(Err(err)),
+                    Poll::Pending => Poll::Pending,
+                }
+            }
+            _ => {
+                let sock = unsafe { BorrowedSocket::borrow_raw(self.as_raw_socket()) };
+                match drive_socket(self, cx, true, || recv_batch(sock, slots)) {
+                    Poll::Ready(Ok((count, overflow))) => {
+                        Poll::Ready(Ok(recv_batch_result(count, overflow)))
+                    }
+                    Poll::Ready(Err(err)) => Poll::Ready(Err(err)),
+                    Poll::Pending => Poll::Pending,
+                }
+            }
+        }
+    }
+
+    fn is_connected(&self) -> bool {
+        self.peer_addr().is_ok()
+    }
+
+    fn poll_descriptor(&self, _write: bool) -> Option<PollDescriptor> {
+        cfg_select! {
+            unix => Some(PollDescriptor::Fd(self.as_raw_fd())),
+            _ => Some(PollDescriptor::Socket(self.as_raw_socket())),
+        }
+    }
+}
+
+fn recv_batch_result(count: usize, overflow: Vec<CachedDatagram>) -> RecvBatch {
+    RecvBatch::from_parts(
+        count,
+        overflow
+            .into_iter()
+            .map(|packet| (packet.data, packet.peer))
+            .collect(),
+    )
+}
+
+/// Run one socket operation through `try_io` so `WouldBlock` clears Tokio's
+/// readiness bit. Polling readiness alone leaves that bit set and spins.
+fn drive_socket<T>(
+    socket: &UdpSocket,
+    cx: &mut Context<'_>,
+    read: bool,
+    mut op: impl FnMut() -> io::Result<T>,
+) -> Poll<io::Result<T>> {
+    let interest = if read {
+        Interest::READABLE
+    } else {
+        Interest::WRITABLE
+    };
+    loop {
+        match if read {
+            socket.poll_recv_ready(cx)
+        } else {
+            socket.poll_send_ready(cx)
+        } {
+            Poll::Pending => return Poll::Pending,
+            Poll::Ready(Err(err)) => return Poll::Ready(Err(err)),
+            Poll::Ready(Ok(())) => {}
+        }
+        match socket.try_io(interest, &mut op) {
+            Ok(value) => return Poll::Ready(Ok(value)),
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => continue,
+            Err(err) => return Poll::Ready(Err(err)),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use openssl::ssl::DatagramTransport;
@@ -852,7 +904,7 @@ mod tests {
     use super::*;
     use std::future::poll_fn;
 
-    async fn connected_pair() -> (BatchIo, BatchIo) {
+    async fn connected_pair() -> (BatchIo<UdpSocket>, BatchIo<UdpSocket>) {
         let left = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let right = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         left.connect(right.local_addr().unwrap()).await.unwrap();
@@ -1296,7 +1348,7 @@ mod tests {
         use openssl::ssl::{Ssl, SslContext, SslDgram, SslMethod};
         use openssl_sys::{BIO, BIO_recvmmsg, BIO_sendmmsg, SSL_get_rbio};
 
-        fn attach(socket: UdpSocket) -> SslDgram<BatchIo> {
+        fn attach(socket: UdpSocket) -> SslDgram<BatchIo<UdpSocket>> {
             let ctx = SslContext::builder(SslMethod::dtls_server())
                 .unwrap()
                 .build();
@@ -1304,7 +1356,7 @@ mod tests {
             SslDgram::new(ssl, BatchIo::new(socket)).unwrap()
         }
 
-        fn bio_of(session: &SslDgram<BatchIo>) -> *mut BIO {
+        fn bio_of(session: &SslDgram<BatchIo<UdpSocket>>) -> *mut BIO {
             unsafe { SSL_get_rbio(session.ssl().as_ptr()) }
         }
 
