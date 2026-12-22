@@ -89,9 +89,7 @@ fn parse_smtp_ipv6_literal(buf: &[u8]) -> Option<Host> {
     let Ok(s) = std::str::from_utf8(&buf[d + 1..]) else {
         return None;
     };
-    Ipv6Addr::from_str(s)
-        .map(|v6| Host::Ip(IpAddr::V6(v6)))
-        .ok()
+    Ipv6Addr::from_str(s).map(Host::from_maybe_mapped_ip6).ok()
 }
 
 impl fmt::Display for Host {
@@ -109,7 +107,7 @@ impl TryFrom<url::Host<&str>> for Host {
     fn try_from(value: url::Host<&str>) -> Result<Self, Self::Error> {
         match value {
             url::Host::Ipv4(ip) => Ok(Host::Ip(IpAddr::V4(ip))),
-            url::Host::Ipv6(ip) => Ok(Host::Ip(IpAddr::V6(ip))),
+            url::Host::Ipv6(ip) => Ok(Host::from_maybe_mapped_ip6(ip)),
             url::Host::Domain(s) => {
                 let domain = DomainName::from_str(s)?;
                 Ok(Host::Domain(domain))
@@ -209,5 +207,8 @@ mod tests {
         assert_eq!(host, Host::Ip(IpAddr::from_str("2001:db8::1").unwrap()));
 
         assert!(Host::parse_smtp_host_address(b"[IPv6:not-an-ip]").is_none());
+
+        let host = Host::parse_smtp_host_address(b"[IPv6:::ffff:127.0.0.1]").unwrap();
+        assert_eq!(host, Host::Ip(IpAddr::from_str("127.0.0.1").unwrap()));
     }
 }

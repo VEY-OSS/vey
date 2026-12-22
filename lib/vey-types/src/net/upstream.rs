@@ -88,10 +88,11 @@ impl UpstreamAddr {
 
     #[inline]
     pub fn from_ip_and_port(ip: IpAddr, port: u16) -> Self {
-        UpstreamAddr {
-            host: Host::Ip(ip),
-            port,
-        }
+        let host = match ip {
+            IpAddr::V4(ip4) => Host::Ip(IpAddr::V4(ip4)),
+            IpAddr::V6(ip6) => Host::from_maybe_mapped_ip6(ip6),
+        };
+        UpstreamAddr { host, port }
     }
 
     fn from_domain_str_and_port(domain: &str, port: u16) -> anyhow::Result<Self> {
@@ -253,6 +254,13 @@ mod tests {
         assert_eq!(
             ipv4,
             UpstreamAddr::from_ip_and_port(IpAddr::from_str("127.0.0.1").unwrap(), 0)
+        );
+
+        let mapped =
+            UpstreamAddr::from_ip_and_port(IpAddr::from_str("::ffff:127.0.0.1").unwrap(), 8080);
+        assert_eq!(
+            mapped,
+            UpstreamAddr::from_ip_and_port(IpAddr::from_str("127.0.0.1").unwrap(), 8080)
         );
 
         let mut ipv6 = UpstreamAddr::from_str("[2001:db8::1]:8080").unwrap();

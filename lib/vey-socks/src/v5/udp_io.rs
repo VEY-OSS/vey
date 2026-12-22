@@ -187,6 +187,7 @@ impl std::ops::Deref for SocksUdpHeader {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::str::FromStr;
 
     fn assert_round_trip(upstream: UpstreamAddr) {
         let header_len = UdpOutput::calc_header_len(&upstream);
@@ -207,6 +208,20 @@ mod tests {
     #[test]
     fn ipv6_header_round_trips() {
         assert_round_trip(UpstreamAddr::from_host_str_and_port("2001:db8::1", 443).unwrap());
+    }
+
+    #[test]
+    fn parse_mapped_ipv6_header_as_ipv4() {
+        // RSV RSV FRAG ATYP=IPv6, ::ffff:127.0.0.1, port 80
+        let mut packet = vec![0, 0, 0, 4];
+        packet.extend_from_slice(&Ipv6Addr::from_str("::ffff:127.0.0.1").unwrap().octets());
+        packet.extend_from_slice(&80u16.to_be_bytes());
+
+        let (_, upstream) = UdpInput::parse_header(&packet).unwrap();
+        assert_eq!(
+            upstream,
+            UpstreamAddr::from_ip_and_port(IpAddr::V4(Ipv4Addr::LOCALHOST), 80)
+        );
     }
 
     #[test]

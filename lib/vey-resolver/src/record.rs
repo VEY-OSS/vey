@@ -97,6 +97,16 @@ impl ResolvedRecord {
         };
         let expire = created.checked_add(Duration::from_secs(expire_ttl as u64));
         let vanish = created.checked_add(Duration::from_secs(vanish_ttl as u64));
+        let ips = ips
+            .into_iter()
+            .map(|ip| match ip {
+                IpAddr::V6(ip6) => match ip6.to_ipv4_mapped() {
+                    Some(ip4) => IpAddr::V4(ip4),
+                    None => ip,
+                },
+                IpAddr::V4(_) => ip,
+            })
+            .collect();
         ResolvedRecord {
             domain,
             created,
@@ -225,6 +235,27 @@ mod tests {
             ResolveError::ServerError(ResolveServerError::Refused),
         );
         assert!(!refused.is_acceptable());
+    }
+
+    #[test]
+    fn resolved_folds_ipv4_mapped_addresses() {
+        let record = ResolvedRecord::resolved(
+            domain(),
+            60,
+            30,
+            300,
+            vec![
+                "2001:db8::1".parse::<IpAddr>().unwrap(),
+                "::ffff:127.0.0.1".parse::<IpAddr>().unwrap(),
+            ],
+        );
+        assert_eq!(
+            record.result.unwrap(),
+            vec![
+                "2001:db8::1".parse::<IpAddr>().unwrap(),
+                "127.0.0.1".parse::<IpAddr>().unwrap(),
+            ]
+        );
     }
 
     #[test]
