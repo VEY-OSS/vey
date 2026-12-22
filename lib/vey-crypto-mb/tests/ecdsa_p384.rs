@@ -3,6 +3,8 @@
  * SPDX-FileCopyrightText: 2026 VEY-OSS Developers.
  */
 
+#![cfg(all(target_os = "linux", target_arch = "x86_64"))]
+
 mod common;
 
 use openssl::nid::Nid;
