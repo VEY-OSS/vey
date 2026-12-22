@@ -12,6 +12,8 @@ use crate::config::backend::CryptoMbBackendConfig;
 
 mod ecdsa;
 mod ed25519;
+#[cfg(any(ossl350, boringssl, awslc))]
+mod ml_dsa;
 mod rsa;
 
 #[derive(Clone, Copy)]
@@ -22,6 +24,20 @@ enum CryptoMbKind {
     EcdsaP521,
     Ed25519,
 }
+
+/// Open the Intel libraries on the main thread before workers start.
+pub(super) fn load_libraries() {
+    vey_crypto_mb::load();
+    prepare_ml_dsa();
+}
+
+#[cfg(any(ossl350, boringssl, awslc))]
+fn prepare_ml_dsa() {
+    ml_dsa::prepare();
+}
+
+#[cfg(not(any(ossl350, boringssl, awslc)))]
+fn prepare_ml_dsa() {}
 
 pub(super) struct CryptoMbBackend {
     _config: CryptoMbBackendConfig,
@@ -110,6 +126,12 @@ impl Backend for CryptoMbBackend {
         self.run(CryptoMbKind::Ed25519, receiver).await
     }
 
+    #[cfg(any(ossl350, boringssl, awslc))]
+    async fn run_ml_dsa(self, receiver: mpsc::Receiver<DispatchedKeylessRequest>) {
+        ml_dsa::run(receiver).await;
+    }
+
+    #[cfg(not(any(ossl350, boringssl, awslc)))]
     async fn run_ml_dsa(self, mut receiver: mpsc::Receiver<DispatchedKeylessRequest>) {
         while let Some(req) = receiver.recv().await {
             process_openssl(req).await;

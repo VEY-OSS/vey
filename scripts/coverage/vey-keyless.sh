@@ -11,9 +11,6 @@ TEST_NAME="vey-keyless-ci"
 
 # build
 FEATURES="mimalloc"
-if [ "$(uname -m)" = "x86_64" ] && pkg-config --exists crypto-mb; then
-	FEATURES="${FEATURES},crypto-mb"
-fi
 if [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" = "x86_64" ] && pkg-config --exists qatlib; then
 	FEATURES="${FEATURES},qat"
 fi

@@ -19,7 +19,7 @@ mod async_job;
 #[cfg(any(openssl, tongsuo))]
 pub(crate) use async_job::OpensslOperation;
 
-#[cfg(all(feature = "crypto-mb", target_arch = "x86_64"))]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod crypto_mb;
 
 #[cfg(all(feature = "qat", target_os = "linux", target_arch = "x86_64"))]
@@ -43,6 +43,22 @@ trait Backend {
     async fn run_ed25519(self, receiver: mpsc::Receiver<DispatchedKeylessRequest>);
     async fn run_ml_dsa(self, receiver: mpsc::Receiver<DispatchedKeylessRequest>);
 }
+
+/// Load crypto libraries used by the configured backend.
+///
+/// Call this on the main thread after daemonize and before workers start.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub fn load_libraries() {
+    if matches!(
+        crate::config::backend::get_config().driver,
+        BackendDriverConfig::CryptoMb(_)
+    ) {
+        crypto_mb::load_libraries();
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+pub fn load_libraries() {}
 
 pub fn create(id: usize, handle: &Handle) -> anyhow::Result<()> {
     let config = crate::config::backend::get_config();
@@ -80,7 +96,7 @@ pub fn create(id: usize, handle: &Handle) -> anyhow::Result<()> {
             let driver = *driver;
             spawn_all!(async_job::AsyncJobBackend::new(driver));
         }
-        #[cfg(all(feature = "crypto-mb", target_arch = "x86_64"))]
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
         BackendDriverConfig::CryptoMb(driver) => {
             log::debug!("starting crypto-mb backend on worker {id}");
             let driver = *driver;

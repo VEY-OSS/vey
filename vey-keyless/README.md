@@ -122,17 +122,19 @@ Unset or invalid values are `0`. A max size of `0` means no limit.
 
 See [Intel QAT Engine](IntelQatEngine.md) for a concrete setup example.
 
-For a direct Intel `crypto_mb` multi-buffer backend (RSA-2048/3072/4096, ECDSA
-P-256/P-384/P-521, Ed25519; **x86_64 only**), install `libcrypto_mb` and build
-with:
-
-```text
-cargo build --features crypto-mb
-```
+Linux x86_64 builds include the Intel `crypto_mb` backend (RSA-2048/3072/4096,
+ECDSA P-256/P-384/P-521, Ed25519) and intel-ipsec-mb ML-DSA. No Cargo feature
+is required. `libcrypto_mb` and `libIPSec_MB` are loaded with `dlopen` when the
+process starts, before worker threads run, so the build does not link them. `VEY_CRYPTO_MB_SO` and
+`VEY_IPSEC_MB_SO` are tried first. A missing or unusable value is replaced by
+probing `ldconfig -p` for a native soname that exports the required symbols.
+`libIPSec_MB` is opened with `RTLD_DEEPBIND`. ML-DSA uses it when the TLS stack
+can export the seed (OpenSSL 3.5+) or the raw private key (BoringSSL, AWS-LC).
+Otherwise ML-DSA stays on OpenSSL.
 
 Then set `backend: crypto_mb` (requires worker runtimes and a multiplex-enabled
 `cloudflare` server). Single-request batches still use OpenSSL; batches of two or
-more use `crypto_mb`.
+more use `crypto_mb`. ML-DSA is one signature per request.
 
 ## Typical Use Cases
 

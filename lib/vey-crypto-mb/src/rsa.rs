@@ -258,18 +258,16 @@ pub fn private_crt_mb8<const N: usize>(slots: &mut [RsaSlot<'_, N>]) -> [MbStatu
         iq_pa[i] = iq;
     }
 
-    let status = unsafe {
-        ffi::mbx_rsa_private_crt_ssl_mb8(
-            from_pa.as_ptr(),
-            to_pa.as_ptr(),
-            p_pa.as_ptr(),
-            q_pa.as_ptr(),
-            dp_pa.as_ptr(),
-            dq_pa.as_ptr(),
-            iq_pa.as_ptr(),
-            bits,
-        )
-    };
+    let status = ffi::mbx_rsa_private_crt_ssl_mb8(
+        from_pa.as_ptr(),
+        to_pa.as_ptr(),
+        p_pa.as_ptr(),
+        q_pa.as_ptr(),
+        dp_pa.as_ptr(),
+        dq_pa.as_ptr(),
+        iq_pa.as_ptr(),
+        bits,
+    );
     for (i, sts) in statuses.iter_mut().take(n).enumerate() {
         *sts = ffi::mbx_get_sts(status, i);
     }
