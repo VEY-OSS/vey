@@ -65,7 +65,8 @@ impl<'a, const C: usize> SendMsgHdr<'a, C> {
             let mut h = mem::zeroed::<crate::ffi::msghdr_x>();
             h.msg_iov = self.iov.as_ptr() as _;
             h.msg_iovlen = C as _;
-            // All other fields must be set to zero.
+            // `sendmsg_x` batches only a connected socket. Address, ancillary
+            // data, `msg_flags`, and `msg_datalen` stay zero.
             // See https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/socket_private.h
             h
         }
