@@ -803,6 +803,17 @@ fn platform_recv(
             Err(e) if e.kind() == io::ErrorKind::WouldBlock && !accepted.is_empty() => {
                 return Ok(accepted);
             }
+            #[cfg(windows)]
+            Err(e) if message_larger_than_buffer(&e) => {
+                // Winsock fails the call with WSAEMSGSIZE and discards the tail.
+                // The datagram is already consumed, so record it as truncated and
+                // keep the datagrams that follow it.
+                accepted.push(InMsg {
+                    len: 0,
+                    peer: hdr.src_addr(),
+                    truncated: true,
+                });
+            }
             Err(e) => return Err(e),
         }
     }
@@ -830,6 +841,11 @@ fn datagram_truncated(msg: &windows_sys::Win32::Networking::WinSock::WSAMSG) -> 
     // Winsock reports a short datagram with MSG_TRUNC in `dwFlags`.
     const MSG_TRUNC: u32 = 0x0100;
     msg.dwFlags & MSG_TRUNC != 0
+}
+
+#[cfg(windows)]
+fn message_larger_than_buffer(err: &io::Error) -> bool {
+    err.raw_os_error() == Some(windows_sys::Win32::Networking::WinSock::WSAEMSGSIZE)
 }
 
 impl AsyncDatagram for UdpSocket {
