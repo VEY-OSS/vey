@@ -888,6 +888,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn connection_drops_framing_and_host_tokens() {
+        let req = parse_req(
+            b"POST /x HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5\r\nConnection: keep-alive, content-length, host, x-foo\r\n\r\n",
+        )
+        .await
+        .unwrap();
+        assert_eq!(req.body_type(), Some(HttpBodyType::ContentLength(5)));
+        assert_eq!(
+            req.end_to_end_headers
+                .get(header::CONTENT_LENGTH)
+                .map(|v| v.to_str()),
+            Some("5")
+        );
+        assert_eq!(
+            req.end_to_end_headers.get(header::HOST).map(|v| v.to_str()),
+            Some("example.com")
+        );
+        let origin = String::from_utf8(req.serialize_for_origin()).unwrap();
+        assert!(origin.contains("Content-Length: 5\r\n"));
+        assert!(origin.contains("Host: example.com\r\n"));
+        assert!(origin.contains("Connection: Keep-Alive, x-foo\r\n"));
+        assert!(
+            !origin
+                .to_ascii_lowercase()
+                .contains("connection: keep-alive, content-length")
+        );
+        assert!(!origin.to_ascii_lowercase().contains(", host"));
+
+        let req = parse_req(
+            b"POST /x HTTP/1.1\r\nHost: example.com\r\nTransfer-Encoding: chunked\r\nConnection: keep-alive, transfer-encoding\r\n\r\n",
+        )
+        .await
+        .unwrap();
+        assert_eq!(req.body_type(), Some(HttpBodyType::Chunked));
+        let origin = String::from_utf8(req.serialize_for_origin()).unwrap();
+        assert!(origin.contains("Transfer-Encoding: chunked\r\n"));
+        assert!(origin.contains("Connection: Keep-Alive\r\n"));
+        assert!(
+            !origin
+                .to_ascii_lowercase()
+                .contains("connection: keep-alive, transfer-encoding")
+        );
+    }
+
+    #[tokio::test]
     async fn keep_alive_header_is_parsed_and_serialized() {
         let req = parse_req(
             b"GET /x HTTP/1.0\r\nHost: example.com\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5, max=1000\r\n\r\n",

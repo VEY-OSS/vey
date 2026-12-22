@@ -145,7 +145,8 @@ impl ConnectionValue {
         self.upgrade
     }
 
-    /// Header names listed on `Connection` besides keep-alive / close / upgrade / TE.
+    /// Header names listed on `Connection` besides keep-alive / close / upgrade / TE,
+    /// and besides content-length / transfer-encoding / host.
     #[inline]
     pub fn extra_headers(&self) -> &[HeaderName] {
         &self.extra
@@ -181,6 +182,15 @@ impl ConnectionValue {
                 }
                 b'T' | b't' if token.eq_ignore_ascii_case(b"te") => {
                     // Listed only when we actually emit TE (see write).
+                    continue;
+                }
+                b'C' | b'c' if token.eq_ignore_ascii_case(b"content-length") => {
+                    continue;
+                }
+                b'T' | b't' if token.eq_ignore_ascii_case(b"transfer-encoding") => {
+                    continue;
+                }
+                b'H' | b'h' if token.eq_ignore_ascii_case(b"host") => {
                     continue;
                 }
                 _ => {}
@@ -328,6 +338,14 @@ mod tests {
         v.parse(b"keep-alive");
         assert!(v.close(Version::HTTP_11));
         assert!(!v.keep_alive(Version::HTTP_11));
+
+        let mut framing = ConnectionValue::default();
+        framing.parse(b"Keep-Alive, Content-Length, Transfer-Encoding, Host, Foo");
+        assert!(framing.keep_alive(Version::HTTP_11));
+        assert_eq!(framing.extra_headers(), &[HeaderName::from_static("foo")]);
+        buf.clear();
+        framing.write_for_req(b"Connection", true, None, &mut buf);
+        assert_eq!(buf, b"Connection: Keep-Alive, foo\r\n");
 
         let mut ordered = ConnectionValue::default();
         ordered.parse(b"keep-alive, close");

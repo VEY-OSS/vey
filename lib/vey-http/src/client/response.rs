@@ -565,6 +565,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn connection_drops_framing_tokens_and_keeps_content_length() {
+        let content = b"HTTP/1.1 200 OK\r\n\
+            Content-Length: 4\r\n\
+            X-Foo: bar\r\n\
+            Connection: keep-alive, content-length, x-foo\r\n\r\n";
+        let stream = tokio_test::io::Builder::new().read(content).build();
+        let mut buf_stream = BufReader::new(stream);
+        let rsp = HttpForwardRemoteResponse::parse(&mut buf_stream, &Method::GET, true, 4096)
+            .await
+            .unwrap();
+        assert_eq!(
+            rsp.body_type(&Method::GET),
+            Some(HttpBodyType::ContentLength(4))
+        );
+        let serialized = String::from_utf8(rsp.serialize()).unwrap();
+        assert!(serialized.contains("Content-Length: 4\r\n"));
+        assert!(serialized.contains("X-Foo: bar\r\n"));
+        assert!(serialized.contains("Connection: Keep-Alive, x-foo\r\n"));
+        let h2 = rsp.to_h2_response();
+        assert_eq!(h2.headers().get("content-length").unwrap(), "4");
+        assert!(h2.headers().get("x-foo").is_none());
+
+        let content = b"HTTP/1.1 200 OK\r\n\
+            Transfer-Encoding: chunked\r\n\
+            Connection: keep-alive, transfer-encoding\r\n\r\n";
+        let stream = tokio_test::io::Builder::new().read(content).build();
+        let mut buf_stream = BufReader::new(stream);
+        let rsp = HttpForwardRemoteResponse::parse(&mut buf_stream, &Method::GET, true, 4096)
+            .await
+            .unwrap();
+        let serialized = String::from_utf8(rsp.serialize()).unwrap();
+        assert!(serialized.contains("Transfer-Encoding: chunked\r\n"));
+        assert!(serialized.contains("Connection: Keep-Alive\r\n"));
+        assert!(
+            !serialized
+                .to_ascii_lowercase()
+                .contains("connection: keep-alive, transfer-encoding")
+        );
+    }
+
+    #[tokio::test]
     async fn to_h2_response_keeps_content_length_and_drops_hop_by_hop() {
         let content = b"HTTP/1.1 200 OK\r\n\
             Content-Length: 4\r\n\
