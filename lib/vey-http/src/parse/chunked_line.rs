@@ -29,10 +29,22 @@ impl<'a> HttpChunkedLine<'a> {
         }
 
         match buf[offset] {
-            b'\r' | b'\n' => Ok(HttpChunkedLine {
+            b'\n' => Ok(HttpChunkedLine {
                 chunk_size,
                 extension: None,
             }),
+            b'\r' => {
+                if buf.len() == offset + 1 {
+                    return Err(HttpLineParseError::NotLongEnough);
+                }
+                if buf[offset + 1] != b'\n' {
+                    return Err(HttpLineParseError::InvalidChunkSize);
+                }
+                Ok(HttpChunkedLine {
+                    chunk_size,
+                    extension: None,
+                })
+            }
             b';' => {
                 let extension = std::str::from_utf8(&buf[offset + 1..])
                     .map_err(HttpLineParseError::InvalidUtf8Encoding)?
@@ -98,6 +110,15 @@ mod tests {
         std::assert_matches!(err, HttpLineParseError::InvalidChunkSize);
 
         let err = HttpChunkedLine::parse(b"1000000000000000f\r\n").unwrap_err();
+        std::assert_matches!(err, HttpLineParseError::InvalidChunkSize);
+    }
+
+    #[test]
+    fn bare_lf_ends_the_chunk_size() {
+        let chunk = HttpChunkedLine::parse(b"5\n").unwrap();
+        assert_eq!(chunk.chunk_size, 5);
+
+        let err = HttpChunkedLine::parse(b"5\rX\n").unwrap_err();
         std::assert_matches!(err, HttpLineParseError::InvalidChunkSize);
     }
 }

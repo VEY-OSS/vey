@@ -152,6 +152,8 @@ fn push_chunked_preview_data(
         };
         if offset == 0 {
             return Err(PreviewError::InvalidChunkedBody);
+        } else if offset == p {
+            // bare LF ends the size line
         } else if offset + 1 == p {
             if left[offset] != b'\r' {
                 return Err(PreviewError::InvalidChunkedBody);

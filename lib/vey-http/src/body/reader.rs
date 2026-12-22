@@ -254,16 +254,11 @@ where
             cache
         };
 
-        if matches!(self.chunk_size_line_cache.last(), Some(b'\r')) {
-            let next_char = cache[0];
-            reader.as_mut().consume(1);
-            self.check_chunk_size_last_char(next_char)?;
-            buf.put_u8(next_char);
-            Poll::Ready(Ok(1))
-        } else if let Some(offset) = memchr::memchr(b'\r', cache) {
+        // The size line ends at LF. CR before that LF is optional, so a bare
+        // LF must not pull the following bytes into the size line.
+        if let Some(offset) = memchr::memchr(b'\n', cache) {
             let nw = offset + 1;
-            // check line size
-            if self.chunk_size_line_cache.len() + nw >= self.body_line_max_len {
+            if self.chunk_size_line_cache.len() + nw > self.body_line_max_len {
                 return Poll::Ready(Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "chunk size line too long",
@@ -272,21 +267,12 @@ where
             let to_copy = &cache[0..nw];
             buf.put_slice(to_copy);
             self.chunk_size_line_cache.extend_from_slice(to_copy);
-            if cache.len() > nw {
-                // a small trick to speed up
-                let next_char = cache[nw];
-                reader.as_mut().consume(nw + 1);
-                self.check_chunk_size_last_char(next_char)?;
-                buf.put_u8(next_char);
-                Poll::Ready(Ok(nw + 1))
-            } else {
-                reader.as_mut().consume(nw);
-                Poll::Ready(Ok(nw))
-            }
+            reader.as_mut().consume(nw);
+            self.parse_chunk_size_and_update_next_read_type()?;
+            Poll::Ready(Ok(nw))
         } else {
             let nw = cache.len();
-            // check line size
-            if self.chunk_size_line_cache.len() + nw >= self.body_line_max_len {
+            if self.chunk_size_line_cache.len() + nw > self.body_line_max_len {
                 return Poll::Ready(Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "chunk size line too long",
@@ -297,19 +283,6 @@ where
             reader.as_mut().consume(nw);
             Poll::Ready(Ok(nw))
         }
-    }
-
-    fn check_chunk_size_last_char(&mut self, char: u8) -> io::Result<()> {
-        if char != b'\n' {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "invalid chunk size line ending",
-            ));
-        }
-        self.chunk_size_line_cache.put_u8(b'\n');
-
-        self.parse_chunk_size_and_update_next_read_type()?;
-        Ok(())
     }
 
     fn parse_chunk_size_and_update_next_read_type(&mut self) -> io::Result<()> {
@@ -351,6 +324,14 @@ where
         } else {
             cache
         };
+
+        // Chunk data ends at LF. CR before that LF is optional.
+        if char == b'\r' && cache[0] == b'\n' {
+            buf[0] = b'\n';
+            reader.as_mut().consume(1);
+            self.update_next_read_type_after_chunk_data_end();
+            return Poll::Ready(Ok(1));
+        }
 
         if cache[0] != char {
             return Poll::Ready(Err(io::Error::new(
@@ -422,62 +403,48 @@ where
             cache
         };
 
-        // Resume after a lone '\r' even for the empty terminating trailer line.
-        if self.trailer_last_char == b'\r' {
-            let next_char = cache[0];
-            reader.as_mut().consume(1);
-            self.check_trailer_header_last_char(next_char)?;
-            buf.put_u8(next_char);
-            Poll::Ready(Ok(1))
-        } else if let Some(offset) = memchr::memchr(b'\r', cache) {
+        // Trailer lines end at LF. A CR is optional only when LF follows it;
+        // otherwise keep reading until LF.
+        if self.trailer_last_char == b'\r' && cache[0] != b'\n' {
+            self.trailer_line_length += 1;
+            self.trailer_last_char = 0;
+        }
+
+        if let Some(offset) = memchr::memchr(b'\n', cache) {
             let nw = offset + 1;
-            // check line size
-            if self.trailer_line_length + nw >= self.body_line_max_len {
+            if self.trailer_line_length + nw > self.body_line_max_len {
                 return Poll::Ready(Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "trailer line too long",
                 )));
             }
-            buf.put_slice(&cache[0..nw]);
-            self.trailer_last_char = b'\r';
-            self.trailer_line_length += offset;
-            if cache.len() > nw {
-                // a small trick to speed up
-                let next_char = cache[nw];
-                reader.as_mut().consume(nw + 1);
-                self.check_trailer_header_last_char(next_char)?;
-                buf.put_u8(next_char);
-                Poll::Ready(Ok(nw + 1))
+            let content_end = if offset > 0 && cache[offset - 1] == b'\r' {
+                offset - 1
             } else {
-                reader.as_mut().consume(nw);
-                Poll::Ready(Ok(nw))
-            }
+                offset
+            };
+            buf.put_slice(&cache[0..nw]);
+            self.trailer_line_length += content_end;
+            self.trailer_last_char = b'\n';
+            reader.as_mut().consume(nw);
+            self.update_next_read_type_after_trailer_header();
+            Poll::Ready(Ok(nw))
         } else {
             let nw = cache.len();
-            // check line size
-            if self.trailer_line_length + nw >= self.body_line_max_len {
+            if self.trailer_line_length + nw > self.body_line_max_len {
                 return Poll::Ready(Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "trailer line too long",
                 )));
             }
+            // A trailing CR may be the optional CR of CRLF; do not count it yet.
+            let content_len = if cache[nw - 1] == b'\r' { nw - 1 } else { nw };
             buf.put_slice(cache);
             self.trailer_last_char = cache[nw - 1];
-            self.trailer_line_length += nw;
+            self.trailer_line_length += content_len;
             reader.as_mut().consume(nw);
             Poll::Ready(Ok(nw))
         }
-    }
-
-    fn check_trailer_header_last_char(&mut self, char: u8) -> io::Result<()> {
-        if char != b'\n' {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "invalid trailer line ending",
-            ));
-        }
-        self.update_next_read_type_after_trailer_header();
-        Ok(())
     }
 
     fn update_next_read_type_after_trailer_header(&mut self) {
@@ -882,6 +849,101 @@ mod tests {
         }
         assert_eq!(out.as_slice(), b"5\r\ntest\n\r\n0\r\nA: B\r\n\r\n");
         assert_eq!(body_reader.body_size(), 5);
+        assert!(body_reader.finished());
+    }
+
+    #[tokio::test]
+    async fn bare_lf_ends_the_chunk_size_line() {
+        // The size line stops at the first LF, so XXXXX is the payload.
+        // HELLO is then the next size line and is not valid hex.
+        let content = b"5\nXXXXX\r\nHELLO\r\n0\r\n\r\n";
+        let stream = tokio_test::io::Builder::new().read(content).build();
+        let mut buf_stream = BufReader::new(stream);
+        let mut body_reader = HttpBodyReader::new(&mut buf_stream, HttpBodyType::Chunked, 1024);
+
+        let mut buf = [0u8; 64];
+        let err = body_reader.read(&mut buf).await.unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(body_reader.body_size(), 5);
+        assert!(!body_reader.finished());
+    }
+
+    #[tokio::test]
+    async fn bare_lf_chunked_body_is_accepted() {
+        let content = b"5\nHELLO\n0\n\n";
+        let stream = tokio_test::io::Builder::new().read(content).build();
+        let mut buf_stream = BufReader::new(stream);
+        let mut body_reader = HttpBodyReader::new(&mut buf_stream, HttpBodyType::Chunked, 1024);
+
+        let mut buf = [0u8; 32];
+        let len = body_reader.read(&mut buf).await.unwrap();
+        assert_eq!(&buf[..len], content);
+        assert_eq!(body_reader.body_size(), 5);
+        assert!(body_reader.finished());
+    }
+
+    #[tokio::test]
+    async fn chunk_size_line_at_max_len_is_accepted() {
+        let content = b"5\nHELLO\n0\n\n";
+        let stream = tokio_test::io::Builder::new().read(content).build();
+        let mut buf_stream = BufReader::new(stream);
+        let mut body_reader = HttpBodyReader::new(&mut buf_stream, HttpBodyType::Chunked, 2);
+
+        let mut buf = [0u8; 32];
+        let len = body_reader.read(&mut buf).await.unwrap();
+        assert_eq!(&buf[..len], content);
+        assert_eq!(body_reader.body_size(), 5);
+        assert!(body_reader.finished());
+    }
+
+    #[tokio::test]
+    async fn chunk_size_rejects_cr_not_followed_by_lf() {
+        let content = b"5\rX\nHELLO\r\n0\r\n\r\n";
+        let stream = tokio_test::io::Builder::new().read(content).build();
+        let mut buf_stream = BufReader::new(stream);
+        let mut body_reader = HttpBodyReader::new(&mut buf_stream, HttpBodyType::Chunked, 1024);
+
+        let mut buf = [0u8; 64];
+        let err = body_reader.read(&mut buf).await.unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert!(!body_reader.finished());
+    }
+
+    #[tokio::test]
+    async fn trailer_line_at_max_len_is_accepted() {
+        let content = b"A: B\r\n\r\n";
+        let stream = tokio_test::io::Builder::new().read(content).build();
+        let mut buf_stream = BufReader::new(stream);
+        let mut body_reader = HttpBodyReader::new_trailer(&mut buf_stream, 6);
+
+        let mut buf = [0u8; 32];
+        let len = body_reader.read(&mut buf).await.unwrap();
+        assert_eq!(&buf[..len], content);
+        assert!(body_reader.finished());
+    }
+
+    #[tokio::test]
+    async fn trailer_cr_keeps_reading_until_lf() {
+        let stream = tokio_test::io::Builder::new()
+            .read(b"A: B\r")
+            .read(b"X\n\r\n")
+            .build();
+        let mut buf_stream = BufReader::new(stream);
+        let mut body_reader = HttpBodyReader::new_trailer(&mut buf_stream, 1024);
+
+        let mut out = Vec::new();
+        let mut buf = [0u8; 64];
+        loop {
+            let len = body_reader.read(&mut buf).await.unwrap();
+            if len == 0 {
+                break;
+            }
+            out.extend_from_slice(&buf[..len]);
+            if body_reader.finished() {
+                break;
+            }
+        }
+        assert_eq!(out.as_slice(), b"A: B\rX\n\r\n");
         assert!(body_reader.finished());
     }
 }
