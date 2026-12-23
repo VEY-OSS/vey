@@ -142,6 +142,7 @@ impl<I: IdleCheck> BidirectionalRecvHttpRequest<'_, I> {
         )
         .await?;
         http_req.require_header_section_finished()?;
+        http_req.require_same_method(orig_http_request.method())?;
 
         let final_req = orig_http_request.adapt_to(&http_req);
         let (rsp_fut, mut ups_send_stream) = ups_send_req

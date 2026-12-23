@@ -6,7 +6,7 @@
 
 use std::io;
 
-use http::{StatusCode, Uri, Version};
+use http::{Method, StatusCode, Uri, Version};
 use thiserror::Error;
 
 use vey_types::net::{
@@ -27,6 +27,8 @@ pub enum HttpRequestParseError {
     InvalidMethodLine(HttpLineParseError),
     #[error("unsupported method: {0}")]
     UnsupportedMethod(String),
+    #[error("adapted method {adapted} does not match original method {original}")]
+    AdaptedMethodMismatch { original: Method, adapted: Method },
     #[error("unsupported version: {0:?}")]
     UnsupportedVersion(Version),
     #[error("not a local request")]

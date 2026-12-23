@@ -50,6 +50,18 @@ impl HttpAdaptedRequest {
             .ok_or(HttpRequestParseError::HeaderEndedEarly(self.header_limit))
     }
 
+    /// REQMOD must keep the original request method.
+    pub fn require_same_method(&self, method: &Method) -> Result<(), HttpRequestParseError> {
+        if self.method != *method {
+            Err(HttpRequestParseError::AdaptedMethodMismatch {
+                original: method.clone(),
+                adapted: self.method.clone(),
+            })
+        } else {
+            Ok(())
+        }
+    }
+
     pub async fn parse<R>(
         reader: &mut R,
         header_size: usize,
@@ -199,6 +211,25 @@ mod tests {
         assert_eq!(req.version, Version::HTTP_11);
         assert_eq!(req.content_length, Some(5));
         assert_eq!(req.headers.get("x-custom").unwrap().to_str(), "value");
+    }
+
+    #[tokio::test]
+    async fn require_same_method_rejects_changed_method() {
+        let data = b"POST /index.html HTTP/1.1\r\n\r\n";
+        let mut reader = BufReader::new(MockIoBuilder::new().read(data).build());
+        let req = HttpAdaptedRequest::parse(&mut reader, 1024, false)
+            .await
+            .unwrap();
+
+        req.require_same_method(&Method::POST).unwrap();
+        let err = req.require_same_method(&Method::GET).unwrap_err();
+        assert!(matches!(
+            err,
+            HttpRequestParseError::AdaptedMethodMismatch {
+                original: Method::GET,
+                adapted: Method::POST,
+            }
+        ));
     }
 
     #[tokio::test]

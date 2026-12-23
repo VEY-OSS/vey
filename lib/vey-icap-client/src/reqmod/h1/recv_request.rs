@@ -61,6 +61,7 @@ impl<I: IdleCheck> HttpRequestAdapter<I> {
             self.http_req_add_no_via_header,
         )
         .await?;
+        http_req.require_same_method(orig_http_request.method())?;
         if http_req.header_section_finished() {
             self.icap_connection.mark_reader_finished();
             if icap_rsp.keep_alive {
@@ -91,6 +92,7 @@ impl<I: IdleCheck> HttpRequestAdapter<I> {
             self.http_req_add_no_via_header,
         )
         .await?;
+        http_req.require_same_method(orig_http_request.method())?;
         if http_req.header_section_finished() {
             self.icap_connection.mark_reader_finished();
             if icap_rsp.keep_alive {
@@ -132,6 +134,7 @@ impl<I: IdleCheck> HttpRequestAdapter<I> {
         )
         .await?;
         http_req.require_header_section_finished()?;
+        http_req.require_same_method(orig_http_request.method())?;
         let body_content_length = http_req.content_length;
 
         let final_req = orig_http_request.adapt_with_body(http_req);

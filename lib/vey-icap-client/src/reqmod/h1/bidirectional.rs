@@ -145,6 +145,7 @@ impl<I: IdleCheck> BidirectionalRecvHttpRequest<'_, I> {
         )
         .await?;
         http_req.require_header_section_finished()?;
+        http_req.require_same_method(orig_http_request.method())?;
         let body_content_length = http_req.content_length;
 
         let final_req = orig_http_request.adapt_with_body(http_req);
