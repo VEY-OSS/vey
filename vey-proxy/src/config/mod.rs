@@ -77,7 +77,7 @@ fn reload_doc(map: &saphyr::Mapping) -> anyhow::Result<()> {
         "user" | "user_group" => auth::load_all(v, conf_dir),
         "auditor" => audit::load_all(v, conf_dir),
         "site_group" => site::load_all(v, conf_dir),
-        _ => Ok(()),
+        _ => Err(anyhow!("invalid key {k} in main conf")),
     })?;
     Ok(())
 }
