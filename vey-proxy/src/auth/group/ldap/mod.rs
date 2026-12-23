@@ -70,7 +70,7 @@ impl LdapUserGroup {
                     .check_username_password(username, password)
                     .await?;
 
-                if let Some((user, user_type)) = self.base.get_user(username) {
+                if let Some((user, user_type)) = self.base.get_named_user(username) {
                     return UserContext::new_with_local_policy(
                         Some(username.into()),
                         user,

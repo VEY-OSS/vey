@@ -526,7 +526,7 @@ where
             .map(|user| (user.clone(), UserType::Anonymous))
     }
 
-    fn get_named_user(&self, username: &str) -> Option<(Arc<User>, UserType)> {
+    pub(super) fn get_named_user(&self, username: &str) -> Option<(Arc<User>, UserType)> {
         if let Some(user) = self.static_users.get(username) {
             return Some((Arc::clone(user), UserType::Static));
         }
