@@ -157,7 +157,6 @@ impl<I: IdleCheck> HttpRequestAdapter<I> {
                     return Err(e);
                 }
 
-                state.mark_ups_send_all();
                 state.ups_req_body_size = Some(body_reader.body_size());
                 let copied = body_reader.body_size();
 
@@ -177,6 +176,7 @@ impl<I: IdleCheck> HttpRequestAdapter<I> {
                         anyhow!("Content-Length is {expected} but decoded length is {copied}"),
                     ));
                 }
+                state.mark_ups_send_all();
                 Ok(ReqmodAdaptationEndState::AdaptedTransferred(final_req))
             }
             None => {

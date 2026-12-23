@@ -172,7 +172,6 @@ impl<I: IdleCheck> BidirectionalRecvHttpRequest<'_, I> {
                     return Err(e);
                 }
 
-                state.mark_ups_send_all();
                 state.ups_req_body_size = Some(ups_body_reader.body_size());
                 let copied = ups_body_reader.body_size();
                 if ups_body_reader
@@ -188,6 +187,7 @@ impl<I: IdleCheck> BidirectionalRecvHttpRequest<'_, I> {
                         anyhow!("Content-Length is {expected} but decoded length is {copied}"),
                     ));
                 }
+                state.mark_ups_send_all();
                 Ok(ReqmodAdaptationEndState::AdaptedTransferred(final_req))
             }
             None => {
