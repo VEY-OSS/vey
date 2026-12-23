@@ -55,18 +55,31 @@ pub(crate) struct H2ExtendedConnectTask<SC: ServerConfig> {
     http_notes: HttpConnectTaskNotes,
 }
 
-fn get_host(clt_req: &Request<RecvStream>) -> Result<Option<UpstreamAddr>, H2StreamTransferError> {
-    match clt_req.headers().get(header::HOST) {
-        Some(value) => {
-            let host = std::str::from_utf8(value.as_bytes())
-                .map_err(|_| H2StreamTransferError::InvalidHostHeader)?;
-            let host = UpstreamAddr::from_str(host)
-                .map_err(|_| H2StreamTransferError::InvalidHostHeader)?;
-            // we didn't set the default port here, as we didn't know the server port
-            Ok(Some(host))
+fn get_host<T>(clt_req: &Request<T>) -> Result<Option<UpstreamAddr>, H2StreamTransferError> {
+    // HTTP/2 carries the target host in :authority. Host may be retained, but it
+    // must identify the same entity and must not decide the target URI.
+    let Some(upstream) = clt_req
+        .uri()
+        .get_optional_http_https_upstream()
+        .map_err(|_| H2StreamTransferError::InvalidHostHeader)?
+    else {
+        return Ok(None);
+    };
+
+    if let Some(value) = clt_req.headers().get(header::HOST) {
+        let host = std::str::from_utf8(value.as_bytes())
+            .map_err(|_| H2StreamTransferError::InvalidHostHeader)?;
+        let mut host =
+            UpstreamAddr::from_str(host).map_err(|_| H2StreamTransferError::InvalidHostHeader)?;
+        if host.port() == 0 {
+            host.set_port(upstream.port());
         }
-        None => Ok(None),
+        if !host.host_eq(&upstream) || host.port() != upstream.port() {
+            return Err(H2StreamTransferError::HostHeaderMismatch);
+        }
     }
+
+    Ok(Some(upstream))
 }
 
 impl<SC> H2ExtendedConnectTask<SC>
@@ -158,7 +171,7 @@ where
             }
             Ok(None) => {
                 self.reply_bad_request(clt_send_rsp);
-                intercept_log!(self, "no Host header found in websocket request");
+                intercept_log!(self, "no :authority found in websocket request");
                 return;
             }
             Err(e) => {
@@ -266,5 +279,89 @@ where
                 intercept_log!(self, "head transfer error: {e}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn req(uri: &str, host: Option<&str>) -> Request<()> {
+        let mut builder = Request::builder().method("CONNECT").uri(uri);
+        if let Some(host) = host {
+            builder = builder.header(header::HOST, host);
+        }
+        builder.body(()).unwrap()
+    }
+
+    #[test]
+    fn authority_without_host_is_accepted() {
+        let upstream = get_host(&req("https://blocked.example/chat", None))
+            .unwrap()
+            .unwrap();
+        assert_eq!(upstream.host_str(), "blocked.example");
+        assert_eq!(upstream.port(), 443);
+    }
+
+    #[test]
+    fn matching_host_and_authority_is_accepted() {
+        let upstream = get_host(&req(
+            "https://blocked.example/chat",
+            Some("blocked.example"),
+        ))
+        .unwrap()
+        .unwrap();
+        assert_eq!(upstream.host_str(), "blocked.example");
+        assert_eq!(upstream.port(), 443);
+    }
+
+    #[test]
+    fn host_without_port_matches_default_authority_port() {
+        let upstream = get_host(&req(
+            "https://blocked.example:443/chat",
+            Some("blocked.example"),
+        ))
+        .unwrap()
+        .unwrap();
+        assert_eq!(upstream.host_str(), "blocked.example");
+        assert_eq!(upstream.port(), 443);
+    }
+
+    #[test]
+    fn mismatched_host_and_authority_is_rejected() {
+        let err = get_host(&req(
+            "https://blocked.example/chat",
+            Some("allowed.example"),
+        ))
+        .unwrap_err();
+        assert!(matches!(err, H2StreamTransferError::HostHeaderMismatch));
+    }
+
+    #[test]
+    fn mismatched_host_port_is_rejected() {
+        let err = get_host(&req(
+            "https://blocked.example/chat",
+            Some("blocked.example:8443"),
+        ))
+        .unwrap_err();
+        assert!(matches!(err, H2StreamTransferError::HostHeaderMismatch));
+    }
+
+    #[test]
+    fn host_without_authority_is_missing() {
+        let upstream = get_host(&req("/chat", Some("allowed.example"))).unwrap();
+        assert!(upstream.is_none());
+    }
+
+    #[test]
+    fn missing_authority_and_host_is_missing() {
+        let upstream = get_host(&req("/chat", None)).unwrap();
+        assert!(upstream.is_none());
+    }
+
+    #[test]
+    fn invalid_host_is_rejected() {
+        let err = get_host(&req("https://blocked.example/chat", Some("[]"))).unwrap_err();
+        assert!(matches!(err, H2StreamTransferError::InvalidHostHeader));
     }
 }

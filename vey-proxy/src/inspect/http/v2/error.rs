@@ -85,6 +85,8 @@ pub(crate) enum H2StreamTransferError {
     RequestHeadSendFailed(h2::Error),
     #[error("invalid Host header")]
     InvalidHostHeader,
+    #[error("Host header doesn't match :authority")]
+    HostHeaderMismatch,
     #[error("failed to recv response head: {0}")]
     ResponseHeadRecvFailed(h2::Error),
     #[error("timeout to recv response head")]
@@ -124,7 +126,8 @@ impl H2StreamTransferError {
                 StatusCode::BAD_GATEWAY,
                 ProxyErrorType::ConnectionTerminated,
             )),
-            H2StreamTransferError::InvalidHostHeader => {
+            H2StreamTransferError::InvalidHostHeader
+            | H2StreamTransferError::HostHeaderMismatch => {
                 Some((StatusCode::BAD_REQUEST, ProxyErrorType::HttpRequestError))
             }
             H2StreamTransferError::ResponseHeadRecvFailed(_) => Some((
