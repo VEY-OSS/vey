@@ -100,7 +100,12 @@ impl OpensslClientConfig {
                 .map_err(|e| anyhow!("failed to set sni hostname: {e}"))?;
         }
         if let Some(cache) = &self.session_cache {
-            cache.find_and_set_cache(&mut ssl, upstream.host(), upstream.port())?;
+            if let Some(name) = server_name {
+                let cache_name = Host::from(name);
+                cache.find_and_set_cache(&mut ssl, &cache_name, upstream.port())?;
+            } else {
+                cache.find_and_set_cache(&mut ssl, upstream.host(), upstream.port())?;
+            }
         }
         if let Some(v) = alpn_ext {
             ssl.set_alpn_protos(v.wired_list_sequence())
@@ -586,5 +591,113 @@ impl OpensslClientConfigBuilder {
 
     pub fn build(&self) -> anyhow::Result<OpensslClientConfig> {
         self.build_with_alpn_protocols(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::str::FromStr;
+    use std::thread;
+
+    use openssl::asn1::Asn1Time;
+    use openssl::hash::MessageDigest;
+    use openssl::pkey::PKey;
+    use openssl::rsa::Rsa;
+    use openssl::ssl::{Ssl, SslStream};
+    use openssl::x509::{X509, X509NameBuilder};
+
+    use super::*;
+    use crate::net::openssl::{OpensslCertificatePair, OpensslServerConfigBuilder};
+
+    fn test_cert() -> (OpensslCertificatePair, X509) {
+        let pkey = PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
+        let mut name = X509NameBuilder::new().unwrap();
+        name.append_entry_by_text("CN", "localhost").unwrap();
+        let name = name.build();
+        let mut cert = X509::builder().unwrap();
+        cert.set_version(2).unwrap();
+        cert.set_subject_name(&name).unwrap();
+        cert.set_issuer_name(&name).unwrap();
+        cert.set_pubkey(&pkey).unwrap();
+        cert.set_not_before(Asn1Time::days_from_now(0).unwrap().as_ref())
+            .unwrap();
+        cert.set_not_after(Asn1Time::days_from_now(1).unwrap().as_ref())
+            .unwrap();
+        cert.sign(&pkey, MessageDigest::sha256()).unwrap();
+        let cert = cert.build();
+        let mut pair = OpensslCertificatePair::default();
+        pair.set_certificates(vec![cert.clone()]).unwrap();
+        pair.set_private_key(pkey).unwrap();
+        (pair, cert)
+    }
+
+    fn spawn_tls_server(pair: OpensslCertificatePair) -> std::net::SocketAddr {
+        let mut builder = OpensslServerConfigBuilder::empty();
+        builder.push_cert_pair(pair).unwrap();
+        builder.set_disable_session_ticket(true);
+        let server = builder.build().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        thread::spawn(move || {
+            for sock in listener.incoming() {
+                let Ok(sock) = sock else {
+                    break;
+                };
+                let ctx = server.ssl_context.clone();
+                thread::spawn(move || {
+                    let ssl = Ssl::new(&ctx).unwrap();
+                    let mut stream = SslStream::new(ssl, sock).unwrap();
+                    if stream.accept().is_ok() {
+                        let _ = stream.write_all(b"ok");
+                        let _ = stream.shutdown();
+                    }
+                });
+            }
+        });
+        addr
+    }
+
+    fn handshake(client: &OpensslClientConfig, addr: std::net::SocketAddr) -> bool {
+        let ssl = client
+            .build_ssl(&Host::from_str("localhost").unwrap(), addr.port())
+            .unwrap();
+        let sock = TcpStream::connect(addr).unwrap();
+        let mut stream = SslStream::new(ssl, sock).unwrap();
+        stream.connect().unwrap();
+        let mut buf = [0; 2];
+        stream.read_exact(&mut buf).unwrap();
+        let reused = stream.ssl().session_reused();
+        let _ = stream.shutdown();
+        reused
+    }
+
+    #[test]
+    fn default_client_config_does_not_reuse_session() {
+        let (pair, cert) = test_cert();
+        let addr = spawn_tls_server(pair);
+        let mut builder = OpensslClientConfigBuilder::default();
+        builder.set_ca_certificates(vec![cert]).unwrap();
+        builder.set_min_tls_version(TlsVersion::TLS1_2);
+        builder.set_max_tls_version(TlsVersion::TLS1_2);
+        let client = builder.build().unwrap();
+
+        assert!(!handshake(&client, addr));
+        assert!(!handshake(&client, addr));
+    }
+
+    #[test]
+    fn many_sites_client_config_reuses_session() {
+        let (pair, cert) = test_cert();
+        let addr = spawn_tls_server(pair);
+        let mut builder = OpensslClientConfigBuilder::with_cache_for_many_sites();
+        builder.set_ca_certificates(vec![cert]).unwrap();
+        builder.set_min_tls_version(TlsVersion::TLS1_2);
+        builder.set_max_tls_version(TlsVersion::TLS1_2);
+        let client = builder.build().unwrap();
+
+        assert!(!handshake(&client, addr));
+        assert!(handshake(&client, addr));
     }
 }

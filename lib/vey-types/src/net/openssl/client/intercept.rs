@@ -18,7 +18,7 @@ use super::{
     DEFAULT_HANDSHAKE_TIMEOUT, MINIMAL_HANDSHAKE_TIMEOUT, OpensslClientSessionCache,
     OpensslSessionCacheConfig,
 };
-use crate::net::{TlsAlpn, TlsServerName, TlsVersion, UpstreamAddr};
+use crate::net::{Host, TlsAlpn, TlsServerName, TlsVersion, UpstreamAddr};
 
 #[derive(Clone)]
 struct ContextPair {
@@ -44,7 +44,12 @@ impl ContextPair {
                 .map_err(|e| anyhow!("failed to set sni hostname: {e}"))?;
         }
         if let Some(cache) = &self.session_cache {
-            cache.find_and_set_cache(&mut ssl, upstream.host(), upstream.port())?;
+            if let Some(name) = server_name {
+                let cache_name = Host::from(name);
+                cache.find_and_set_cache(&mut ssl, &cache_name, upstream.port())?;
+            } else {
+                cache.find_and_set_cache(&mut ssl, upstream.host(), upstream.port())?;
+            }
         }
         if let Some(v) = alpn_ext {
             ssl.set_alpn_protos(v.wired_list_sequence())
@@ -478,5 +483,142 @@ impl OpensslInterceptionClientConfigBuilder {
             insecure: self.insecure,
             handshake_timeout: self.handshake_timeout,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+    use std::thread;
+
+    use openssl::asn1::Asn1Time;
+    use openssl::hash::MessageDigest;
+    use openssl::pkey::PKey;
+    use openssl::rsa::Rsa;
+    use openssl::ssl::{Ssl, SslStream};
+    use openssl::x509::{X509, X509NameBuilder};
+
+    use super::*;
+    use crate::net::openssl::{OpensslCertificatePair, OpensslServerConfigBuilder};
+    use crate::net::{Host, TlsVersion, UpstreamAddr};
+
+    fn sni(name: &str) -> TlsServerName {
+        let name = name.as_bytes();
+        let mut data = Vec::with_capacity(5 + name.len());
+        let list_len = (1 + 2 + name.len()) as u16;
+        data.extend_from_slice(&list_len.to_be_bytes());
+        data.push(0);
+        data.extend_from_slice(&(name.len() as u16).to_be_bytes());
+        data.extend_from_slice(name);
+        TlsServerName::from_extension_value(&data).unwrap()
+    }
+
+    fn test_cert_pair() -> (OpensslCertificatePair, X509) {
+        let pkey = PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
+        let mut name = X509NameBuilder::new().unwrap();
+        name.append_entry_by_text("CN", "localhost").unwrap();
+        let name = name.build();
+        let mut cert = X509::builder().unwrap();
+        cert.set_version(2).unwrap();
+        cert.set_subject_name(&name).unwrap();
+        cert.set_issuer_name(&name).unwrap();
+        cert.set_pubkey(&pkey).unwrap();
+        cert.set_not_before(Asn1Time::days_from_now(0).unwrap().as_ref())
+            .unwrap();
+        cert.set_not_after(Asn1Time::days_from_now(1).unwrap().as_ref())
+            .unwrap();
+        cert.sign(&pkey, MessageDigest::sha256()).unwrap();
+        let cert = cert.build();
+        let mut pair = OpensslCertificatePair::default();
+        pair.set_certificates(vec![cert.clone()]).unwrap();
+        pair.set_private_key(pkey).unwrap();
+        (pair, cert)
+    }
+
+    fn spawn_tls_server() -> SocketAddr {
+        let (pair, _) = test_cert_pair();
+        let mut builder = OpensslServerConfigBuilder::empty();
+        builder.push_cert_pair(pair).unwrap();
+        builder.set_disable_session_ticket(true);
+        let server = builder.build().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        thread::spawn(move || {
+            for sock in listener.incoming() {
+                let Ok(sock) = sock else {
+                    break;
+                };
+                let ctx = server.ssl_context.clone();
+                thread::spawn(move || {
+                    let ssl = Ssl::new(&ctx).unwrap();
+                    let mut stream = SslStream::new(ssl, sock).unwrap();
+                    if stream.accept().is_ok() {
+                        let _ = stream.write_all(b"ok");
+                        let _ = stream.shutdown();
+                    }
+                });
+            }
+        });
+        addr
+    }
+
+    fn handshake_intercept(
+        client: &OpensslInterceptionClientConfig,
+        addr: SocketAddr,
+        server_name: Option<&TlsServerName>,
+        upstream_host: Host,
+    ) -> bool {
+        let upstream = UpstreamAddr::new(upstream_host, addr.port());
+        let ssl = client.build_ssl(server_name, &upstream, None).unwrap();
+        let sock = TcpStream::connect(addr).unwrap();
+        let mut stream = SslStream::new(ssl, sock).unwrap();
+        stream.connect().unwrap();
+        let mut buf = [0; 2];
+        stream.read_exact(&mut buf).unwrap();
+        let reused = stream.ssl().session_reused();
+        let _ = stream.shutdown();
+        reused
+    }
+
+    fn default_intercept_client() -> OpensslInterceptionClientConfig {
+        let mut builder = OpensslInterceptionClientConfigBuilder::default();
+        builder.set_insecure(true);
+        builder.set_min_tls_version(TlsVersion::TLS1_2);
+        builder.set_max_tls_version(TlsVersion::TLS1_2);
+        builder.build().unwrap()
+    }
+
+    #[test]
+    fn default_interception_client_reuses_session_for_same_sni() {
+        let addr = spawn_tls_server();
+        let client = default_intercept_client();
+        let name = sni("a.example");
+        let dest = Host::Ip(IpAddr::V4(Ipv4Addr::LOCALHOST));
+
+        assert!(!handshake_intercept(
+            &client,
+            addr,
+            Some(&name),
+            dest.clone()
+        ));
+        assert!(handshake_intercept(&client, addr, Some(&name), dest));
+    }
+
+    #[test]
+    fn default_interception_client_does_not_reuse_session_across_sni() {
+        let addr = spawn_tls_server();
+        let client = default_intercept_client();
+        let dest = Host::Ip(IpAddr::V4(Ipv4Addr::LOCALHOST));
+        let first = sni("a.example");
+        let second = sni("b.example");
+
+        assert!(!handshake_intercept(
+            &client,
+            addr,
+            Some(&first),
+            dest.clone()
+        ));
+        assert!(!handshake_intercept(&client, addr, Some(&second), dest));
     }
 }
