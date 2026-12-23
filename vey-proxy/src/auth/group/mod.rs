@@ -425,6 +425,13 @@ where
             None => None,
         };
 
+        for user in static_users.values() {
+            user.commit_reload_shared_state();
+        }
+        if let Some(user) = &anonymous_user {
+            user.commit_reload_shared_state();
+        }
+
         let mut dynamic_users = AHashMap::new();
         if self.config.basic_config().dynamic_source.is_some()
             && basic_config.dynamic_source.is_some()
@@ -507,6 +514,10 @@ where
                 User::new(basic_config.name(), &user_config, &datetime_now)?
             };
             new_dynamic_users.insert(username.clone(), Arc::new(user));
+        }
+
+        for user in new_dynamic_users.values() {
+            user.commit_reload_shared_state();
         }
 
         self.dynamic_users.store(Arc::new(new_dynamic_users));
@@ -606,5 +617,95 @@ where
         );
         user_ctx.check_password(password.as_original())?;
         Ok(user_ctx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use saphyr::{LoadableYamlNode, Yaml};
+    use vey_types::metrics::NodeName;
+    use vey_types::net::OpensslClientConfigBuilder;
+
+    use super::basic::BasicUserGroup;
+    use crate::config::auth::{BasicUserGroupConfig, UserConfig, UserSiteConfig};
+
+    fn parse_user(yaml: &str) -> UserConfig {
+        let docs = Yaml::load_from_str(yaml).unwrap();
+        let Yaml::Mapping(map) = &docs[0] else {
+            panic!("expected map");
+        };
+        UserConfig::parse_yaml(map, None).unwrap()
+    }
+
+    fn failing_tls_site() -> UserSiteConfig {
+        let mut builder = OpensslClientConfigBuilder::default();
+        builder.set_key_exchange_groups("not-a-real-curve".to_string());
+        let mut site = UserSiteConfig::default();
+        site.id = NodeName::new_static("bad-site");
+        site.tls_client = Some(builder);
+        site
+    }
+
+    fn group_config(name: &NodeName, users: Vec<UserConfig>) -> BasicUserGroupConfig {
+        let mut config = BasicUserGroupConfig::empty(name);
+        for user in users {
+            config
+                .static_users
+                .insert(user.name().clone(), Arc::new(user));
+        }
+        config
+    }
+
+    #[tokio::test]
+    async fn failed_reload_keeps_earlier_user_block_state() {
+        let name = NodeName::new_static("reload-share");
+        let group = BasicUserGroup::new_with_config(group_config(
+            &name,
+            vec![parse_user("name: alice\n"), parse_user("name: bob\n")],
+        ))
+        .await
+        .unwrap();
+
+        let (alice, _) = group.base().get_named_user("alice").unwrap();
+        let (bob_user, _) = group.base().get_named_user("bob").unwrap();
+        assert!(!alice.is_blocked());
+        assert!(!bob_user.is_blocked());
+
+        let mut bob = parse_user("name: bob\nblock_and_delay: 1s\n");
+        let site = failing_tls_site();
+        bob.explicit_sites.insert(site.id.clone(), Arc::new(site));
+        let reload = group_config(
+            &name,
+            vec![parse_user("name: alice\nblock_and_delay: 1s\n"), bob],
+        );
+
+        assert!(group.reload(reload).is_err());
+        let (alice, _) = group.base().get_named_user("alice").unwrap();
+        let (bob_user, _) = group.base().get_named_user("bob").unwrap();
+        assert!(!alice.is_blocked());
+        assert!(!bob_user.is_blocked());
+    }
+
+    #[tokio::test]
+    async fn successful_reload_updates_shared_block_state() {
+        let name = NodeName::new_static("reload-share-ok");
+        let group =
+            BasicUserGroup::new_with_config(group_config(&name, vec![parse_user("name: alice\n")]))
+                .await
+                .unwrap();
+
+        let (alice, _) = group.base().get_named_user("alice").unwrap();
+        assert!(!alice.is_blocked());
+
+        let reload = group_config(
+            &name,
+            vec![parse_user("name: alice\nblock_and_delay: 1s\n")],
+        );
+        let reloaded = group.reload(reload).unwrap();
+        assert!(alice.is_blocked());
+        let (new_alice, _) = reloaded.base().get_named_user("alice").unwrap();
+        assert!(new_alice.is_blocked());
     }
 }

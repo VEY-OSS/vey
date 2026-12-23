@@ -281,66 +281,68 @@ impl User {
             None
         };
 
-        let tcp_all_upload_speed_limit = if let Some(config) = config.tcp_all_upload_speed_limit {
-            if let Some(old) = self.tcp_all_upload_speed_limit.clone() {
-                old.update(config);
-                Some(old)
+        // Reuse shared limiters without applying the new quota yet. A failed
+        // reload must leave the live user's speed limits unchanged.
+        let tcp_all_upload_speed_limit =
+            if let Some(limit_config) = config.tcp_all_upload_speed_limit {
+                if let Some(old) = self.tcp_all_upload_speed_limit.clone() {
+                    Some(old)
+                } else {
+                    let limiter = Arc::new(GlobalStreamLimiter::new(
+                        GlobalLimitGroup::User,
+                        limit_config,
+                    ));
+                    limiter.clone().tokio_spawn_replenish();
+                    Some(limiter)
+                }
             } else {
-                let limiter = Arc::new(GlobalStreamLimiter::new(GlobalLimitGroup::User, config));
-                limiter.clone().tokio_spawn_replenish();
-                Some(limiter)
-            }
-        } else {
-            None
-        };
-        let tcp_all_download_speed_limit = if let Some(config) = config.tcp_all_download_speed_limit
-        {
-            if let Some(old) = self.tcp_all_download_speed_limit.clone() {
-                old.update(config);
-                Some(old)
+                None
+            };
+        let tcp_all_download_speed_limit =
+            if let Some(limit_config) = config.tcp_all_download_speed_limit {
+                if let Some(old) = self.tcp_all_download_speed_limit.clone() {
+                    Some(old)
+                } else {
+                    let limiter = Arc::new(GlobalStreamLimiter::new(
+                        GlobalLimitGroup::User,
+                        limit_config,
+                    ));
+                    limiter.clone().tokio_spawn_replenish();
+                    Some(limiter)
+                }
             } else {
-                let limiter = Arc::new(GlobalStreamLimiter::new(GlobalLimitGroup::User, config));
-                limiter.clone().tokio_spawn_replenish();
-                Some(limiter)
-            }
-        } else {
-            None
-        };
-        let udp_all_upload_speed_limit = if let Some(config) = config.udp_all_upload_speed_limit {
-            if let Some(old) = self.udp_all_upload_speed_limit.clone() {
-                old.update(config);
-                Some(old)
+                None
+            };
+        let udp_all_upload_speed_limit =
+            if let Some(limit_config) = config.udp_all_upload_speed_limit {
+                if let Some(old) = self.udp_all_upload_speed_limit.clone() {
+                    Some(old)
+                } else {
+                    let limiter = Arc::new(GlobalDatagramLimiter::new(limit_config));
+                    limiter.clone().tokio_spawn_replenish();
+                    Some(limiter)
+                }
             } else {
-                let limiter = Arc::new(GlobalDatagramLimiter::new(config));
-                limiter.clone().tokio_spawn_replenish();
-                Some(limiter)
-            }
-        } else {
-            None
-        };
-        let udp_all_download_speed_limit = if let Some(config) = config.udp_all_download_speed_limit
-        {
-            if let Some(old) = self.udp_all_download_speed_limit.clone() {
-                old.update(config);
-                Some(old)
+                None
+            };
+        let udp_all_download_speed_limit =
+            if let Some(limit_config) = config.udp_all_download_speed_limit {
+                if let Some(old) = self.udp_all_download_speed_limit.clone() {
+                    Some(old)
+                } else {
+                    let limiter = Arc::new(GlobalDatagramLimiter::new(limit_config));
+                    limiter.clone().tokio_spawn_replenish();
+                    Some(limiter)
+                }
             } else {
-                let limiter = Arc::new(GlobalDatagramLimiter::new(config));
-                limiter.clone().tokio_spawn_replenish();
-                Some(limiter)
-            }
-        } else {
-            None
-        };
+                None
+            };
 
         // use the expired state from new config for new tasks
         let is_expired = AtomicBool::new(config.is_expired(datetime_now));
 
-        // use the latest block state in new config
-        if config.block_and_delay.is_some() {
-            self.is_blocked.fetch_or(true, Ordering::Relaxed);
-        } else {
-            self.is_blocked.fetch_and(false, Ordering::Relaxed);
-        }
+        // Shared with the live user; the new block state is applied in
+        // commit_reload_shared_state after the whole reload succeeds.
         let is_blocked = Arc::clone(&self.is_blocked);
 
         let explicit_sites = self
@@ -396,6 +398,40 @@ impl User {
         }
         user.update_resolve_redirection();
         Ok(user)
+    }
+
+    /// Apply shared block flag and reused global speed limits after reload succeeds.
+    ///
+    /// In-flight tasks keep the old user object, so these values live on
+    /// shared state and must not change until the new group or dynamic table
+    /// is ready to replace the old one.
+    pub(super) fn commit_reload_shared_state(&self) {
+        if let Some(config) = self.config.tcp_all_upload_speed_limit
+            && let Some(limiter) = &self.tcp_all_upload_speed_limit
+        {
+            limiter.update(config);
+        }
+        if let Some(config) = self.config.tcp_all_download_speed_limit
+            && let Some(limiter) = &self.tcp_all_download_speed_limit
+        {
+            limiter.update(config);
+        }
+        if let Some(config) = self.config.udp_all_upload_speed_limit
+            && let Some(limiter) = &self.udp_all_upload_speed_limit
+        {
+            limiter.update(config);
+        }
+        if let Some(config) = self.config.udp_all_download_speed_limit
+            && let Some(limiter) = &self.udp_all_download_speed_limit
+        {
+            limiter.update(config);
+        }
+
+        if self.config.block_and_delay.is_some() {
+            self.is_blocked.fetch_or(true, Ordering::Relaxed);
+        } else {
+            self.is_blocked.fetch_and(false, Ordering::Relaxed);
+        }
     }
 
     /// for user blocked check in idle checking
@@ -1102,6 +1138,20 @@ mod tests {
         Arc::new(User::new(&group, &Arc::new(config), &now).unwrap())
     }
 
+    fn failing_tls_site_config() -> UserConfig {
+        let mut builder = vey_types::net::OpensslClientConfigBuilder::default();
+        builder.set_key_exchange_groups("not-a-real-curve".to_string());
+        let mut site = crate::config::auth::UserSiteConfig::default();
+        site.id = NodeName::new_static("bad-site");
+        site.tls_client = Some(builder);
+
+        let mut config = UserConfig::default();
+        config
+            .explicit_sites
+            .insert(site.id.clone(), Arc::new(site));
+        config
+    }
+
     fn context_after_external_auth(user: Arc<User>) -> Result<UserContext, UserAuthError> {
         UserContext::new_with_local_policy(
             Some(user.name.clone()),
@@ -1138,6 +1188,46 @@ mod tests {
     fn external_auth_accepts_active_user() {
         let user = user_from_config(UserConfig::default());
         assert!(context_after_external_auth(user).is_ok());
+    }
+
+    #[test]
+    fn failed_reload_keeps_live_block_state() {
+        let user = user_from_config(UserConfig::default());
+        assert!(!user.is_blocked());
+
+        let mut blocked = failing_tls_site_config();
+        blocked.block_and_delay = Some(Duration::from_secs(7));
+        let now = Timestamp::now();
+        assert!(user.new_for_reload(&Arc::new(blocked), &now).is_err());
+        assert!(!user.is_blocked());
+    }
+
+    #[test]
+    fn failed_reload_keeps_live_unblock_state() {
+        let mut blocked = UserConfig::default();
+        blocked.block_and_delay = Some(Duration::from_secs(7));
+        let user = user_from_config(blocked);
+        assert!(user.is_blocked());
+
+        let now = Timestamp::now();
+        assert!(
+            user.new_for_reload(&Arc::new(failing_tls_site_config()), &now)
+                .is_err()
+        );
+        assert!(user.is_blocked());
+    }
+
+    #[test]
+    fn successful_reload_commits_shared_block_state() {
+        let user = user_from_config(UserConfig::default());
+        let mut blocked = UserConfig::default();
+        blocked.block_and_delay = Some(Duration::from_secs(7));
+        let now = Timestamp::now();
+        let reloaded = user.new_for_reload(&Arc::new(blocked), &now).unwrap();
+        assert!(!user.is_blocked());
+        reloaded.commit_reload_shared_state();
+        assert!(user.is_blocked());
+        assert!(reloaded.is_blocked());
     }
 
     #[test]
