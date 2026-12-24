@@ -57,8 +57,32 @@ fn insufficient_data() {
     let mut inspector = ProtocolInspector::default();
     let config = ProtocolInspectionConfig::default();
 
-    // Minimum data length is 18, provide only 17 bytes
-    const DATA: &[u8] = b"GET / HTTP/1.1\r\nH";
+    // Minimum data length is 15, provide only 14 bytes
+    const DATA: &[u8] = b"GET / HTTP/1.1";
+
+    let result = inspector.check_client_initial_data(&config, 80, DATA);
+    std::assert_matches!(result, Err(ProtocolInspectError::NeedMoreData(1)));
+}
+
+#[test]
+fn lf_only_request_line() {
+    let mut inspector = ProtocolInspector::default();
+    let config = ProtocolInspectionConfig::default();
+
+    const DATA: &[u8] = b"GET / HTTP/1.1\nHost: example.com\n\n";
+
+    let protocol = inspector
+        .check_client_initial_data(&config, 80, DATA)
+        .unwrap();
+    assert_eq!(protocol, Protocol::Http1);
+}
+
+#[test]
+fn cr_without_lf_needs_more_data() {
+    let mut inspector = ProtocolInspector::default();
+    let config = ProtocolInspectionConfig::default();
+
+    const DATA: &[u8] = b"GET / HTTP/1.1\r";
 
     let result = inspector.check_client_initial_data(&config, 80, DATA);
     std::assert_matches!(result, Err(ProtocolInspectError::NeedMoreData(1)));

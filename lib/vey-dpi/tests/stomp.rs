@@ -101,7 +101,7 @@ fn check_stomp_connect_method_invalid_command_suffix() {
     let data = b"CONNECX\n\n\0"; // 10 bytes, Invalid STOMP command
     let e = check_stomp_data(data)
         .expect_err("Protocol with invalid command should return Protocol::Unknown");
-    std::assert_matches!(e, ProtocolInspectError::NeedMoreData(8));
+    std::assert_matches!(e, ProtocolInspectError::NeedMoreData(5));
 }
 
 #[test]
@@ -110,7 +110,7 @@ fn check_stomp_connect_method_invalid_line_ending_after_command() {
     let data = b"CONNECTX\n\n\0"; // 11 bytes
     let e = check_stomp_data(data)
         .expect_err("Protocol with invalid line ending should return Protocol::Unknown");
-    std::assert_matches!(e, ProtocolInspectError::NeedMoreData(7));
+    std::assert_matches!(e, ProtocolInspectError::NeedMoreData(4));
 }
 
 #[test]

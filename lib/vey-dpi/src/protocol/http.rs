@@ -21,8 +21,8 @@ impl ProtocolInspectState {
             };
         }
 
-        // at least <XYZ> <X> HTTP/<X>.<Y>\r\n\r\n
-        const MINIMUM_DATA_LEN: usize = 18;
+        // at least GET / HTTP/1.0\n
+        const MINIMUM_DATA_LEN: usize = 15;
 
         let data_len = data.len();
         if data_len < MINIMUM_DATA_LEN {
@@ -275,8 +275,8 @@ impl ProtocolInspectState {
         url_offset: usize,
         size_limit: &ProtocolInspectionSizeLimit,
     ) -> Result<Option<Protocol>, ProtocolInspectError> {
-        // at least <X> HTTP/<X>.<Y>\r\n\r\n
-        const MINIMUM_DATA_LEN: usize = 14;
+        // at least / HTTP/1.0\n
+        const MINIMUM_DATA_LEN: usize = 11;
 
         let minimum_len = MINIMUM_DATA_LEN + url_offset;
         let data_len = data.len();
@@ -302,8 +302,8 @@ impl ProtocolInspectState {
         data: &[u8],
         version_offset: usize,
     ) -> Result<Option<Protocol>, ProtocolInspectError> {
-        // at least HTTP/<X>.<Y>\r\n\r\n
-        const MINIMUM_DATA_LEN: usize = 12;
+        // at least HTTP/1.0\n; CR before LF is optional
+        const MINIMUM_DATA_LEN: usize = 9;
 
         let minimum_len = MINIMUM_DATA_LEN + version_offset;
         let data_len = data.len();
@@ -312,12 +312,19 @@ impl ProtocolInspectState {
         }
 
         let left = &data[version_offset..];
-        if left.starts_with(b"HTTP/1.")
-            && matches!(left[7], b'0' | b'1')
-            && left[8] == b'\r'
-            && left[9] == b'\n'
-        {
-            return Ok(Some(Protocol::Http1));
+        if left.starts_with(b"HTTP/1.") && matches!(left[7], b'0' | b'1') {
+            match left[8] {
+                b'\n' => return Ok(Some(Protocol::Http1)),
+                b'\r' => {
+                    if left.len() < 10 {
+                        return Err(ProtocolInspectError::NeedMoreData(1));
+                    }
+                    if left[9] == b'\n' {
+                        return Ok(Some(Protocol::Http1));
+                    }
+                }
+                _ => {}
+            }
         }
 
         self.exclude_current();
