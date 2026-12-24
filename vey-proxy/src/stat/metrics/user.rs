@@ -159,7 +159,7 @@ impl UserMetricExt for StatsdTagGroup {
         let mut buffer = std::fmt::NumBuffer::new();
         let stat_id = stat_id.as_u64().format_into(&mut buffer);
         self.add_tag(TAG_KEY_USER_GROUP, user_group);
-        self.add_tag(TAG_KEY_USER, user);
+        add_user_name_tag(self, user);
         self.add_tag(TAG_KEY_USER_TYPE, user_type);
         self.add_tag(TAG_KEY_STAT_ID, stat_id);
         self.add_tag(TAG_KEY_SERVER, server);
@@ -176,10 +176,20 @@ impl UserMetricExt for StatsdTagGroup {
         let mut buffer = std::fmt::NumBuffer::new();
         let stat_id = stat_id.as_u64().format_into(&mut buffer);
         self.add_tag(TAG_KEY_USER_GROUP, user_group);
-        self.add_tag(TAG_KEY_USER, user);
+        add_user_name_tag(self, user);
         self.add_tag(TAG_KEY_USER_TYPE, user_type);
         self.add_tag(TAG_KEY_STAT_ID, stat_id);
         self.add_tag(TAG_KEY_ESCAPER, escaper);
+    }
+}
+
+/// Username allows comma and pipe; those bytes would split StatsD tags or datagrams.
+fn add_user_name_tag(tags: &mut StatsdTagGroup, user: &str) {
+    if user.as_bytes().iter().any(|&b| b == b',' || b == b'|') {
+        let sanitized = user.replace([',', '|'], "_");
+        tags.add_tag(TAG_KEY_USER, &sanitized);
+    } else {
+        tags.add_tag(TAG_KEY_USER, user);
     }
 }
 
