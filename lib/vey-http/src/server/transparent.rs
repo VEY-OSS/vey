@@ -31,6 +31,7 @@ pub struct HttpTransparentRequest {
     pub hop_by_hop_headers: H1HeaderMap,
     /// the port may be 0
     pub host: Option<UpstreamAddr>,
+    host_received: bool,
     original_connection_name: HttpKnownHeaderName<http_names::CONNECTION>,
     connection: ConnectionValue,
     origin_header_size: usize,
@@ -55,6 +56,7 @@ impl HttpTransparentRequest {
             end_to_end_headers: H1HeaderMap::default(),
             hop_by_hop_headers: H1HeaderMap::default(),
             host: None,
+            host_received: false,
             original_connection_name: HttpKnownHeaderName::new(),
             connection: ConnectionValue::default(),
             origin_header_size: 0,
@@ -81,6 +83,7 @@ impl HttpTransparentRequest {
                 end_to_end_headers: adapted.headers,
                 hop_by_hop_headers,
                 host: None,
+                host_received: false,
                 original_connection_name: self.original_connection_name,
                 connection: self.connection.clone(),
                 origin_header_size: self.origin_header_size,
@@ -102,6 +105,7 @@ impl HttpTransparentRequest {
                 end_to_end_headers: adapted.headers,
                 hop_by_hop_headers,
                 host: None,
+                host_received: false,
                 original_connection_name: self.original_connection_name,
                 connection: self.connection.clone(),
                 origin_header_size: self.origin_header_size,
@@ -130,6 +134,7 @@ impl HttpTransparentRequest {
             end_to_end_headers: adapted.headers,
             hop_by_hop_headers,
             host: None,
+            host_received: false,
             original_connection_name: self.original_connection_name,
             connection: self.connection.clone(),
             origin_header_size: self.origin_header_size,
@@ -374,9 +379,10 @@ impl HttpTransparentRequest {
 
         match name.as_str() {
             "host" => {
-                if self.host.is_some() {
+                if self.host_received {
                     return Err(HttpRequestParseError::InvalidHost);
                 }
+                self.host_received = true;
                 if !header.value.is_empty() {
                     let host = UpstreamAddr::from_str(header.value)
                         .map_err(|_| HttpRequestParseError::InvalidHost)?;
@@ -874,6 +880,14 @@ mod tests {
         let req = read_request(&chunks);
         assert_eq!(req.method, Method::GET);
         assert_eq!(req.host.unwrap().host_str(), "example.com");
+    }
+
+    #[test]
+    fn empty_host_blocks_later_host() {
+        let mut acceptor = HttpTransparentRequestAcceptor::default();
+        let buf = b"GET / HTTP/1.1\r\nHost:\r\nHost: app.example\r\n\r\n";
+        let err = acceptor.read_http(buf).unwrap_err();
+        assert!(matches!(err, HttpRequestParseError::InvalidHost));
     }
 
     #[tokio::test]

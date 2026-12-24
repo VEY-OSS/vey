@@ -54,6 +54,7 @@ impl HttpConvertedRequest {
     ) -> Result<Self, HttpRequestParseError> {
         let mut headers = HeaderMap::new();
         let mut host = None;
+        let mut host_received = false;
         let mut trailers = false;
         let mut has_trailer_header = false;
         let mut content_length = None;
@@ -88,9 +89,10 @@ impl HttpConvertedRequest {
                     has_trailer_header = true;
                 }
                 "host" => {
-                    if host.is_some() {
+                    if host_received {
                         return Err(HttpRequestParseError::InvalidHost);
                     }
+                    host_received = true;
                     let host_str = value
                         .to_str()
                         .map_err(|_| HttpRequestParseError::InvalidHost)?;
@@ -473,6 +475,22 @@ mod tests {
             Err(HttpRequestParseError::MissedHost) => {}
             Err(err) => panic!("unexpected error {err:?}"),
             Ok(_) => panic!("expected MissedHost"),
+        }
+    }
+
+    #[test]
+    fn from_request_empty_host_blocks_later_host() {
+        let req = Request::builder()
+            .method("GET")
+            .uri("/x")
+            .header("host", "")
+            .header("host", "app.example")
+            .body(())
+            .unwrap();
+        match HttpConvertedRequest::from_request(&req, false) {
+            Err(HttpRequestParseError::InvalidHost) => {}
+            Err(err) => panic!("unexpected error {err:?}"),
+            Ok(_) => panic!("expected InvalidHost"),
         }
     }
 }

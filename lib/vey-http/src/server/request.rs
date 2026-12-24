@@ -479,7 +479,7 @@ impl HttpProxyClientRequest {
 
         match name.as_str() {
             "host" => {
-                if self.host.is_some() {
+                if self.original_host_name.is_received() {
                     return Err(HttpRequestParseError::InvalidHost);
                 }
                 self.original_host_name.receive(header.name);
@@ -1069,5 +1069,33 @@ mod tests {
 
     fn host_header(req: &HttpProxyClientRequest) -> &str {
         req.end_to_end_headers.get(header::HOST).unwrap().to_str()
+    }
+
+    #[tokio::test]
+    async fn empty_host_blocks_later_host() {
+        let content = b"GET http://example.com/ HTTP/1.1\r\n\
+            Host:\r\n\
+            Host: app.example\r\n\r\n";
+        let stream = tokio_test::io::Builder::new().read(content).build();
+        let mut buf_stream = BufReader::new(stream);
+        let mut version = Version::HTTP_11;
+        let result =
+            HttpProxyClientRequest::parse(&mut buf_stream, 4096, &mut version, parse_more_header)
+                .await;
+        assert!(matches!(result, Err(HttpRequestParseError::InvalidHost)));
+    }
+
+    #[tokio::test]
+    async fn duplicate_non_empty_host_is_rejected() {
+        let content = b"GET http://example.com/ HTTP/1.1\r\n\
+            Host: example.com\r\n\
+            Host: app.example\r\n\r\n";
+        let stream = tokio_test::io::Builder::new().read(content).build();
+        let mut buf_stream = BufReader::new(stream);
+        let mut version = Version::HTTP_11;
+        let result =
+            HttpProxyClientRequest::parse(&mut buf_stream, 4096, &mut version, parse_more_header)
+                .await;
+        assert!(matches!(result, Err(HttpRequestParseError::InvalidHost)));
     }
 }
