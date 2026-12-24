@@ -78,6 +78,11 @@ pub(crate) struct OpenedH2Stream {
     pub(crate) egress_notes: EgressNotes,
 }
 
+enum H2StreamOpenAttempt {
+    NotSent(ServerTaskError),
+    Queued(ServerTaskError),
+}
+
 pub(crate) struct OriginH1Sender {
     pub(crate) connection: BoxHttpForwardConnection,
     pub(crate) reused: bool,
@@ -272,8 +277,8 @@ impl H2TaskContext {
     ///
     /// `ready` on a fresh `SendRequest` clone does not wait for
     /// MAX_CONCURRENT_STREAMS; only `poll_ready` after `send_request` on the
-    /// same handle does. A pooled connection that fails or stays full is
-    /// replaced by a new one, which is safe as no request body is sent yet.
+    /// same handle does. Retry on a new connection only when `send_request`
+    /// failed, so the first HEADERS were never queued.
     pub(super) async fn open_h2_stream(
         &self,
         task_notes: &mut ServerTaskNotes,
@@ -286,15 +291,21 @@ impl H2TaskContext {
         let reused = origin.reused;
         match self.try_open_h2_stream(origin, req, end_of_stream).await {
             Ok(opened) => return Ok(opened),
-            Err(_) if reused => {}
-            Err(e) => return Err(e),
+            Err(H2StreamOpenAttempt::NotSent(_)) if reused => {}
+            Err(H2StreamOpenAttempt::NotSent(e) | H2StreamOpenAttempt::Queued(e)) => {
+                return Err(e);
+            }
         }
 
         task_notes.stage = ServerTaskStage::Connecting;
         let origin = self
             .connect_origin_h2(task_notes, upstream, req_host)
             .await?;
-        self.try_open_h2_stream(origin, req, end_of_stream).await
+        self.try_open_h2_stream(origin, req, end_of_stream)
+            .await
+            .map_err(|e| match e {
+                H2StreamOpenAttempt::NotSent(e) | H2StreamOpenAttempt::Queued(e) => e,
+            })
     }
 
     async fn try_open_h2_stream(
@@ -302,7 +313,7 @@ impl H2TaskContext {
         origin: OriginH2Sender,
         req: &Request<()>,
         end_of_stream: bool,
-    ) -> ServerTaskResult<OpenedH2Stream> {
+    ) -> Result<OpenedH2Stream, H2StreamOpenAttempt> {
         let OriginH2Sender {
             mut sender,
             reused,
@@ -315,11 +326,12 @@ impl H2TaskContext {
         if let Some(protocol) = req.extensions().get::<Protocol>() {
             ups_req.extensions_mut().insert(protocol.clone());
         }
-        let (rsp_fut, send_stream) = sender.send_request(ups_req, end_of_stream).map_err(|e| {
-            ServerTaskError::UpstreamAppError(anyhow::anyhow!(
-                "send h2 request to upstream failed: {e}"
-            ))
-        })?;
+        let (rsp_fut, mut send_stream) =
+            sender.send_request(ups_req, end_of_stream).map_err(|e| {
+                H2StreamOpenAttempt::NotSent(ServerTaskError::UpstreamAppError(anyhow::anyhow!(
+                    "send h2 request to upstream failed: {e}"
+                )))
+            })?;
         match tokio::time::timeout(
             self.server_config.h2.upstream_stream_open_timeout,
             poll_fn(|cx| sender.poll_ready(cx)),
@@ -332,12 +344,18 @@ impl H2TaskContext {
                 reused,
                 egress_notes,
             }),
-            Ok(Err(e)) => Err(ServerTaskError::H2(
-                ServerTaskH2Error::UpstreamStreamOpenFailed(e),
-            )),
-            Err(_) => Err(ServerTaskError::H2(
-                ServerTaskH2Error::UpstreamStreamOpenTimeout,
-            )),
+            Ok(Err(e)) => {
+                send_stream.send_reset(e.reason().unwrap_or(Reason::CANCEL));
+                Err(H2StreamOpenAttempt::Queued(ServerTaskError::H2(
+                    ServerTaskH2Error::UpstreamStreamOpenFailed(e),
+                )))
+            }
+            Err(_) => {
+                send_stream.send_reset(Reason::CANCEL);
+                Err(H2StreamOpenAttempt::Queued(ServerTaskError::H2(
+                    ServerTaskH2Error::UpstreamStreamOpenTimeout,
+                )))
+            }
         }
     }
 
