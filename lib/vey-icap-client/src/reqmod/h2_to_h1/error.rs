@@ -7,7 +7,7 @@ use std::io;
 
 use thiserror::Error;
 
-use vey_h2::{H2PreviewError, H2StreamToChunkedTransferError};
+use vey_h2::{H2PreviewError, H2StreamToChunkedTransferError, H2StreamToRawTransferError};
 use vey_http::client::HttpResponseParseError;
 use vey_http::server::HttpRequestParseError;
 use vey_io_ext::IdleForceQuitReason;
@@ -51,6 +51,8 @@ pub enum H2ToH1ReqmodAdaptationError {
     IcapServerWriteIdle,
     #[error("not implemented feature: {0}")]
     NotImplemented(&'static str),
+    #[error("converted request body has no content-length")]
+    ConvertedRequestMissingContentLength,
 }
 
 impl H2ToH1ReqmodAdaptationError {
@@ -80,6 +82,26 @@ impl H2ToH1ReqmodAdaptationError {
             }
             H2StreamToChunkedTransferError::RecvTrailerFailed(e) => {
                 H2ToH1ReqmodAdaptationError::HttpClientRecvTrailerFailed(e)
+            }
+        }
+    }
+
+    /// The client body is being written to the http upstream as raw bytes.
+    pub(super) fn clt_to_upstream_raw(e: H2StreamToRawTransferError) -> Self {
+        match e {
+            H2StreamToRawTransferError::WriteError(e) => {
+                H2ToH1ReqmodAdaptationError::HttpUpstreamWriteFailed(e)
+            }
+            H2StreamToRawTransferError::RecvDataFailed(e) => {
+                H2ToH1ReqmodAdaptationError::HttpClientRecvDataFailed(e)
+            }
+            H2StreamToRawTransferError::RecvTrailerFailed(e) => {
+                H2ToH1ReqmodAdaptationError::HttpClientRecvTrailerFailed(e)
+            }
+            H2StreamToRawTransferError::ContentLengthMismatch => {
+                H2ToH1ReqmodAdaptationError::HttpClientRecvDataFailed(h2::Error::from(
+                    h2::Reason::PROTOCOL_ERROR,
+                ))
             }
         }
     }

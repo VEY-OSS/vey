@@ -333,7 +333,7 @@ impl H2ForwardTask {
                 .map_err(ServerTaskError::UpstreamWriteFailed)?;
             self.http_notes.mark_req_send_hdr();
 
-            if clt_body.is_end_stream() {
+            if converted.body_type().is_none() {
                 ups_w_adaptation
                     .flush()
                     .await
@@ -348,7 +348,14 @@ impl H2ForwardTask {
                     self.relay_h2_chunked_request_body(ups_r, clt_send_rsp, body_transfer)
                         .await?
                 } else {
-                    let body_transfer = H2StreamToRawTransfer::new(clt_body, ups_w, yield_size);
+                    let Some(HttpBodyType::ContentLength(content_length)) = converted.body_type()
+                    else {
+                        return Err(ServerTaskError::InternalServerError(
+                            "converted request body has no content-length",
+                        ));
+                    };
+                    let body_transfer =
+                        H2StreamToRawTransfer::new(clt_body, ups_w, yield_size, content_length);
                     self.relay_h2_raw_request_body(ups_r, clt_send_rsp, body_transfer)
                         .await?
                 }
@@ -481,7 +488,7 @@ impl H2ForwardTask {
                         }
                         Err(e) => {
                             record_req_body!();
-                            return Err(ServerTaskError::request_h2_to_chunked_error(e));
+                            return Err(ServerTaskError::request_h2_to_raw_error(e));
                         }
                     }
                 }

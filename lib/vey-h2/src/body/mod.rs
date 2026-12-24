@@ -25,7 +25,7 @@ mod to_chunked_transfer;
 pub use to_chunked_transfer::{H2StreamToChunkedTransfer, H2StreamToChunkedTransferError};
 
 mod to_raw_transfer;
-pub use to_raw_transfer::H2StreamToRawTransfer;
+pub use to_raw_transfer::{H2StreamToRawTransfer, H2StreamToRawTransferError};
 
 mod from_chunked_transfer;
 pub use from_chunked_transfer::{H2StreamFromChunkedTransfer, H2StreamFromChunkedTransferError};

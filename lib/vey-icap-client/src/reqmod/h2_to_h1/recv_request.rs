@@ -8,7 +8,7 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
 use vey_h2::{H2PreviewData, H2StreamToChunkedTransfer, H2StreamToRawTransfer};
 use vey_http::server::{HttpAdaptedRequest, HttpConvertedRequest};
-use vey_http::{HttpBodyDecodeReader, HttpBodyReader};
+use vey_http::{HttpBodyDecodeReader, HttpBodyReader, HttpBodyType};
 use vey_io_ext::{IdleCheck, StreamCopy, StreamCopyError};
 
 use super::{
@@ -108,14 +108,28 @@ impl<I: IdleCheck> H2ToH1RequestAdapter<I> {
             body_transfer.add_copied(preview_size);
             Self::drive_original_chunked_body(&self.idle_checker, state, body_transfer).await
         } else {
+            let Some(HttpBodyType::ContentLength(content_length)) = http_request.body_type() else {
+                return Err(H2ToH1ReqmodAdaptationError::ConvertedRequestMissingContentLength);
+            };
+            if preview_data.received() as u64 > content_length {
+                return Err(H2ToH1ReqmodAdaptationError::HttpClientRecvDataFailed(
+                    h2::Error::from(h2::Reason::PROTOCOL_ERROR),
+                ));
+            }
             preview_data
                 .write_raw(ups_writer)
                 .await
                 .map_err(H2ToH1ReqmodAdaptationError::HttpUpstreamWriteFailed)?;
             let mut body_transfer = if let Some(left) = preview_data.take_left() {
-                H2StreamToRawTransfer::with_prefix(clt_body, ups_writer, yield_size, left)
+                H2StreamToRawTransfer::with_prefix(
+                    clt_body,
+                    ups_writer,
+                    yield_size,
+                    left,
+                    content_length,
+                )
             } else {
-                H2StreamToRawTransfer::new(clt_body, ups_writer, yield_size)
+                H2StreamToRawTransfer::new(clt_body, ups_writer, yield_size, content_length)
             };
             body_transfer.add_copied(preview_size);
             Self::drive_original_raw_body(&self.idle_checker, state, body_transfer).await
@@ -147,7 +161,7 @@ impl<I: IdleCheck> H2ToH1RequestAdapter<I> {
                         Err(e) => {
                             state.clt_req_body_size = Some(body_transfer.received_size());
                             state.ups_req_body_size = Some(body_transfer.copied_size());
-                            Err(H2ToH1ReqmodAdaptationError::clt_to_upstream(e))
+                            Err(H2ToH1ReqmodAdaptationError::clt_to_upstream_raw(e))
                         }
                     };
                 }

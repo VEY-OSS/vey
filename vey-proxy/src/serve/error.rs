@@ -15,7 +15,7 @@ use vey_dpi::Protocol;
 use vey_ftp_client::FtpConnectError;
 use vey_h2::{
     H2StreamBodyEncodeTransferError, H2StreamBodyTransferError, H2StreamFromChunkedTransferError,
-    H2StreamToChunkedTransferError,
+    H2StreamToChunkedTransferError, H2StreamToRawTransferError,
 };
 use vey_http::client::HttpResponseParseError;
 use vey_http::server::HttpRequestParseError;
@@ -292,6 +292,21 @@ impl ServerTaskError {
             H2StreamToChunkedTransferError::RecvTrailerFailed(e) => {
                 ServerTaskError::ClientAppError(anyhow!("recv h2 trailer from client failed: {e}"))
             }
+        }
+    }
+
+    pub(crate) fn request_h2_to_raw_error(e: H2StreamToRawTransferError) -> Self {
+        match e {
+            H2StreamToRawTransferError::WriteError(e) => ServerTaskError::UpstreamWriteFailed(e),
+            H2StreamToRawTransferError::RecvDataFailed(e) => {
+                ServerTaskError::ClientAppError(anyhow!("recv h2 data from client failed: {e}"))
+            }
+            H2StreamToRawTransferError::RecvTrailerFailed(e) => {
+                ServerTaskError::ClientAppError(anyhow!("recv h2 trailer from client failed: {e}"))
+            }
+            H2StreamToRawTransferError::ContentLengthMismatch => ServerTaskError::ClientAppError(
+                anyhow!("request body length does not match content-length"),
+            ),
         }
     }
 
