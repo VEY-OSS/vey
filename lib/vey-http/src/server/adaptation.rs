@@ -233,6 +233,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn parse_connect_authority_form() {
+        let data = b"CONNECT example.com:8443 HTTP/1.1\r\nHost: example.com:8443\r\n\r\n";
+        let mut reader = BufReader::new(MockIoBuilder::new().read(data).build());
+        let req = HttpAdaptedRequest::parse(&mut reader, 1024, false)
+            .await
+            .unwrap();
+
+        assert_eq!(req.method, Method::CONNECT);
+        assert_eq!(req.uri.authority().unwrap().as_str(), "example.com:8443");
+        assert!(req.uri.path_and_query().is_none());
+    }
+
+    #[tokio::test]
     async fn http_10_version() {
         // HTTP/1.0 version
         let data = b"GET / HTTP/1.0\r\n\r\n";

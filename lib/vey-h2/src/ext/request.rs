@@ -26,7 +26,12 @@ impl<T> RequestExt for Request<T> {
         let mut buf = Vec::<u8>::with_capacity(1024);
         let method = self.method();
         let uri = self.uri();
-        if let Some(pa) = uri.path_and_query() {
+        if method.eq(&Method::CONNECT)
+            && uri.path_and_query().is_none()
+            && let Some(authority) = uri.authority()
+        {
+            let _ = write!(buf, "CONNECT {authority} HTTP/1.1\r\n");
+        } else if let Some(pa) = uri.path_and_query() {
             let _ = write!(buf, "{method} {pa} HTTP/1.1\r\n");
         } else if method.eq(&Method::OPTIONS) {
             buf.extend_from_slice(b"OPTIONS * HTTP/1.1\r\n");
@@ -44,10 +49,10 @@ impl<T> RequestExt for Request<T> {
             buf.put_slice(b"\r\n");
         }
         if !self.headers().contains_key(header::HOST)
-            && let Some(host) = uri.host()
+            && let Some(authority) = uri.authority()
         {
             buf.put_slice(b"Host: ");
-            buf.put_slice(host.as_bytes());
+            buf.put_slice(authority.as_str().as_bytes());
             buf.put_slice(b"\r\n");
         }
         buf.put_slice(b"\r\n");
@@ -64,8 +69,9 @@ impl<T> RequestExt for Request<T> {
         let (mut parts, body) = self.into_parts();
         parts.method = other.method.clone();
         let mut uri_parts = other.uri.clone().into_parts();
-        uri_parts.scheme = parts.uri.scheme().cloned();
-        uri_parts.authority = parts.uri.authority().cloned();
+        if uri_parts.scheme.is_none() {
+            uri_parts.scheme = parts.uri.scheme().cloned();
+        }
         if let Some(host) = headers.remove(header::HOST) {
             // we should always remove the Host header to be compatible with Google,
             // but let's keep the same as client behaviour here
@@ -78,6 +84,9 @@ impl<T> RequestExt for Request<T> {
                 //update the authority field
                 uri_parts.authority = Some(authority);
             }
+        }
+        if uri_parts.authority.is_none() {
+            uri_parts.authority = parts.uri.authority().cloned();
         }
         if let Ok(new_uri) = Uri::from_parts(uri_parts) {
             parts.uri = new_uri;
@@ -114,7 +123,7 @@ impl<T> RequestExt for Request<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use http::Version;
+    use http::{Method, Version};
 
     #[test]
     fn serialize_for_adapter_includes_method_and_path() {
@@ -225,6 +234,22 @@ mod tests {
         assert!(text.to_ascii_lowercase().contains("host: example.com\r\n"));
     }
 
+    #[test]
+    fn serialize_for_adapter_connect_keeps_authority_and_port() {
+        let req = Request::builder()
+            .method(Method::CONNECT)
+            .uri("example.com:8443")
+            .body(())
+            .unwrap();
+
+        let text = String::from_utf8(req.serialize_for_adapter()).unwrap();
+        assert!(text.starts_with("CONNECT example.com:8443 HTTP/1.1\r\n"));
+        assert!(
+            text.to_ascii_lowercase()
+                .contains("host: example.com:8443\r\n")
+        );
+    }
+
     #[tokio::test]
     async fn adapt_to_replaces_method_and_uri() {
         use tokio::io::BufReader;
@@ -271,5 +296,57 @@ mod tests {
         let adapted_req = req.adapt_to(&adapted);
         assert_eq!(adapted_req.headers().len(), 1);
         assert_eq!(adapted_req.headers().get("X-New").unwrap(), "1");
+    }
+
+    #[tokio::test]
+    async fn adapt_to_keeps_connect_authority_from_adapter() {
+        use tokio::io::BufReader;
+        use vey_http::server::HttpAdaptedRequest;
+
+        let mut reader = BufReader::new(
+            &b"CONNECT other.example:443 HTTP/1.1\r\nHost: other.example:443\r\n\r\n"[..],
+        );
+        let adapted = HttpAdaptedRequest::parse(&mut reader, 4096, false)
+            .await
+            .unwrap();
+
+        let req = Request::builder()
+            .method(Method::CONNECT)
+            .uri("example.com:8443")
+            .body(())
+            .unwrap();
+
+        let adapted_req = req.adapt_to(&adapted);
+        assert_eq!(adapted_req.method(), Method::CONNECT);
+        assert_eq!(
+            adapted_req.uri().authority().unwrap().as_str(),
+            "other.example:443"
+        );
+    }
+
+    #[tokio::test]
+    async fn adapt_to_updates_authority_from_host_header() {
+        use tokio::io::BufReader;
+        use vey_http::server::HttpAdaptedRequest;
+
+        let mut reader =
+            BufReader::new(&b"GET /updated HTTP/1.1\r\nHost: new.example:8443\r\n\r\n"[..]);
+        let adapted = HttpAdaptedRequest::parse(&mut reader, 4096, false)
+            .await
+            .unwrap();
+
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri("https://old.example/path")
+            .body(())
+            .unwrap();
+
+        let adapted_req = req.adapt_to(&adapted);
+        assert_eq!(adapted_req.uri().scheme().unwrap().as_str(), "https");
+        assert_eq!(
+            adapted_req.uri().authority().unwrap().as_str(),
+            "new.example:8443"
+        );
+        assert_eq!(adapted_req.uri().path(), "/updated");
     }
 }
