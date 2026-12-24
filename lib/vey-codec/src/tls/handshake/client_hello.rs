@@ -176,11 +176,13 @@ impl<'a> ClientHello<'a> {
             return Vec::new();
         };
         let len = len as usize;
-        if len < 2 || len % 2 != 0 || rest.len() < len {
+        if len < 2 || !len.is_multiple_of(2) || rest.len() < len {
             return Vec::new();
         }
         rest[..len]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|version| RawVersion::new(version[0], version[1]))
             .collect()
     }

@@ -642,10 +642,11 @@ mod tests {
     fn failing_tls_site() -> UserSiteConfig {
         let mut builder = OpensslClientConfigBuilder::default();
         builder.set_key_exchange_groups("not-a-real-curve".to_string());
-        let mut site = UserSiteConfig::default();
-        site.id = NodeName::new_static("bad-site");
-        site.tls_client = Some(builder);
-        site
+        UserSiteConfig {
+            id: NodeName::new_static("bad-site"),
+            tls_client: Some(builder),
+            ..Default::default()
+        }
     }
 
     fn group_config(name: &NodeName, users: Vec<UserConfig>) -> BasicUserGroupConfig {

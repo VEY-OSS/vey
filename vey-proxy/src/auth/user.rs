@@ -1141,9 +1141,11 @@ mod tests {
     fn failing_tls_site_config() -> UserConfig {
         let mut builder = vey_types::net::OpensslClientConfigBuilder::default();
         builder.set_key_exchange_groups("not-a-real-curve".to_string());
-        let mut site = crate::config::auth::UserSiteConfig::default();
-        site.id = NodeName::new_static("bad-site");
-        site.tls_client = Some(builder);
+        let site = crate::config::auth::UserSiteConfig {
+            id: NodeName::new_static("bad-site"),
+            tls_client: Some(builder),
+            ..Default::default()
+        };
 
         let mut config = UserConfig::default();
         config
