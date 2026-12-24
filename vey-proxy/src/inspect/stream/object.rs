@@ -172,6 +172,29 @@ where
                     return Ok(StreamInspection::TlsTlcp(tls_obj));
                 }
             }
+            Protocol::TlsLegacy | Protocol::SslLegacy => {
+                self.ctx
+                    .transit_inspect_unknown(
+                        OnceBufReader::new(clt_r, clt_r_buf),
+                        clt_w,
+                        OnceBufReader::new(ups_r, ups_r_buf),
+                        ups_w,
+                    )
+                    .await?;
+                return Ok(StreamInspection::End);
+            }
+            #[cfg(not(tongsuo))]
+            Protocol::TlsTlcp => {
+                self.ctx
+                    .transit_inspect_unknown(
+                        OnceBufReader::new(clt_r, clt_r_buf),
+                        clt_w,
+                        OnceBufReader::new(ups_r, ups_r_buf),
+                        ups_w,
+                    )
+                    .await?;
+                return Ok(StreamInspection::End);
+            }
             Protocol::Http1 => {
                 let mut h1_obj = crate::inspect::http::H1InterceptObject::new(self.ctx);
                 h1_obj.set_io(

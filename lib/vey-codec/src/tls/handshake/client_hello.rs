@@ -168,6 +168,23 @@ impl<'a> ClientHello<'a> {
         ExtensionList::get_ext(data, ext_type)
     }
 
+    pub fn supported_versions(&self) -> Vec<RawVersion> {
+        let Ok(Some(data)) = self.get_ext(ExtensionType::SupportedVersions) else {
+            return Vec::new();
+        };
+        let Some((&len, rest)) = data.split_first() else {
+            return Vec::new();
+        };
+        let len = len as usize;
+        if len < 2 || len % 2 != 0 || rest.len() < len {
+            return Vec::new();
+        }
+        rest[..len]
+            .chunks_exact(2)
+            .map(|version| RawVersion::new(version[0], version[1]))
+            .collect()
+    }
+
     pub fn ext_iter(&self) -> ExtensionIter<'_> {
         match self.extensions {
             Some(data) => ExtensionIter::new(data),

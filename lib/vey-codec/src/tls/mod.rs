@@ -10,8 +10,20 @@ pub struct RawVersion {
 }
 
 impl RawVersion {
+    pub const fn new(major: u8, minor: u8) -> Self {
+        RawVersion { major, minor }
+    }
+
     pub fn is_tlcp(&self) -> bool {
         (self.major == 1) && (self.minor == 1)
+    }
+
+    pub fn major(&self) -> u8 {
+        self.major
+    }
+
+    pub fn minor(&self) -> u8 {
+        self.minor
     }
 }
 

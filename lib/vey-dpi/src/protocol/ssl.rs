@@ -3,13 +3,13 @@
  * SPDX-FileCopyrightText: 2023-2025 ByteDance and/or its affiliates.
  */
 
-use vey_codec::tls::{ContentType, HandshakeType};
+use vey_codec::tls::{
+    ContentType, HandshakeCoalescer, RawVersion, Record, RecordHeader, RecordParseError,
+};
 
 use super::{MaybeProtocol, Protocol, ProtocolInspectError, ProtocolInspectState};
 
 const SSL_HDR_LEN: usize = 5;
-const SSL_HANDSHAKE_HDR_LEN: usize = 4;
-const SSL_HANDSHAKE_VERSION_LEN: usize = 2;
 
 impl ProtocolInspectState {
     pub(crate) fn check_ssl_client_hello(
@@ -51,135 +51,73 @@ impl ProtocolInspectState {
             self.exclude_current();
             return Ok(None);
         }
-        let Ok(fragment_len) = check_fragment_len(data[3], data[4]) else {
-            self.exclude_current();
-            return Ok(None);
-        };
-
-        if data_len < SSL_HDR_LEN + SSL_HANDSHAKE_HDR_LEN + SSL_HANDSHAKE_VERSION_LEN {
-            return Err(ProtocolInspectError::NeedMoreData(
-                SSL_HDR_LEN + SSL_HANDSHAKE_HDR_LEN + SSL_HANDSHAKE_VERSION_LEN - data_len,
-            ));
-        }
-        if fragment_len >= SSL_HANDSHAKE_HDR_LEN + SSL_HANDSHAKE_VERSION_LEN {
-            // seen full Handshake Message header in the first record
-            return self
-                .check_ssl_client_hello_full_handshake_header(fragment_len, &data[SSL_HDR_LEN..]);
-        }
-
-        let mut offset = SSL_HDR_LEN;
-        let left = &data[offset..];
-        let mut msg_hdr_nw = 0usize;
-        let mut msg_hdr = [0u8; SSL_HANDSHAKE_HDR_LEN + SSL_HANDSHAKE_VERSION_LEN];
-        unsafe {
-            std::ptr::copy_nonoverlapping(left.as_ptr(), msg_hdr.as_mut_ptr(), fragment_len);
-        }
-        offset += fragment_len;
-        msg_hdr_nw += fragment_len;
-
-        loop {
-            let left = &data[offset..];
-            if left.is_empty() {
-                return Err(ProtocolInspectError::NeedMoreData(
-                    SSL_HDR_LEN + SSL_HANDSHAKE_HDR_LEN + SSL_HANDSHAKE_VERSION_LEN - msg_hdr_nw,
-                ));
-            }
-            let r =
-                self.fill_ssl_client_hello_handshake_header(left, &mut msg_hdr[msg_hdr_nw..])?;
-            let Some(nw) = r else {
-                return Ok(None);
-            };
-            msg_hdr_nw += nw;
-            if msg_hdr_nw >= msg_hdr.len() {
-                return self.check_ssl_client_hello_full_handshake_header(fragment_len, &msg_hdr);
-            }
-            offset += SSL_HDR_LEN + nw;
-        }
-    }
-
-    fn check_ssl_client_hello_full_handshake_header(
-        &mut self,
-        fragment_len: usize,
-        buf: &[u8],
-    ) -> Result<Option<Protocol>, ProtocolInspectError> {
-        /*
-         * check ssh handshake hdr
-         * struct ssl_handshake_hdr {
-         *     __be32 hdr;
-         * } __attribute_packed__;
-         */
-        if buf[0] != HandshakeType::ClientHello as u8 {
-            self.exclude_current();
-            return Ok(None);
-        }
-        let handshake_payload_len = u32::from_be_bytes([0u8, buf[1], buf[2], buf[3]]) as usize;
-        if handshake_payload_len + SSL_HANDSHAKE_HDR_LEN < fragment_len {
-            // it's possible that the handshake payload fragmented in multiple record, but
-            // the first record must only contain the handshake message
+        if check_fragment_len(data[3], data[4]).is_err() {
             self.exclude_current();
             return Ok(None);
         }
 
-        let protocol = match (buf[4], buf[5]) {
-            (0x01, 0x01) => Protocol::TlsTlcp,
-            (0x02, 0x00) | (0x03, 0x00) => Protocol::SslLegacy,
-            (0x03, 0x01) | (0x03, 0x02) => Protocol::TlsLegacy,
-            (0x03, 0x03) | (0x03, 0x04) => Protocol::TlsModern,
-            _ => {
+        match parse_client_hello_protocol(data) {
+            Ok(Some(protocol)) => Ok(Some(protocol)),
+            Ok(None) => {
                 self.exclude_current();
-                return Ok(None);
+                Ok(None)
             }
-        };
-
-        Ok(Some(protocol))
+            Err(e) => Err(e),
+        }
     }
+}
 
-    fn fill_ssl_client_hello_handshake_header(
-        &mut self,
-        data: &[u8],
-        hdr_buf: &mut [u8],
-    ) -> Result<Option<usize>, ProtocolInspectError> {
-        let data_len = data.len();
+fn parse_client_hello_protocol(data: &[u8]) -> Result<Option<Protocol>, ProtocolInspectError> {
+    let mut coalescer = HandshakeCoalescer::new(1 << 14);
+    let mut offset = 0usize;
 
-        /*
-         * check ssl hdr
-         *
-         * struct ssl_hdr {
-         *     __u8   type;
-         *     __be16 legacy_record_version;
-         *     __be16 len;
-         * } __attribute_packed__;
-         */
-        if data_len < SSL_HDR_LEN {
-            return Err(ProtocolInspectError::NeedMoreData(SSL_HDR_LEN - data_len));
+    loop {
+        if offset >= data.len() {
+            return Err(ProtocolInspectError::NeedMoreData(RecordHeader::SIZE));
         }
 
-        if data[0] != ContentType::Handshake as u8 {
-            self.exclude_current();
-            return Ok(None);
-        }
-
-        if check_legacy_version(data[1], data[2]).is_err() {
-            self.exclude_current();
-            return Ok(None);
-        }
-        let Ok(fragment_len) = check_fragment_len(data[3], data[4]) else {
-            self.exclude_current();
-            return Ok(None);
+        let record = match Record::parse(&data[offset..]) {
+            Ok(record) => record,
+            Err(RecordParseError::NeedMoreData(needed)) => {
+                return Err(ProtocolInspectError::NeedMoreData(needed));
+            }
+            Err(_) => return Ok(None),
         };
+        let encoded_len = record.encoded_len();
+        let fragment = &data[offset + RecordHeader::SIZE..offset + encoded_len];
+        offset += encoded_len;
 
-        let copy_size = fragment_len.min(hdr_buf.len());
-        if data_len < SSL_HDR_LEN + copy_size {
-            return Err(ProtocolInspectError::NeedMoreData(
-                SSL_HDR_LEN + copy_size - data_len,
-            ));
+        if coalescer.coalesce_fragment(fragment).is_err() {
+            return Ok(None);
         }
 
-        let left = &data[SSL_HDR_LEN..];
-        unsafe {
-            std::ptr::copy_nonoverlapping(left.as_ptr(), hdr_buf.as_mut_ptr(), copy_size);
+        match coalescer.parse_client_hello() {
+            Ok(Some(ch)) => {
+                if ch.supported_versions().iter().any(is_modern_tls_version) {
+                    return Ok(Some(Protocol::TlsModern));
+                }
+                return Ok(protocol_from_raw_version(ch.legacy_version));
+            }
+            Ok(None) => {}
+            Err(_) => return Ok(None),
         }
-        Ok(Some(copy_size))
+    }
+}
+
+fn is_modern_tls_version(version: &RawVersion) -> bool {
+    matches!(
+        (version.major(), version.minor()),
+        (0x03, 0x03) | (0x03, 0x04)
+    )
+}
+
+fn protocol_from_raw_version(version: RawVersion) -> Option<Protocol> {
+    match (version.major(), version.minor()) {
+        (0x01, 0x01) => Some(Protocol::TlsTlcp),
+        (0x02, 0x00) | (0x03, 0x00) => Some(Protocol::SslLegacy),
+        (0x03, 0x01) | (0x03, 0x02) => Some(Protocol::TlsLegacy),
+        (0x03, 0x03) | (0x03, 0x04) => Some(Protocol::TlsModern),
+        _ => None,
     }
 }
 
