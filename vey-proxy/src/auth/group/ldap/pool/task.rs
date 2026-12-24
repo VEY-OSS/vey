@@ -10,7 +10,7 @@ use kanal::AsyncReceiver;
 use log::{debug, warn};
 use tokio::io::{AsyncRead, AsyncWrite};
 
-use vey_codec::ldap::{LdapResult, LdapSequence};
+use vey_codec::ldap::{DnValue, LdapResult, LdapSequence};
 use vey_io_ext::openssl::MaybeSslStream;
 use vey_io_ext::{AsyncStream, LimitedWriteExt};
 
@@ -175,7 +175,9 @@ impl LdapAuthTask {
     {
         let bind_dn = format!(
             "{}={},{}",
-            self.config.username_attribute, r.username, self.config.base_dn
+            self.config.username_attribute,
+            DnValue::new(&r.username),
+            self.config.base_dn
         );
         let request_msg = self
             .request_encoder

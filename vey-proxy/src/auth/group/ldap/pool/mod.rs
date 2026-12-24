@@ -51,6 +51,10 @@ impl LdapAuthPoolHandle {
         username: &str,
         password: &Password,
     ) -> Result<(), UserAuthError> {
+        if password.is_empty() {
+            return Err(UserAuthError::TokenNotMatch);
+        }
+
         if crate::auth::cache::has_valid_password(
             self.config.basic_config().name(),
             username,
