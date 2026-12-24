@@ -188,6 +188,6 @@ impl AuditContext {
     }
 
     pub(crate) fn check_take_handle(&mut self) -> Option<Arc<AuditHandle>> {
-        self.handle.take().filter(|handle| handle.do_task_audit())
+        self.handle.take()
     }
 }
