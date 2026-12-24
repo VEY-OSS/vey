@@ -546,7 +546,7 @@ impl HttpProxyClientRequest {
                 self.has_content_length = true;
                 self.content_length = content_length;
             }
-            "expect" if header.value == "100-continue" => {
+            "expect" if header.value.eq_ignore_ascii_case("100-continue") => {
                 self.expect_100_continue = true;
             }
             "authorization"
@@ -803,6 +803,24 @@ mod tests {
                 Ok(_) => panic!("{te}: expected UnsupportedTransferEncoding"),
             }
         }
+    }
+
+    #[tokio::test]
+    async fn expect_100_continue_is_case_insensitive() {
+        for value in ["100-continue", "100-Continue", "100-CONTINUE"] {
+            let content = format!(
+                "POST /x HTTP/1.1\r\nHost: example.com\r\nExpect: {value}\r\nContent-Length: 1\r\n\r\n"
+            );
+            let req = parse_req(content.as_bytes()).await.unwrap();
+            assert!(req.expect_100_continue(), "{value}");
+        }
+
+        let req = parse_req(
+            b"POST /x HTTP/1.1\r\nHost: example.com\r\nExpect: something-else\r\nContent-Length: 1\r\n\r\n",
+        )
+        .await
+        .unwrap();
+        assert!(!req.expect_100_continue());
     }
 
     #[tokio::test]

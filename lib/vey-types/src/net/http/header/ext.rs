@@ -50,7 +50,7 @@ impl HeaderMapExt for HeaderMap {
     fn expect_100_continue(&self) -> bool {
         self.get_all(http::header::EXPECT)
             .iter()
-            .any(|v| v.as_bytes() == b"100-continue")
+            .any(|v| v.as_bytes().eq_ignore_ascii_case(b"100-continue"))
     }
 
     fn authorization_negotiate(&self) -> bool {
@@ -96,7 +96,7 @@ impl HeaderMapExt for H1HeaderMap {
     fn expect_100_continue(&self) -> bool {
         self.get_all(http::header::EXPECT)
             .iter()
-            .any(|v| v.as_bytes() == b"100-continue")
+            .any(|v| v.as_bytes().eq_ignore_ascii_case(b"100-continue"))
     }
 
     fn authorization_negotiate(&self) -> bool {
@@ -182,6 +182,13 @@ mod tests {
         assert!(map.expect_100_continue());
 
         let mut map = HeaderMap::new();
+        map.append(
+            http::header::EXPECT,
+            HeaderValue::from_static("100-Continue"),
+        );
+        assert!(map.expect_100_continue());
+
+        let mut map = HeaderMap::new();
         map.append(http::header::EXPECT, HeaderValue::from_static("other"));
         assert!(!map.expect_100_continue());
 
@@ -189,6 +196,13 @@ mod tests {
         map.append(
             http::header::EXPECT,
             H1HeaderValue::from_static("100-continue"),
+        );
+        assert!(map.expect_100_continue());
+
+        let mut map = H1HeaderMap::default();
+        map.append(
+            http::header::EXPECT,
+            H1HeaderValue::from_static("100-Continue"),
         );
         assert!(map.expect_100_continue());
     }

@@ -441,7 +441,7 @@ impl HttpTransparentRequest {
             "forwarded" | "x-forwarded-for" if self.steal_forwarded_for => {
                 return Ok(());
             }
-            "expect" if header.value == "100-continue" => {
+            "expect" if header.value.eq_ignore_ascii_case("100-continue") => {
                 self.expect_100_continue = true;
             }
             _ => {}
@@ -605,6 +605,31 @@ mod tests {
 
         let result = HttpTransparentRequest::parse(&mut buf_stream, 4096, false).await;
         assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn expect_100_continue_is_case_insensitive() {
+        for value in ["100-continue", "100-Continue", "100-CONTINUE"] {
+            let content = format!(
+                "POST /x HTTP/1.1\r\nHost: example.com\r\nExpect: {value}\r\nContent-Length: 1\r\n\r\n"
+            );
+            let stream = tokio_test::io::Builder::new()
+                .read(content.as_bytes())
+                .build();
+            let mut buf_stream = BufReader::new(stream);
+            let (request, _) = HttpTransparentRequest::parse(&mut buf_stream, 4096, false)
+                .await
+                .unwrap();
+            assert!(request.expect_100_continue(), "{value}");
+        }
+
+        let content = b"POST /x HTTP/1.1\r\nHost: example.com\r\nExpect: something-else\r\nContent-Length: 1\r\n\r\n";
+        let stream = tokio_test::io::Builder::new().read(content).build();
+        let mut buf_stream = BufReader::new(stream);
+        let (request, _) = HttpTransparentRequest::parse(&mut buf_stream, 4096, false)
+            .await
+            .unwrap();
+        assert!(!request.expect_100_continue());
     }
 
     #[tokio::test]
