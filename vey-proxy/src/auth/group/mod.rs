@@ -4,6 +4,7 @@
  */
 
 use std::net::SocketAddr;
+use std::path::Path;
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -490,7 +491,7 @@ where
         let basic_config = self.config.basic_config();
         // we should avoid corrupt write at process exit
         if !basic_config.dynamic_cache.is_empty()
-            && let Some(Err(e)) = crate::control::run_protected_io(tokio::fs::write(
+            && let Some(Err(e)) = crate::control::run_protected_io(write_dynamic_user_cache(
                 &basic_config.dynamic_cache,
                 contents,
             ))
@@ -620,6 +621,26 @@ where
     }
 }
 
+async fn write_dynamic_user_cache(path: &Path, contents: &str) -> std::io::Result<()> {
+    let mut options = tokio::fs::OpenOptions::new();
+    options.write(true).create(true);
+    #[cfg(unix)]
+    {
+        options.mode(0o600);
+    }
+    let mut file = options.open(path).await?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))
+            .await?;
+    }
+    file.set_len(0).await?;
+    tokio::io::AsyncWriteExt::write_all(&mut file, contents.as_bytes()).await?;
+    tokio::io::AsyncWriteExt::flush(&mut file).await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -708,5 +729,42 @@ mod tests {
         assert!(alice.is_blocked());
         let (new_alice, _) = reloaded.base().get_named_user("alice").unwrap();
         assert!(new_alice.is_blocked());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn dynamic_user_cache_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("vey-dynamic-cache-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache = dir.join("users.json");
+        let _ = std::fs::remove_file(&cache);
+
+        let name = NodeName::new_static("dynamic-cache-mode");
+        let mut config = group_config(&name, vec![]);
+        config.dynamic_cache = cache.clone();
+        let group = BasicUserGroup::new_with_config(config).await.unwrap();
+
+        group
+            .base()
+            .publish_dynamic_users(r#"[{"name":"alice"}]"#)
+            .await
+            .unwrap();
+        let mode = std::fs::metadata(&cache).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+
+        std::fs::set_permissions(&cache, std::fs::Permissions::from_mode(0o644)).unwrap();
+        group
+            .base()
+            .publish_dynamic_users(r#"[{"name":"bob"}]"#)
+            .await
+            .unwrap();
+        let mode = std::fs::metadata(&cache).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+
+        let contents = std::fs::read_to_string(&cache).unwrap();
+        assert!(contents.contains("bob"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
