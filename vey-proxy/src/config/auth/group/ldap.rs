@@ -11,6 +11,7 @@ use anyhow::{Context, anyhow};
 use arcstr::ArcStr;
 use saphyr::Yaml;
 
+use vey_codec::ldap::DnValue;
 use vey_types::net::{ConnectionPoolConfig, Host, OpensslClientConfigBuilder, UpstreamAddr};
 use vey_yaml::YamlDocPosition;
 
@@ -27,7 +28,8 @@ pub(crate) struct LdapUserGroupConfig {
     pub(crate) tls_name: Option<Host>,
     pub(crate) direct_tls: bool,
     pub(crate) base_dn: ArcStr,
-    pub(crate) username_attribute: String,
+    username_attribute: String,
+    upn_suffix: String,
     pub(crate) unmanaged_user: Option<Arc<UserConfig>>,
     pub(crate) max_message_size: usize,
     pub(crate) connect_timeout: Duration,
@@ -49,6 +51,7 @@ impl LdapUserGroupConfig {
             direct_tls: false,
             base_dn: ArcStr::new(),
             username_attribute: "uid".into(),
+            upn_suffix: String::new(),
             unmanaged_user: None,
             max_message_size: 256,
             connect_timeout: Duration::from_secs(4),
@@ -69,6 +72,21 @@ impl LdapUserGroupConfig {
         vey_yaml::foreach_kv(map, |k, v| config.set(k, v))?;
         config.check()?;
         Ok(config)
+    }
+
+    pub(crate) fn bind_name(&self, username: &str) -> String {
+        if self.upn_suffix.is_empty() {
+            format!(
+                "{}={},{}",
+                self.username_attribute,
+                DnValue::new(username),
+                self.base_dn
+            )
+        } else if username.contains('@') {
+            username.to_owned()
+        } else {
+            format!("{username}@{}", self.upn_suffix)
+        }
     }
 
     fn check(&mut self) -> anyhow::Result<()> {
@@ -114,6 +132,10 @@ impl LdapUserGroupConfig {
             }
             "username_attribute" => {
                 self.username_attribute = vey_yaml::value::as_string(v)?;
+                Ok(())
+            }
+            "upn_suffix" => {
+                self.upn_suffix = vey_yaml::value::as_string(v)?;
                 Ok(())
             }
             "tls_client" => {
@@ -194,5 +216,40 @@ impl UserGroupConfig for LdapUserGroupConfig {
 
     fn r#type(&self) -> &'static str {
         USER_GROUP_TYPE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use saphyr::{LoadableYamlNode, Yaml};
+
+    use super::*;
+
+    fn parse_config(yaml: &str) -> LdapUserGroupConfig {
+        let docs = Yaml::load_from_str(yaml).unwrap();
+        let Yaml::Mapping(map) = &docs[0] else {
+            panic!("expected map");
+        };
+        LdapUserGroupConfig::parse(map, None).unwrap()
+    }
+
+    #[test]
+    fn bind_name_uses_dn_without_suffix() {
+        let config =
+            parse_config("name: corp-ldap\nldap_url: ldap://ldap.example.net/dc=example,dc=net\n");
+        assert_eq!(
+            config.bind_name("admin,ou=Other"),
+            "uid=admin\\,ou=Other,dc=example,dc=net"
+        );
+    }
+
+    #[test]
+    fn bind_name_appends_upn_suffix() {
+        let config = parse_config(
+            "name: corp-ldap\nldap_url: ldap://ldap.example.net/dc=example,dc=net\nupn_suffix: example.net\n",
+        );
+        assert_eq!(config.bind_name("alice"), "alice@example.net");
+        assert_eq!(config.bind_name("alice@example.net"), "alice@example.net");
+        assert_eq!(config.bind_name("alice@other.net"), "alice@other.net");
     }
 }

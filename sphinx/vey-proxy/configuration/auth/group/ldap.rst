@@ -61,11 +61,32 @@ username_attribute
 
 **optional**, **type**: string
 
-LDAP attribute name used for usernames.
+LDAP attribute name used to build the bind DN.
 
-The most common value is `uid` while some LDAP servers may use `cn`.
+When ``upn_suffix`` is not set, the bind name is
+``<username_attribute>=<username>,<base_dn>``. The username is escaped as an
+RFC 4514 DN attribute value. The most common attribute is ``uid`` while some
+LDAP servers may use ``cn``.
+
+This key is used only for DN bind. If ``upn_suffix`` is set, the bind uses a
+user principal name and this attribute is ignored.
 
 **default**: uid
+
+upn_suffix
+----------
+
+**optional**, **type**: string
+
+User principal name suffix used to build the LDAP bind name.
+
+If set, the bind name is ``<username>@<upn_suffix>`` and ``username_attribute``
+/ base DN are not used for the bind. Write the suffix without ``@``, for
+example ``example.net``. A username that already contains ``@`` is left
+unchanged. Local static, dynamic, and unmanaged user lookup still uses the
+original client username.
+
+**default**: not set
 
 unmanaged_user
 --------------
@@ -165,6 +186,18 @@ Example
    username_attribute: uid
    cache_user_count: 256
    cache_expire_time: 10min
+   unmanaged_user:
+     name: ldap-template
+     explicit_sites: []
+
+For UPN bind, set ``upn_suffix`` instead of relying on the bind DN:
+
+.. code-block:: yaml
+
+   name: corp-ldap
+   type: ldap
+   ldap_url: ldaps://ldap.example.net/dc=example,dc=net
+   upn_suffix: example.net
    unmanaged_user:
      name: ldap-template
      explicit_sites: []
