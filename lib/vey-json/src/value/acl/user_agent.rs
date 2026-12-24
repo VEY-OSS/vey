@@ -1,6 +1,7 @@
 /*
  * SPDX-License-Identifier: Apache-2.0
  * SPDX-FileCopyrightText: 2023-2025 ByteDance and/or its affiliates.
+ * SPDX-FileCopyrightText: 2026 VEY-OSS Developers.
  */
 
 use anyhow::Context;
@@ -13,12 +14,12 @@ use super::AclRuleJsonParser;
 impl AclRuleJsonParser for AclUserAgentRule {
     #[inline]
     fn get_default_found_action(&self) -> AclAction {
-        AclAction::Permit
+        AclAction::Forbid
     }
 
     #[inline]
-    fn set_missed_action(&mut self, _action: AclAction) {
-        self.set_missed_action(_action);
+    fn set_missed_action(&mut self, action: AclAction) {
+        self.set_missed_action(action);
     }
 
     fn add_rule_for_action(&mut self, action: AclAction, value: &Value) -> anyhow::Result<()> {
@@ -33,4 +34,40 @@ pub fn as_user_agent_rule(value: &Value) -> anyhow::Result<AclUserAgentRule> {
     let mut builder = AclUserAgentRule::new(AclAction::Permit);
     builder.parse(value)?;
     Ok(builder)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn list_form_forbids_matched_user_agent() {
+        let rule = as_user_agent_rule(&json!(["curl", "wget"])).unwrap();
+
+        let (found, action) = rule.check("curl/8.0.0");
+        assert!(found);
+        assert_eq!(action, AclAction::Forbid);
+
+        let (found, action) = rule.check("Mozilla/5.0");
+        assert!(!found);
+        assert_eq!(action, AclAction::Permit);
+    }
+
+    #[test]
+    fn map_form_keeps_explicit_actions() {
+        let rule = as_user_agent_rule(&json!({
+            "default": "forbid",
+            "permit": ["Mozilla"]
+        }))
+        .unwrap();
+
+        let (found, action) = rule.check("Mozilla/5.0");
+        assert!(found);
+        assert_eq!(action, AclAction::Permit);
+
+        let (found, action) = rule.check("curl/8.0.0");
+        assert!(!found);
+        assert_eq!(action, AclAction::Forbid);
+    }
 }
