@@ -24,7 +24,8 @@ impl UserGroupControlImpl {
     pub(super) fn new_client(name: &str) -> anyhow::Result<user_group_control::Client> {
         let name =
             NodeName::from_str(name).map_err(|e| anyhow!("invalid user group name {name}: {e}"))?;
-        let user_group = crate::auth::get_or_insert_default(&name);
+        let user_group =
+            crate::auth::get(&name).ok_or_else(|| anyhow!("no user group {name} found"))?;
         Ok(capnp_rpc::new_client(UserGroupControlImpl { user_group }))
     }
 }
