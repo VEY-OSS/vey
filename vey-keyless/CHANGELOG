@@ -3,6 +3,7 @@ v0.6.0:
  - BUG FIX: a buffered stream copy or vectored write stops when the writer returns no bytes
  - BUG FIX: a one-thread worker applies `openssl_async_job_init_size` and `openssl_async_job_max_size` to the OpenSSL async jobs it runs
  - BUG FIX: a Fluentd handshake reports a closed connection instead of parsing a short HELO or PONG
+ - BUG FIX: a keyless response with an oversized payload or a missing or duplicate TLV tag is rejected instead of truncating the frame
  - BUG FIX: a large Linux journald record can be sealed and sent
  - BUG FIX: a link-local IPv6 peer or local address keeps its scope id
  - BUG FIX: a log format failure is reported instead of panicking, and syslog is sent before the reconnect wait
@@ -18,6 +19,7 @@ v0.6.0:
  - BUG FIX: after graceful shutdown is cancelled, a later SIGTERM still requests shutdown
  - BUG FIX: an empty daemon group uses `_.sock` as the control socket
  - BUG FIX: an incomplete legacy rustls certificate pair fails config load instead of being ignored
+ - BUG FIX: an OpenSSL async wait descriptor that is closed and reopened is tracked after the old registration is removed
  - BUG FIX: an issued certificate cannot start before its issuer, and its `pathlen` cannot exceed what the issuer allows
  - BUG FIX: certificate times outside 1950-2049 use GeneralizedTime, and a timestamp offset that includes seconds is written in UTC
  - BUG FIX: failure to spawn the async log thread is reported

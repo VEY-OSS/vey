@@ -3,6 +3,9 @@ v0.4.1:
  - BUG FIX: a buffered stream copy or vectored write stops when the writer returns no bytes
  - BUG FIX: a one-thread worker applies `openssl_async_job_init_size` and `openssl_async_job_max_size` to the OpenSSL async jobs it runs
  - BUG FIX: a Fluentd handshake reports a closed connection instead of parsing a short HELO or PONG
+ - BUG FIX: a keyless client retries a failed dial, scales out when connections are saturated, and uses one connect timeout for lookup and TCP
+ - BUG FIX: a keyless response with a missing or duplicate TLV tag is rejected
+ - BUG FIX: a keyless send task shuts down without waiting on a full request queue, and a failed batch write fails the unconfirmed requests
  - BUG FIX: a large Linux journald record can be sealed and sent
  - BUG FIX: a link-local IPv6 peer or local address keeps its scope id
  - BUG FIX: a log format failure is reported instead of panicking, and syslog is sent before the reconnect wait
@@ -13,12 +16,16 @@ v0.4.1:
  - BUG FIX: a statsd export continues after `sendmmsg` writes only part of the batch, and logs the first error in each 64 second slice
  - BUG FIX: a TCP or UDP listen `scale` whose denominator is 0 is rejected instead of panicking
  - BUG FIX: a timestamp offset that includes seconds is written in UTC
+ - BUG FIX: a TLS 1.2 RSA keyless decrypt failure lets OpenSSL apply the random premaster secret fallback
  - BUG FIX: a TLS Fluentd client finishes the forward handshake after TLS, and an unknown HELO option is rejected
  - BUG FIX: a TLS session ticket that is too short to hold an HMAC tag is ignored instead of panicking
  - BUG FIX: a UDP datagram that fills the byte window exactly is allowed through
  - BUG FIX: after graceful shutdown is cancelled, a later SIGTERM still requests shutdown
  - BUG FIX: an empty daemon group uses `_.sock` as the control socket
  - BUG FIX: an incomplete legacy rustls certificate pair fails config load instead of being ignored
+ - BUG FIX: an OpenSSL async accept that times out continues the handshake, and lazy accept handles ``WANT_ASYNC``
+ - BUG FIX: an OpenSSL async ``SslStream`` keeps its worker after the handshake and drains an in-flight job on drop
+ - BUG FIX: an OpenSSL async wait descriptor that is closed and reopened is tracked after the old registration is removed
  - BUG FIX: an `openssl_proxy` ClientHello whose handshake header arrives in pieces no longer consumes the next handshake message
  - BUG FIX: failure to spawn the async log thread is reported
  - BUG FIX: IPv4 and IPv6 reuseport listeners use separate eBPF maps, so `0.0.0.0` and `::` no longer share one

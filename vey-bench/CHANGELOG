@@ -1,17 +1,22 @@
 
 v0.9.9:
  - BUG FIX: a buffered stream copy or vectored write stops when the writer returns no bytes
+ - BUG FIX: a keyless response with a missing or duplicate TLV tag is rejected
  - BUG FIX: a one-thread worker applies `--openssl-async-job-init-size` and `--openssl-async-job-max-size` to the OpenSSL async jobs it runs
  - BUG FIX: a non-ASCII byte size on the command line is rejected instead of panicking
  - BUG FIX: a rotating histogram still publishes while samples keep arriving, and `0.0` and `-0.0` count as one quantile
  - BUG FIX: a SOCKS5 UDP header for an IPv4-mapped QUIC peer is 10 bytes
+ - BUG FIX: a SOCKS5 UDP header that carries an IPv4-mapped IPv6 address is parsed as IPv4
  - BUG FIX: a statsd export continues after `sendmmsg` writes only part of the batch, and logs the first error in each 64 second slice
  - BUG FIX: a thrift compact varint that overflows a u32 is rejected instead of being truncated
  - BUG FIX: an h1 response stays closed after `Connection: close` when a later `keep-alive` token is seen
+ - BUG FIX: an HTTP chunk size line ends at LF, and a CR that is not followed by LF is rejected
  - BUG FIX: an HTTP chunk size line longer than the limit is rejected even when the newline arrives in the same read
+ - BUG FIX: an HTTP response ``Connection`` header keeps ``Content-Length`` and ``Transfer-Encoding`` as end-to-end fields
  - BUG FIX: an HTTP chunked write stops when the writer returns no bytes
  - BUG FIX: an issued certificate cannot start before its issuer, and its `pathlen` cannot exceed what the issuer allows
  - BUG FIX: an OpenSSL async client engine stays registered after the handshake and no longer busy-waits
+ - BUG FIX: an OpenSSL async wait descriptor that is closed and reopened is tracked after the old registration is removed
  - BUG FIX: certificate times outside 1950-2049 use GeneralizedTime
  - BUG FIX: DNS-over-HTTPS releases the HTTP/2 receive window, and a DNS-over-HTTPS or DNS-over-HTTP/3 response body stops at 65535 bytes
  - BUG FIX: OpenSSL async engine file descriptors are registered with the I/O-safe AsyncFd API

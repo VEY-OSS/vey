@@ -3,9 +3,42 @@ CHANGELOG
 Release notes for `vey-proxy`, ordered from newest to oldest.
 
 v1.15.4:
+ - BUG FIX: a chunked HTTP body ends a size line at LF, and a CR that is not followed by LF is rejected
+ - BUG FIX: a ``Connection`` header keeps ``Content-Length``, ``Transfer-Encoding``, and ``Host`` as end-to-end fields
+ - BUG FIX: a dynamic user cache file is written with owner-only permissions
+ - BUG FIX: a failed user reload leaves the running block and speed limits unchanged
+ - BUG FIX: a JSON User-Agent list forbids a matched agent
+ - BUG FIX: a keyless client retries a failed dial, scales out when connections are saturated, and uses one connect timeout for lookup and TCP
+ - BUG FIX: a keyless response with a missing or duplicate TLV tag is rejected
+ - BUG FIX: a keyless send task shuts down without waiting on a full request queue, and a failed batch write fails the unconfirmed requests
+ - BUG FIX: a later ``Host`` header is rejected after an empty ``Host``
+ - BUG FIX: a pooled HTTP/2 origin connection is not retried after ``HEADERS`` have been queued
+ - BUG FIX: a TLS 1.2 RSA keyless decrypt failure lets OpenSSL apply the random premaster secret fallback
+ - BUG FIX: a user StatsD tag replaces comma and pipe in the username
+ - BUG FIX: an easy-proxy path keeps the origin path after the last segment, and port 0 is rejected
+ - BUG FIX: an empty LDAP password is rejected, and a bind DN username is escaped as an RFC 4514 attribute value
+ - BUG FIX: an HTTP/1 request whose request line ends with LF is inspected as HTTP
+ - BUG FIX: an HTTP/2 CONNECT request adapted to HTTP/1 keeps authority-form and the port
+ - BUG FIX: an HTTP/2 extended CONNECT WebSocket check uses ``:authority``
+ - BUG FIX: an HTTP/2 request converted to HTTP/1 for ICAP is rejected when the raw body length does not match ``Content-Length``
+ - BUG FIX: an ICAP REQMOD request is not marked fully written until the adapted body length matches ``Content-Length``
+ - BUG FIX: an ICAP REQMOD response that changes the request method is rejected
+ - BUG FIX: an IPv4-mapped IPv6 destination is checked as IPv4 against cache and ACL rules
+ - BUG FIX: an OpenSSL async accept that times out continues the handshake, and lazy accept handles ``WANT_ASYNC``
+ - BUG FIX: an OpenSSL async ``SslStream`` keeps its worker after the handshake and drains an in-flight job on drop
+ - BUG FIX: an OpenSSL async wait descriptor that is closed and reopened is tracked after the old registration is removed
+ - BUG FIX: an SNI proxy HTTP request whose absolute URI host differs from ``Host`` is rejected
+ - BUG FIX: ``Expect: 100-continue`` is recognized regardless of case
+ - BUG FIX: LDAP or Python authentication that succeeds uses ``unmanaged_user`` policy when the user is not in the static or dynamic list
+ - BUG FIX: ``list-static-user`` for a missing user group returns an error
+ - BUG FIX: reloading the main configuration rejects an unknown key
+ - BUG FIX: stream inspection samples the task audit ratio once
+ - BUG FIX: TLS inspection treats a ClientHello with TLS 1.2 or TLS 1.3 in ``supported_versions`` as modern TLS, and treats legacy SSL or TLS as unknown
+ - BUG FIX: TLS interception session cache is keyed by SNI
+ - Feature: a reverse-proxy site can opt into its tenant keyless client with use_tenant_keyless
+ - Feature: an LDAP group can bind with a user principal name when ``upn_suffix`` is set
  - Feature: OpenSSL and Tongsuo can use a hardware crypto engine
  - Feature: OpenSSL servers and auditors can use a process-wide keyless client
- - Feature: a reverse-proxy site can opt into its tenant keyless client with use_tenant_keyless
 
 v1.15.3:
  - BUG FIX: a blocked UDP session stops even while packets are flowing
