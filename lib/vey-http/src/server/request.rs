@@ -390,6 +390,10 @@ impl HttpProxyClientRequest {
             return Err(HttpRequestParseError::ConnectRequestWithBody);
         }
 
+        if self.version == Version::HTTP_10 && self.original_transfer_encoding_name.is_received() {
+            return Err(HttpRequestParseError::TransferEncodingOnHttp10);
+        }
+
         self.keep_alive = self.connection.keep_alive(self.version);
         if self.original_transfer_encoding_name.is_received() && self.has_content_length {
             self.keep_alive = false; // according to rfc9112 Section 6.1
@@ -815,6 +819,19 @@ mod tests {
                 Err(err) => panic!("{te}: unexpected error {err:?}"),
                 Ok(_) => panic!("{te}: expected UnsupportedTransferEncoding"),
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn http10_rejects_chunked_transfer_encoding() {
+        match parse_req(
+            b"POST /x HTTP/1.0\r\nHost: example.com\r\nTransfer-Encoding: chunked\r\nConnection: keep-alive\r\n\r\n",
+        )
+        .await
+        {
+            Err(HttpRequestParseError::TransferEncodingOnHttp10) => {}
+            Err(err) => panic!("unexpected error {err:?}"),
+            Ok(_) => panic!("expected TransferEncodingOnHttp10"),
         }
     }
 

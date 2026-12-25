@@ -185,6 +185,9 @@ impl HttpAdaptedRequest {
                 if self.method == Method::CONNECT {
                     return Err(HttpRequestParseError::ConnectRequestWithBody);
                 }
+                if self.version == Version::HTTP_10 {
+                    return Err(HttpRequestParseError::TransferEncodingOnHttp10);
+                }
                 // this will always be chunked encoding
                 return Ok(());
             }
@@ -273,6 +276,16 @@ mod tests {
             .await
             .unwrap_err();
         std::assert_matches!(err, HttpRequestParseError::ConnectRequestWithBody);
+    }
+
+    #[tokio::test]
+    async fn http10_rejects_chunked_transfer_encoding() {
+        let data = b"POST /x HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n";
+        let mut reader = BufReader::new(MockIoBuilder::new().read(data).build());
+        let err = HttpAdaptedRequest::parse(&mut reader, 1024, false)
+            .await
+            .unwrap_err();
+        std::assert_matches!(err, HttpRequestParseError::TransferEncodingOnHttp10);
     }
 
     #[tokio::test]

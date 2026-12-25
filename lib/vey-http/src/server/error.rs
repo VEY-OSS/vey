@@ -63,6 +63,8 @@ pub enum HttpRequestParseError {
     InvalidUpgradeRequest,
     #[error("connect request with body")]
     ConnectRequestWithBody,
+    #[error("transfer-encoding on HTTP/1.0 request")]
+    TransferEncodingOnHttp10,
     #[error("unsupported upgrade token {0}")]
     UnsupportedUpgradeToken(HttpUpgradeToken),
     #[error("loop detected")]
