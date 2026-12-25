@@ -46,6 +46,9 @@ impl<'a> HttpStatusLine<'a> {
             return Err(HttpLineParseError::NotLongEnough);
         }
         let reason = std::str::from_utf8(&left[len + 1..])?.trim();
+        if memchr::memchr(b'\r', reason.as_bytes()).is_some() {
+            return Err(HttpLineParseError::InvalidReasonPhrase);
+        }
 
         Ok(HttpStatusLine {
             version,
@@ -117,5 +120,11 @@ mod tests {
     fn invalid_utf8_encoding() {
         let e = HttpStatusLine::parse(b"HTTP/1.1 200 OK\xFF\xFF\r\n").unwrap_err();
         std::assert_matches!(e, HttpLineParseError::InvalidUtf8Encoding(_));
+    }
+
+    #[test]
+    fn reject_cr_in_reason() {
+        let e = HttpStatusLine::parse(b"HTTP/1.1 200 OK\rSet-Cookie: sid=x\n").unwrap_err();
+        std::assert_matches!(e, HttpLineParseError::InvalidReasonPhrase);
     }
 }
