@@ -384,6 +384,12 @@ impl HttpProxyClientRequest {
             self.hop_by_hop_headers.remove(header::UPGRADE);
         }
 
+        if self.method == Method::CONNECT
+            && (self.content_length > 0 || self.original_transfer_encoding_name.is_received())
+        {
+            return Err(HttpRequestParseError::ConnectRequestWithBody);
+        }
+
         self.keep_alive = self.connection.keep_alive(self.version);
         if self.original_transfer_encoding_name.is_received() && self.has_content_length {
             self.keep_alive = false; // according to rfc9112 Section 6.1
@@ -810,6 +816,33 @@ mod tests {
                 Ok(_) => panic!("{te}: expected UnsupportedTransferEncoding"),
             }
         }
+    }
+
+    #[tokio::test]
+    async fn connect_rejects_body() {
+        match parse_req(
+            b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\nContent-Length: 5\r\n\r\n",
+        )
+        .await
+        {
+            Err(HttpRequestParseError::ConnectRequestWithBody) => {}
+            Err(err) => panic!("unexpected error {err:?}"),
+            Ok(_) => panic!("expected ConnectRequestWithBody"),
+        }
+
+        match parse_req(
+            b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\nTransfer-Encoding: chunked\r\n\r\n",
+        )
+        .await
+        {
+            Err(HttpRequestParseError::ConnectRequestWithBody) => {}
+            Err(err) => panic!("unexpected error {err:?}"),
+            Ok(_) => panic!("expected ConnectRequestWithBody"),
+        }
+
+        parse_req(b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n")
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

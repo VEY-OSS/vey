@@ -170,6 +170,9 @@ impl HttpAdaptedRequest {
             "content-length" => {
                 let content_length = crate::header::parse_content_length(header.value)
                     .ok_or(HttpRequestParseError::InvalidContentLength)?;
+                if self.method == Method::CONNECT && content_length > 0 {
+                    return Err(HttpRequestParseError::ConnectRequestWithBody);
+                }
                 match self.content_length {
                     Some(prev) if prev != content_length => {
                         return Err(HttpRequestParseError::InvalidContentLength);
@@ -179,6 +182,9 @@ impl HttpAdaptedRequest {
                 }
             }
             "transfer-encoding" => {
+                if self.method == Method::CONNECT {
+                    return Err(HttpRequestParseError::ConnectRequestWithBody);
+                }
                 // this will always be chunked encoding
                 return Ok(());
             }
@@ -249,6 +255,24 @@ mod tests {
         assert_eq!(req.method, Method::CONNECT);
         assert_eq!(req.uri.authority().unwrap().as_str(), "example.com:8443");
         assert!(req.uri.path_and_query().is_none());
+    }
+
+    #[tokio::test]
+    async fn connect_rejects_body() {
+        let data =
+            b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\nContent-Length: 5\r\n\r\n";
+        let mut reader = BufReader::new(MockIoBuilder::new().read(data).build());
+        let err = HttpAdaptedRequest::parse(&mut reader, 1024, false)
+            .await
+            .unwrap_err();
+        std::assert_matches!(err, HttpRequestParseError::ConnectRequestWithBody);
+
+        let data = b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\nTransfer-Encoding: chunked\r\n\r\n";
+        let mut reader = BufReader::new(MockIoBuilder::new().read(data).build());
+        let err = HttpAdaptedRequest::parse(&mut reader, 1024, false)
+            .await
+            .unwrap_err();
+        std::assert_matches!(err, HttpRequestParseError::ConnectRequestWithBody);
     }
 
     #[tokio::test]

@@ -126,6 +126,10 @@ impl HttpConvertedRequest {
             return Err(HttpRequestParseError::MissedHost);
         };
 
+        if req.method() == Method::CONNECT && has_body {
+            return Err(HttpRequestParseError::ConnectRequestWithBody);
+        }
+
         // No body is header-only: Trailer does not select chunked encoding.
         // A body is chunked when its length is unknown, or when a Trailer
         // header is present so those fields can be forwarded.
@@ -372,6 +376,21 @@ mod tests {
         assert!(origin.contains("content-length: 6\r\n"));
         assert!(origin.contains("te: trailers\r\n"));
         assert!(!origin.contains("transfer-encoding"));
+    }
+
+    #[test]
+    fn from_request_rejects_connect_with_body() {
+        let req = Request::builder()
+            .method("CONNECT")
+            .uri("example.com:443")
+            .header("content-length", "5")
+            .body(())
+            .unwrap();
+        assert!(matches!(
+            HttpConvertedRequest::from_request(&req, true),
+            Err(HttpRequestParseError::ConnectRequestWithBody)
+        ));
+        HttpConvertedRequest::from_request(&req, false).unwrap();
     }
 
     #[test]

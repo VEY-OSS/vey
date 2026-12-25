@@ -262,15 +262,21 @@ impl HttpTransparentRequest {
         }
 
         req.origin_header_size = head_bytes.len();
-        req.post_check_and_fix();
+        req.post_check_and_fix()?;
         Ok((req, head_bytes.freeze()))
     }
 
     /// do some necessary check and fix
-    fn post_check_and_fix(&mut self) {
+    fn post_check_and_fix(&mut self) -> Result<(), HttpRequestParseError> {
         if !self.connection.upgrade() {
             self.upgrade = false;
             self.hop_by_hop_headers.remove(header::UPGRADE);
+        }
+
+        if self.method == Method::CONNECT
+            && (self.content_length > 0 || self.original_transfer_encoding_name.is_received())
+        {
+            return Err(HttpRequestParseError::ConnectRequestWithBody);
         }
 
         self.keep_alive = self.connection.keep_alive(self.version);
@@ -279,6 +285,8 @@ impl HttpTransparentRequest {
         }
 
         // Don't move non-standard connection headers to hop-by-hop headers, as we don't support them
+
+        Ok(())
     }
 
     fn build_from_method_line(line_buf: &[u8]) -> Result<Self, HttpRequestParseError> {
@@ -895,6 +903,28 @@ mod tests {
         let buf = b"GET / HTTP/1.1\r\nHost:\r\nHost: app.example\r\n\r\n";
         let err = acceptor.read_http(buf).unwrap_err();
         assert!(matches!(err, HttpRequestParseError::InvalidHost));
+    }
+
+    #[tokio::test]
+    async fn connect_rejects_body() {
+        let content =
+            b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\nContent-Length: 5\r\n\r\n";
+        let stream = tokio_test::io::Builder::new().read(content).build();
+        let mut buf_stream = BufReader::new(stream);
+        match HttpTransparentRequest::parse(&mut buf_stream, 4096, false).await {
+            Err(HttpRequestParseError::ConnectRequestWithBody) => {}
+            Err(err) => panic!("unexpected error {err:?}"),
+            Ok(_) => panic!("expected ConnectRequestWithBody"),
+        }
+
+        let content = b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\nTransfer-Encoding: chunked\r\n\r\n";
+        let stream = tokio_test::io::Builder::new().read(content).build();
+        let mut buf_stream = BufReader::new(stream);
+        match HttpTransparentRequest::parse(&mut buf_stream, 4096, false).await {
+            Err(HttpRequestParseError::ConnectRequestWithBody) => {}
+            Err(err) => panic!("unexpected error {err:?}"),
+            Ok(_) => panic!("expected ConnectRequestWithBody"),
+        }
     }
 
     #[tokio::test]
