@@ -186,13 +186,15 @@ impl TcpStreamServer {
                 // TODO log
                 return None;
             };
-            let mut user_ctx = UserContext::new(
+            let Ok(mut user_ctx) = UserContext::new_with_local_policy(
                 None,
                 user,
                 user_type,
                 self.config.name(),
                 self.server_stats.share_extra_tags(),
-            );
+            ) else {
+                return None;
+            };
             if user_ctx.check_client_addr(cc_info.client_addr()).is_err() {
                 // TODO may be attack
                 return None;

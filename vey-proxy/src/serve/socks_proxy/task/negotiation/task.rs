@@ -1,6 +1,7 @@
 /*
  * SPDX-License-Identifier: Apache-2.0
  * SPDX-FileCopyrightText: 2023-2025 ByteDance and/or its affiliates.
+ * SPDX-FileCopyrightText: 2026 VEY-OSS Developers.
  */
 
 use std::sync::Arc;
@@ -137,19 +138,38 @@ impl SocksProxyNegotiationTask {
 
         let req = v4a::SocksV4aRequest::recv(&mut clt_r).await?;
 
-        let user_ctx = self.user_group.map(|user_group| {
+        let user_ctx = if let Some(user_group) = self.user_group {
             let (user, user_type) = user_group.get_anonymous_user().unwrap();
-            let user_ctx = UserContext::new(
+            let user_ctx = match UserContext::new_with_local_policy(
                 None,
                 user,
                 user_type,
                 self.ctx.server_config.name(),
                 self.ctx.server_stats.share_extra_tags(),
-            );
+            ) {
+                Ok(user_ctx) => user_ctx,
+                Err(e) => {
+                    return if let Some(duration) = e.blocked_delay() {
+                        self.ctx.server_stats.forbidden.add_user_blocked();
+                        tokio::time::sleep(duration).await;
+                        let _ = v4a::SocksV4Reply::RequestRejectedOrFailed
+                            .send(&mut clt_w)
+                            .await;
+                        Err(ServerTaskError::ForbiddenByRule(
+                            ServerTaskForbiddenError::UserBlocked,
+                        ))
+                    } else {
+                        self.ctx.server_stats.forbidden.add_auth_failed();
+                        Err(ServerTaskError::ClientAuthFailed)
+                    };
+                }
+            };
             // no need to check user level client addr ACL again here
             user_ctx.req_stats().conn_total.add_socks();
-            user_ctx
-        });
+            Some(user_ctx)
+        } else {
+            None
+        };
 
         let task_notes = ServerTaskNotes::new(
             self.ctx.cc_info.clone(),
@@ -217,13 +237,28 @@ impl SocksProxyNegotiationTask {
             SocksAuthMethod::None => {
                 if let Some(user_group) = &self.user_group {
                     let (user, user_type) = user_group.get_anonymous_user().unwrap();
-                    let user_ctx = UserContext::new(
+                    let user_ctx = match UserContext::new_with_local_policy(
                         None,
                         user,
                         user_type,
                         self.ctx.server_config.name(),
                         self.ctx.server_stats.share_extra_tags(),
-                    );
+                    ) {
+                        Ok(user_ctx) => user_ctx,
+                        Err(e) => {
+                            return if let Some(duration) = e.blocked_delay() {
+                                self.ctx.server_stats.forbidden.add_user_blocked();
+                                tokio::time::sleep(duration).await;
+                                let _ = v5::Socks5Reply::ForbiddenByRule.send(&mut clt_w).await;
+                                Err(ServerTaskError::ForbiddenByRule(
+                                    ServerTaskForbiddenError::UserBlocked,
+                                ))
+                            } else {
+                                self.ctx.server_stats.forbidden.add_auth_failed();
+                                Err(ServerTaskError::ClientAuthFailed)
+                            };
+                        }
+                    };
                     // no need to check user level client addr ACL again here
                     user_ctx.req_stats().conn_total.add_socks();
                     Some(user_ctx)

@@ -156,13 +156,14 @@ impl ClientHelloAcceptTask {
                 },
             };
 
-            let user_ctx = UserContext::new(
+            let user_ctx = UserContext::new_with_local_policy(
                 None,
                 user,
                 user_type,
                 self.ctx.server_config.name(),
                 self.ctx.server_stats.share_extra_tags(),
-            );
+            )
+            .map_err(|_| ServerTaskError::ClientAuthFailed)?;
             if user_ctx.check_client_addr(self.ctx.client_addr()).is_err() {
                 // TODO may be attack
                 return Err(ServerTaskError::ForbiddenByRule(

@@ -445,7 +445,7 @@ impl User {
     }
 
     #[inline]
-    fn is_expired(&self) -> bool {
+    pub(super) fn is_expired(&self) -> bool {
         self.is_expired.load(Ordering::Relaxed)
     }
 
@@ -1265,6 +1265,47 @@ mod tests {
                 &Arc::new(ArcSwapOption::new(None)),
             ),
             Err(UserAuthError::BlockedUser(_))
+        ));
+    }
+
+    #[test]
+    fn check_expired_sets_flag_after_deadline() {
+        let mut config = UserConfig::default();
+        config.set_expire_datetime(Timestamp::from_second(1).unwrap());
+        let group = NodeName::new_static("test-group");
+        let constructed_at = Timestamp::from_second(0).unwrap();
+        let user = User::new(&group, &Arc::new(config), &constructed_at).unwrap();
+        assert!(!user.is_expired());
+        assert!(user.check_expired(&Timestamp::now()));
+        assert!(user.is_expired());
+    }
+
+    #[test]
+    fn anonymous_context_rejects_expired_and_blocked_user() {
+        let mut expired = UserConfig::default();
+        expired.set_expire_datetime(Timestamp::from_second(1).unwrap());
+        assert!(matches!(
+            UserContext::new_with_local_policy(
+                None,
+                user_from_config(expired),
+                UserType::Anonymous,
+                &NodeName::new_static("test-server"),
+                &Arc::new(ArcSwapOption::new(None)),
+            ),
+            Err(UserAuthError::ExpiredUser)
+        ));
+
+        let mut blocked = UserConfig::default();
+        blocked.block_and_delay = Some(Duration::from_secs(7));
+        assert!(matches!(
+            UserContext::new_with_local_policy(
+                None,
+                user_from_config(blocked),
+                UserType::Anonymous,
+                &NodeName::new_static("test-server"),
+                &Arc::new(ArcSwapOption::new(None)),
+            ),
+            Err(UserAuthError::BlockedUser(d)) if d == Duration::from_secs(7)
         ));
     }
 }

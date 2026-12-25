@@ -126,6 +126,7 @@ pub(super) fn new_check_job(
     check_interval: Duration,
     static_users: Arc<AHashMap<ArcStr, Arc<User>>>,
     dynamic_users_container: Arc<ArcSwap<AHashMap<ArcStr, Arc<User>>>>,
+    anonymous_user: Option<Arc<User>>,
 ) -> oneshot::Sender<()> {
     use oneshot::error::TryRecvError;
 
@@ -144,6 +145,9 @@ pub(super) fn new_check_job(
             let datetime_now = Timestamp::now();
             check_dynamic_users(&datetime_now, &dynamic_users_container);
             check_static_users(&datetime_now, &static_users);
+            if let Some(user) = &anonymous_user {
+                user.check_expired(&datetime_now);
+            }
 
             interval.tick().await;
         }

@@ -164,18 +164,18 @@ where
     ) -> Result<Option<UserContext>, UserAuthError> {
         if let Some(user_group) = &self.user_group {
             let mut user_ctx = match &req.inner.auth_info {
-                HttpAuth::None => user_group
-                    .get_anonymous_user()
-                    .map(|(user, user_type)| {
-                        UserContext::new(
-                            None,
-                            user,
-                            user_type,
-                            self.ctx.server_config.name(),
-                            self.ctx.server_stats.share_extra_tags(),
-                        )
-                    })
-                    .ok_or(UserAuthError::NoUserSupplied)?,
+                HttpAuth::None => {
+                    let (user, user_type) = user_group
+                        .get_anonymous_user()
+                        .ok_or(UserAuthError::NoUserSupplied)?;
+                    UserContext::new_with_local_policy(
+                        None,
+                        user,
+                        user_type,
+                        self.ctx.server_config.name(),
+                        self.ctx.server_stats.share_extra_tags(),
+                    )?
+                }
                 HttpAuth::Basic(v) => {
                     user_group
                         .check_user_with_password(

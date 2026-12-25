@@ -133,18 +133,18 @@ where
             // so a failed password/addr check cannot leak it to a later anonymous request.
             let mut pending_egress_path = None;
             let mut user_ctx = match &req.inner.auth_info {
-                HttpAuth::None => user_group
-                    .get_anonymous_user()
-                    .map(|(user, user_type)| {
-                        UserContext::new(
-                            None,
-                            user,
-                            user_type,
-                            self.ctx.server_config.name(),
-                            self.ctx.server_stats.share_extra_tags(),
-                        )
-                    })
-                    .ok_or(UserAuthError::NoUserSupplied)?,
+                HttpAuth::None => {
+                    let (user, user_type) = user_group
+                        .get_anonymous_user()
+                        .ok_or(UserAuthError::NoUserSupplied)?;
+                    UserContext::new_with_local_policy(
+                        None,
+                        user,
+                        user_type,
+                        self.ctx.server_config.name(),
+                        self.ctx.server_stats.share_extra_tags(),
+                    )?
+                }
                 HttpAuth::Basic(v) => {
                     let real_name = if let Some(config) = &self.ctx.server_config.username_params {
                         match config.parse_name_and_params(v.username.as_original()) {

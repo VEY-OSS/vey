@@ -395,6 +395,7 @@ where
             basic_config.refresh_interval,
             group.static_users.clone(),
             group.dynamic_users.clone(),
+            group.anonymous_user.clone(),
         ));
 
         Ok(group)
@@ -463,6 +464,7 @@ where
             basic_config.refresh_interval,
             group.static_users.clone(),
             group.dynamic_users.clone(),
+            group.anonymous_user.clone(),
         ));
 
         Ok(group)
@@ -529,6 +531,9 @@ where
         let Some(user) = &self.anonymous_user else {
             return false;
         };
+        if user.is_expired() || user.block_and_delay().is_some() {
+            return false;
+        }
         user.check_anonymous_client_addr(client_addr).is_ok()
     }
 
@@ -643,13 +648,18 @@ async fn write_dynamic_user_cache(path: &Path, contents: &str) -> std::io::Resul
 
 #[cfg(test)]
 mod tests {
+    use std::net::SocketAddr;
     use std::sync::Arc;
 
+    use arc_swap::ArcSwapOption;
+    use jiff::Timestamp;
     use saphyr::{LoadableYamlNode, Yaml};
+    use vey_types::auth::UserAuthError;
     use vey_types::metrics::NodeName;
     use vey_types::net::OpensslClientConfigBuilder;
 
     use super::basic::BasicUserGroup;
+    use crate::auth::{UserContext, UserType};
     use crate::config::auth::{BasicUserGroupConfig, UserConfig, UserSiteConfig};
 
     fn parse_user(yaml: &str) -> UserConfig {
@@ -766,5 +776,72 @@ mod tests {
         let contents = std::fs::read_to_string(&cache).unwrap();
         assert!(contents.contains("bob"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn group_with_anonymous(name: &NodeName, anonymous: UserConfig) -> BasicUserGroupConfig {
+        let mut config = group_config(name, vec![]);
+        config.anonymous_user = Some(Arc::new(anonymous));
+        config
+    }
+
+    fn localhost_addr() -> SocketAddr {
+        "127.0.0.1:1".parse().unwrap()
+    }
+
+    fn anonymous_context(user: Arc<crate::auth::User>) -> Result<UserContext, UserAuthError> {
+        UserContext::new_with_local_policy(
+            None,
+            user,
+            UserType::Anonymous,
+            &NodeName::new_static("test-server"),
+            &Arc::new(ArcSwapOption::new(None)),
+        )
+    }
+
+    #[tokio::test]
+    async fn allow_anonymous_accepts_active_user() {
+        let name = NodeName::new_static("anon-active");
+        let group = BasicUserGroup::new_with_config(group_with_anonymous(
+            &name,
+            parse_user("name: anonymous\n"),
+        ))
+        .await
+        .unwrap();
+        assert!(group.base().allow_anonymous(localhost_addr()));
+        let (user, _) = group.base().get_anonymous_user().unwrap();
+        assert!(anonymous_context(user).is_ok());
+    }
+
+    #[tokio::test]
+    async fn allow_anonymous_rejects_expired_user() {
+        let name = NodeName::new_static("anon-expired");
+        let mut anonymous = parse_user("name: anonymous\n");
+        anonymous.set_expire_datetime(Timestamp::from_second(1).unwrap());
+        let group = BasicUserGroup::new_with_config(group_with_anonymous(&name, anonymous))
+            .await
+            .unwrap();
+        assert!(!group.base().allow_anonymous(localhost_addr()));
+        let (user, _) = group.base().get_anonymous_user().unwrap();
+        assert!(matches!(
+            anonymous_context(user),
+            Err(UserAuthError::ExpiredUser)
+        ));
+    }
+
+    #[tokio::test]
+    async fn allow_anonymous_rejects_blocked_user() {
+        let name = NodeName::new_static("anon-blocked");
+        let group = BasicUserGroup::new_with_config(group_with_anonymous(
+            &name,
+            parse_user("name: anonymous\nblock_and_delay: 1s\n"),
+        ))
+        .await
+        .unwrap();
+        assert!(!group.base().allow_anonymous(localhost_addr()));
+        let (user, _) = group.base().get_anonymous_user().unwrap();
+        assert!(matches!(
+            anonymous_context(user),
+            Err(UserAuthError::BlockedUser(_))
+        ));
     }
 }
