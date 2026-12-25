@@ -11,6 +11,13 @@ use vey_codec::tls::{
 use super::{MaybeProtocol, Protocol, ProtocolInspectError, ProtocolInspectState};
 
 const SSL_HDR_LEN: usize = 5;
+const TLS_CLIENT_HELLO_MAX_SIZE: usize = 1 << 14;
+const TLS_MAX_RECORD_SIZE: usize = 1 << 14;
+
+/// Wire bytes to collect while a ClientHello may still be incomplete.
+/// Matches intercept: 1-byte handshake fragments plus one max TLS record.
+pub(super) const TLS_CLIENT_HELLO_INSPECT_BUFFER_SIZE: usize =
+    TLS_CLIENT_HELLO_MAX_SIZE * (RecordHeader::SIZE + 1) + TLS_MAX_RECORD_SIZE;
 
 impl ProtocolInspectState {
     pub(crate) fn check_ssl_client_hello(

@@ -217,7 +217,8 @@ impl ClientHelloAcceptTask {
                     return Ok((upstream, p));
                 }
                 Err(ProtocolInspectError::NeedMoreData(_)) => {
-                    if clt_r_buf.len() >= inspect_buffer_size {
+                    if clt_r_buf.len() >= inspector.client_initial_buffer_limit(inspect_buffer_size)
+                    {
                         return Err(ServerTaskError::InvalidClientProtocol(
                             "unable to detect client protocol",
                         ));

@@ -304,7 +304,8 @@ where
             ) {
                 Ok(p) => return Ok(p),
                 Err(ProtocolInspectError::NeedMoreData(_)) => {
-                    if clt_r_buf.len() >= inspect_buffer_size {
+                    if clt_r_buf.len() >= inspector.client_initial_buffer_limit(inspect_buffer_size)
+                    {
                         return Ok(Protocol::Unknown);
                     }
                     match clt_r.read_buf(clt_r_buf).await {

@@ -246,6 +246,38 @@ impl ProtocolInspector {
         self.no_explicit_ssl = false;
     }
 
+    pub fn waiting_for_ssl(&self) -> bool {
+        if self.no_explicit_ssl || self.state.excluded(MaybeProtocol::Ssl) {
+            return false;
+        }
+        if matches!(self.state.current, Some(MaybeProtocol::Ssl)) {
+            return true;
+        }
+        if self
+            .next_check_protocol
+            .iter()
+            .any(|protocol| *protocol == MaybeProtocol::Ssl)
+        {
+            return true;
+        }
+        if self
+            .read_pending_set
+            .iter()
+            .any(|pending| pending.protocol == MaybeProtocol::Ssl)
+        {
+            return true;
+        }
+        self.guess_protocols
+    }
+
+    pub fn client_initial_buffer_limit(&self, data0_buffer_size: usize) -> usize {
+        if self.waiting_for_ssl() {
+            data0_buffer_size.max(super::ssl::TLS_CLIENT_HELLO_INSPECT_BUFFER_SIZE)
+        } else {
+            data0_buffer_size
+        }
+    }
+
     pub fn check_client_initial_data(
         &mut self,
         config: &ProtocolInspectionConfig,

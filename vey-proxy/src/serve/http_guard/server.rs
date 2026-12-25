@@ -501,7 +501,7 @@ async fn inspect_client_protocol(
         match inspector.check_client_initial_data(inspect_config, server_port, clt_r_buf.chunk()) {
             Ok(protocol) => return Ok(protocol),
             Err(ProtocolInspectError::NeedMoreData(_)) => {
-                if clt_r_buf.len() >= inspect_buffer_size {
+                if clt_r_buf.len() >= inspector.client_initial_buffer_limit(inspect_buffer_size) {
                     return Err(anyhow!("unable to detect client protocol"));
                 }
                 match clt_r.read_buf(clt_r_buf).await {
