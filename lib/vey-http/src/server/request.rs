@@ -132,11 +132,18 @@ impl HttpProxyClientRequest {
 
     pub fn adapt_without_body(&self, adapted: HttpAdaptedRequest) -> Self {
         let hop_by_hop_headers = self.hop_by_hop_headers.clone();
+        let mut end_to_end_headers = adapted.headers;
+        if let Some(mut v) = end_to_end_headers.remove(header::CONTENT_LENGTH) {
+            v.set_static_value("0");
+            end_to_end_headers.insert(header::CONTENT_LENGTH, v);
+        } else {
+            end_to_end_headers.insert(header::CONTENT_LENGTH, H1HeaderValue::from_static("0"));
+        }
         HttpProxyClientRequest {
             version: adapted.version,
             method: adapted.method,
             uri: adapted.uri,
-            end_to_end_headers: adapted.headers,
+            end_to_end_headers,
             hop_by_hop_headers,
             auth_info: HttpAuth::None,
             host: None,
@@ -148,7 +155,7 @@ impl HttpProxyClientRequest {
             keep_alive: self.keep_alive,
             content_length: 0,
             transfer_encoding: TransferEncodingValue::default(),
-            has_content_length: false,
+            has_content_length: true,
             expect_100_continue: self.expect_100_continue,
             authorization_negotiate: self.authorization_negotiate,
             accept_transfer_encoding: self.accept_transfer_encoding,
@@ -1097,5 +1104,30 @@ mod tests {
             HttpProxyClientRequest::parse(&mut buf_stream, 4096, &mut version, parse_more_header)
                 .await;
         assert!(matches!(result, Err(HttpRequestParseError::InvalidHost)));
+    }
+
+    #[tokio::test]
+    async fn adapt_without_body_rewrites_content_length_to_zero() {
+        let orig =
+            parse_req(b"POST /upload HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5\r\n\r\n")
+                .await
+                .unwrap();
+        let data = b"POST /upload HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5\r\n\r\n";
+        let mut reader = BufReader::new(tokio_test::io::Builder::new().read(data).build());
+        let adapted = HttpAdaptedRequest::parse(&mut reader, 1024, false)
+            .await
+            .unwrap();
+        let req = orig.adapt_without_body(adapted);
+
+        assert!(req.body_type().is_none());
+        assert_eq!(
+            req.end_to_end_headers
+                .get(header::CONTENT_LENGTH)
+                .map(|v| v.to_str()),
+            Some("0")
+        );
+        let origin = String::from_utf8(req.serialize_for_origin()).unwrap();
+        assert!(origin.contains("Content-Length: 0\r\n"));
+        assert!(!origin.contains("Content-Length: 5\r\n"));
     }
 }

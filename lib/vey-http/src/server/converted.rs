@@ -175,11 +175,13 @@ impl HttpConvertedRequest {
     }
 
     pub fn adapt_without_body(&self, adapted: HttpAdaptedRequest) -> Self {
+        let mut end_to_end_headers = HeaderMap::from(adapted.headers);
+        end_to_end_headers.remove(header::CONTENT_LENGTH);
         HttpConvertedRequest {
             version: Version::HTTP_11,
             method: adapted.method,
             uri: adapted.uri,
-            end_to_end_headers: HeaderMap::from(adapted.headers),
+            end_to_end_headers,
             host: self.host.clone(),
             chunked: false,
             content_length: None,
@@ -492,5 +494,28 @@ mod tests {
             Err(err) => panic!("unexpected error {err:?}"),
             Ok(_) => panic!("expected InvalidHost"),
         }
+    }
+
+    #[tokio::test]
+    async fn adapt_without_body_drops_content_length() {
+        let req = Request::builder()
+            .method("POST")
+            .uri("https://example.com/upload")
+            .version(Version::HTTP_2)
+            .header("content-length", "5")
+            .body(())
+            .unwrap();
+        let orig = HttpConvertedRequest::from_request(&req, true).unwrap();
+        let data = b"POST /upload HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5\r\n\r\n";
+        let mut reader =
+            tokio::io::BufReader::new(tokio_test::io::Builder::new().read(data).build());
+        let adapted = HttpAdaptedRequest::parse(&mut reader, 1024, false)
+            .await
+            .unwrap();
+        let converted = orig.adapt_without_body(adapted);
+
+        assert!(converted.body_type().is_none());
+        let origin = String::from_utf8(converted.serialize_for_origin()).unwrap();
+        assert!(!origin.contains("content-length"));
     }
 }

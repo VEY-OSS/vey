@@ -181,7 +181,13 @@ impl HttpAdaptedResponse {
             "content-length" => {
                 let content_length = u64::from_str(header.value)
                     .map_err(|_| HttpResponseParseError::InvalidContentLength)?;
-                self.content_length = Some(content_length);
+                match self.content_length {
+                    Some(prev) if prev != content_length => {
+                        return Err(HttpResponseParseError::InvalidContentLength);
+                    }
+                    Some(_) => return Ok(()),
+                    None => self.content_length = Some(content_length),
+                }
             }
             "transfer-encoding" => {
                 // this will always be chunked encoding
@@ -323,6 +329,28 @@ mod tests {
             .unwrap_err();
 
         std::assert_matches!(err, HttpResponseParseError::InvalidContentLength);
+    }
+
+    #[tokio::test]
+    async fn mismatched_duplicate_content_length_is_rejected() {
+        let data = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 10\r\n\r\n";
+        let mut reader = BufReader::new(MockIoBuilder::new().read(data).build());
+        let err = HttpAdaptedResponse::parse(&mut reader, 1024)
+            .await
+            .unwrap_err();
+
+        std::assert_matches!(err, HttpResponseParseError::InvalidContentLength);
+    }
+
+    #[tokio::test]
+    async fn identical_duplicate_content_length_keeps_one_header() {
+        let data = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 5\r\n\r\n";
+        let mut reader = BufReader::new(MockIoBuilder::new().read(data).build());
+        let rsp = HttpAdaptedResponse::parse(&mut reader, 1024).await.unwrap();
+
+        assert_eq!(rsp.content_length, Some(5));
+        assert_eq!(rsp.headers.get_all("content-length").iter().count(), 1);
+        assert_eq!(rsp.headers.get("content-length").unwrap().to_str(), "5");
     }
 
     #[tokio::test]

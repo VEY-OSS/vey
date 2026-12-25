@@ -126,12 +126,19 @@ impl HttpTransparentRequest {
 
     pub fn adapt_without_body(&self, adapted: HttpAdaptedRequest) -> Self {
         let hop_by_hop_headers = self.hop_by_hop_headers.clone();
+        let mut end_to_end_headers = adapted.headers;
+        if let Some(mut v) = end_to_end_headers.remove(header::CONTENT_LENGTH) {
+            v.set_static_value("0");
+            end_to_end_headers.insert(header::CONTENT_LENGTH, v);
+        } else {
+            end_to_end_headers.insert(header::CONTENT_LENGTH, H1HeaderValue::from_static("0"));
+        }
         HttpTransparentRequest {
             version: adapted.version,
             method: adapted.method,
             uri: adapted.uri,
             steal_forwarded_for: false,
-            end_to_end_headers: adapted.headers,
+            end_to_end_headers,
             hop_by_hop_headers,
             host: None,
             host_received: false,
@@ -142,7 +149,7 @@ impl HttpTransparentRequest {
             upgrade: self.upgrade,
             content_length: 0,
             transfer_encoding: TransferEncodingValue::default(),
-            has_content_length: false,
+            has_content_length: true,
             expect_100_continue: self.expect_100_continue,
             accept_transfer_encoding: self.accept_transfer_encoding,
             original_te_name: self.original_te_name,
@@ -904,5 +911,31 @@ mod tests {
 
         let adapter = String::from_utf8(request.serialize_for_adapter()).unwrap();
         assert!(adapter.starts_with("CONNECT example.com:8443 HTTP/1.1\r\n"));
+    }
+
+    #[tokio::test]
+    async fn adapt_without_body_rewrites_content_length_to_zero() {
+        let content = b"POST /upload HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5\r\n\r\n";
+        let stream = tokio_test::io::Builder::new().read(content).build();
+        let mut buf_stream = BufReader::new(stream);
+        let (orig, _) = HttpTransparentRequest::parse(&mut buf_stream, 4096, false)
+            .await
+            .unwrap();
+        let mut reader = BufReader::new(tokio_test::io::Builder::new().read(content).build());
+        let adapted = HttpAdaptedRequest::parse(&mut reader, 1024, false)
+            .await
+            .unwrap();
+        let req = orig.adapt_without_body(adapted);
+
+        assert!(req.body_type().is_none());
+        assert_eq!(
+            req.end_to_end_headers
+                .get(header::CONTENT_LENGTH)
+                .map(|v| v.to_str()),
+            Some("0")
+        );
+        let origin = String::from_utf8(req.serialize_for_origin()).unwrap();
+        assert!(origin.contains("Content-Length: 0\r\n"));
+        assert!(!origin.contains("Content-Length: 5\r\n"));
     }
 }
