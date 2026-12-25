@@ -11,6 +11,7 @@ v0.6.0:
  - BUG FIX: a QAT instance drains in-flight operations before it stops, and a failed start is not remembered for the rest of the process
  - BUG FIX: a quit during graceful shutdown closes the unique control listener
  - BUG FIX: a relative pid file is created in the working directory from before daemonizing, and the lock is held until the process exits
+ - BUG FIX: a register HTTP chunk size line ends at LF
  - BUG FIX: a rotating histogram still publishes while samples keep arriving, and `0.0` and `-0.0` count as one quantile
  - BUG FIX: a statsd export continues after `sendmmsg` writes only part of the batch, and logs the first error in each 64 second slice
  - BUG FIX: a TCP listen `scale` whose denominator is 0 is rejected instead of panicking
@@ -41,6 +42,9 @@ v0.6.0:
      - `plain_tcp_port`: a plain TCP port that forwards accepted connections to the `server` it points to
      - `plain_tls_port`: a TLS port backed by rustls, which terminates TLS and forwards the stream to the `server` it points to
  - Breaking: the default control socket directory is `/run/vey-keyless` for root on Linux and `/var/run/vey-keyless` for root on other Unix systems; another Linux user uses an absolute `XDG_RUNTIME_DIR` or `/run/user/<uid>/vey-keyless`
+ - Compatibility: a register HTTP chunk size line with a CR that is not followed by LF is rejected
+ - Compatibility: a register HTTP response `Content-Length` that is not 1*DIGIT is rejected
+ - Compatibility: a register HTTP status line reason that contains CR is rejected
  - Compatibility: bump MSRV to 1.94.0
  - Compatibility: DragonFly worker `sched_affinity` applies to the calling thread
 

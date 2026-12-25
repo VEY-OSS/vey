@@ -10,9 +10,8 @@ v0.9.9:
  - BUG FIX: a statsd export continues after `sendmmsg` writes only part of the batch, and logs the first error in each 64 second slice
  - BUG FIX: a thrift compact varint that overflows a u32 is rejected instead of being truncated
  - BUG FIX: an h1 response stays closed after `Connection: close` when a later `keep-alive` token is seen
- - BUG FIX: an HTTP chunk size line ends at LF, and a CR that is not followed by LF is rejected
+ - BUG FIX: an HTTP chunk size line ends at LF
  - BUG FIX: an HTTP chunk size line longer than the limit is rejected even when the newline arrives in the same read
- - BUG FIX: an HTTP response ``Connection`` header keeps ``Content-Length`` and ``Transfer-Encoding`` as end-to-end fields
  - BUG FIX: an HTTP chunked write stops when the writer returns no bytes
  - BUG FIX: an issued certificate cannot start before its issuer, and its `pathlen` cannot exceed what the issuer allows
  - BUG FIX: an OpenSSL async client engine stays registered after the handshake and no longer busy-waits
@@ -22,6 +21,10 @@ v0.9.9:
  - BUG FIX: OpenSSL async engine file descriptors are registered with the I/O-safe AsyncFd API
  - Feature: h1/h2/h3 targets support the HTTP `QUERY` method (RFC 10008), including `--payload`
  - Compatibility: `-r` / `--rate-limit` paces burst to about 1ms of traffic so load generation does not dump a full period of requests
+ - Compatibility: an HTTP chunk size line with a CR that is not followed by LF is rejected
+ - Compatibility: an HTTP response `Connection` header keeps `Content-Length` and `Transfer-Encoding` as end-to-end fields
+ - Compatibility: an HTTP response `Content-Length` that is not 1*DIGIT is rejected
+ - Compatibility: an HTTP status line reason that contains CR is rejected
  - Compatibility: bump MSRV to 1.94.0
 
 v0.9.8:

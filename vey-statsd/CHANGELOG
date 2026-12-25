@@ -10,15 +10,18 @@ v0.3.1:
  - BUG FIX: a UDP listen `scale` whose denominator is 0 is rejected instead of panicking
  - BUG FIX: after graceful shutdown is cancelled, a later SIGTERM still requests shutdown
  - BUG FIX: an empty daemon group uses `_.sock` as the control socket
- - BUG FIX: an HTTP chunk size line ends at LF, and a CR that is not followed by LF is rejected
+ - BUG FIX: an HTTP chunk size line ends at LF
  - BUG FIX: an HTTP chunk size line longer than the limit is rejected even when the newline arrives in the same read
  - BUG FIX: an HTTP chunked write stops when the writer returns no bytes
  - BUG FIX: an HTTP exporter stays closed after `Connection: close` when a later `keep-alive` token is seen
- - BUG FIX: an HTTP exporter response ``Connection`` header keeps ``Content-Length`` and ``Transfer-Encoding`` as end-to-end fields
  - BUG FIX: failure to spawn the async log thread is reported
  - BUG FIX: on Windows, another control client can connect while one connection is still open
  - BUG FIX: the Windows hostname sent to syslog no longer includes a trailing NUL
  - Breaking: the default control socket directory is `/run/vey-statsd` for root on Linux and `/var/run/vey-statsd` for root on other Unix systems; another Linux user uses an absolute `XDG_RUNTIME_DIR` or `/run/user/<uid>/vey-statsd`
+ - Compatibility: an HTTP chunk size line with a CR that is not followed by LF is rejected
+ - Compatibility: an HTTP exporter response `Connection` header keeps `Content-Length` and `Transfer-Encoding` as end-to-end fields
+ - Compatibility: an HTTP exporter response `Content-Length` that is not 1*DIGIT is rejected
+ - Compatibility: an HTTP status line reason that contains CR is rejected
  - Compatibility: DragonFly worker `sched_affinity` applies to the calling thread
  - Compatibility: published container images set OCI labels so GHCR can describe them
 
