@@ -606,6 +606,7 @@ mod tests {
     use openssl::pkey::PKey;
     use openssl::rsa::Rsa;
     use openssl::ssl::{Ssl, SslStream};
+    use openssl::x509::extension::SubjectAlternativeName;
     use openssl::x509::{X509, X509NameBuilder};
 
     use super::*;
@@ -625,6 +626,10 @@ mod tests {
             .unwrap();
         cert.set_not_after(Asn1Time::days_from_now(1).unwrap().as_ref())
             .unwrap();
+        let mut san = SubjectAlternativeName::new();
+        san.dns("localhost");
+        let san = san.build(&cert.x509v3_context(None, None)).unwrap();
+        cert.append_extension(san).unwrap();
         cert.sign(&pkey, MessageDigest::sha256()).unwrap();
         let cert = cert.build();
         let mut pair = OpensslCertificatePair::default();
