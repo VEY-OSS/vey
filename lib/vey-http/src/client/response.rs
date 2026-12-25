@@ -365,8 +365,8 @@ impl HttpForwardRemoteResponse {
                     return Ok(());
                 }
 
-                let content_length = u64::from_str(header.value)
-                    .map_err(|_| HttpResponseParseError::InvalidContentLength)?;
+                let content_length = crate::header::parse_content_length(header.value)
+                    .ok_or(HttpResponseParseError::InvalidContentLength)?;
 
                 if self.has_content_length && self.content_length != content_length {
                     return Err(HttpResponseParseError::InvalidContentLength);
@@ -458,6 +458,19 @@ mod tests {
         assert_eq!(rsp.code, 200);
         assert!(rsp.keep_alive());
         assert_eq!(rsp.body_type(&method), Some(HttpBodyType::ContentLength(4)));
+    }
+
+    #[tokio::test]
+    async fn content_length_rejects_leading_plus() {
+        let content = b"HTTP/1.1 200 OK\r\nContent-Length: +5\r\n\r\n";
+        let stream = tokio_test::io::Builder::new().read(content).build();
+        let mut buf_stream = BufReader::new(stream);
+        let method = Method::GET;
+        match HttpForwardRemoteResponse::parse(&mut buf_stream, &method, true, 4096).await {
+            Err(HttpResponseParseError::InvalidContentLength) => {}
+            Err(err) => panic!("unexpected error {err:?}"),
+            Ok(_) => panic!("expected InvalidContentLength"),
+        }
     }
 
     #[tokio::test]

@@ -168,8 +168,8 @@ impl HttpAdaptedRequest {
                 return Ok(());
             }
             "content-length" => {
-                let content_length = u64::from_str(header.value)
-                    .map_err(|_| HttpRequestParseError::InvalidContentLength)?;
+                let content_length = crate::header::parse_content_length(header.value)
+                    .ok_or(HttpRequestParseError::InvalidContentLength)?;
                 match self.content_length {
                     Some(prev) if prev != content_length => {
                         return Err(HttpRequestParseError::InvalidContentLength);
@@ -401,6 +401,14 @@ mod tests {
     async fn invalid_content_length() {
         // Invalid content-length value
         let data = b"POST /upload HTTP/1.1\r\nContent-Length: invalid\r\n\r\n";
+        let mut reader = BufReader::new(MockIoBuilder::new().read(data).build());
+        let err = HttpAdaptedRequest::parse(&mut reader, 1024, false)
+            .await
+            .unwrap_err();
+
+        std::assert_matches!(err, HttpRequestParseError::InvalidContentLength);
+
+        let data = b"POST /upload HTTP/1.1\r\nContent-Length: +5\r\n\r\n";
         let mut reader = BufReader::new(MockIoBuilder::new().read(data).build());
         let err = HttpAdaptedRequest::parse(&mut reader, 1024, false)
             .await

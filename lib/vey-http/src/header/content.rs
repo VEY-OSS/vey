@@ -1,12 +1,23 @@
 /*
  * SPDX-License-Identifier: Apache-2.0
  * SPDX-FileCopyrightText: 2023-2025 ByteDance and/or its affiliates.
+ * SPDX-FileCopyrightText: 2026 VEY-OSS Developers.
  */
 
 use mime::Mime;
 
 pub fn content_length(len: u64) -> String {
     format!("Content-Length: {len}\r\n")
+}
+
+/// Parse an HTTP `Content-Length` value.
+///
+/// RFC 9110: `Content-Length = 1*DIGIT`.
+pub fn parse_content_length(value: &str) -> Option<u64> {
+    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    value.parse().ok()
 }
 
 pub fn content_type(mime: &Mime) -> String {
@@ -37,6 +48,24 @@ mod tests {
             content_length(u64::MAX),
             format!("Content-Length: {}\r\n", u64::MAX)
         );
+    }
+
+    #[test]
+    fn parse_content_length_accepts_digits() {
+        assert_eq!(parse_content_length("0"), Some(0));
+        assert_eq!(parse_content_length("5"), Some(5));
+        assert_eq!(parse_content_length("05"), Some(5));
+        assert_eq!(parse_content_length(&u64::MAX.to_string()), Some(u64::MAX));
+    }
+
+    #[test]
+    fn parse_content_length_rejects_non_digits() {
+        assert_eq!(parse_content_length(""), None);
+        assert_eq!(parse_content_length("+5"), None);
+        assert_eq!(parse_content_length("-5"), None);
+        assert_eq!(parse_content_length("5 "), None);
+        assert_eq!(parse_content_length("invalid"), None);
+        assert_eq!(parse_content_length("18446744073709551616"), None);
     }
 
     #[test]

@@ -68,8 +68,8 @@ impl HttpConvertedRequest {
                     let text = value
                         .to_str()
                         .map_err(|_| HttpRequestParseError::InvalidContentLength)?;
-                    let parsed = u64::from_str(text)
-                        .map_err(|_| HttpRequestParseError::InvalidContentLength)?;
+                    let parsed = crate::header::parse_content_length(text)
+                        .ok_or(HttpRequestParseError::InvalidContentLength)?;
                     if let Some(existing) = content_length {
                         if existing != parsed {
                             return Err(HttpRequestParseError::InvalidContentLength);
@@ -380,6 +380,17 @@ mod tests {
             .method("POST")
             .uri("https://example.com/upload")
             .header("content-length", "nope")
+            .body(())
+            .unwrap();
+        assert!(matches!(
+            HttpConvertedRequest::from_request(&req, true),
+            Err(HttpRequestParseError::InvalidContentLength)
+        ));
+
+        let req = Request::builder()
+            .method("POST")
+            .uri("https://example.com/upload")
+            .header("content-length", "+5")
             .body(())
             .unwrap();
         assert!(matches!(

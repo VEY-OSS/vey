@@ -432,8 +432,8 @@ impl HttpTransparentRequest {
                     return Ok(());
                 }
 
-                let content_length = u64::from_str(header.value)
-                    .map_err(|_| HttpRequestParseError::InvalidContentLength)?;
+                let content_length = crate::header::parse_content_length(header.value)
+                    .ok_or(HttpRequestParseError::InvalidContentLength)?;
 
                 if self.has_content_length && self.content_length != content_length {
                     return Err(HttpRequestParseError::InvalidContentLength);

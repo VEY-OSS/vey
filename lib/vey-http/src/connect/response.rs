@@ -160,8 +160,8 @@ impl HttpConnectResponse {
                     return Ok(());
                 }
 
-                let content_length = u64::from_str(header.value)
-                    .map_err(|_| HttpConnectResponseError::InvalidContentLength)?;
+                let content_length = crate::header::parse_content_length(header.value)
+                    .ok_or(HttpConnectResponseError::InvalidContentLength)?;
 
                 if self.is_success && content_length != 0 {
                     return Err(HttpConnectResponseError::InvalidContentLength);

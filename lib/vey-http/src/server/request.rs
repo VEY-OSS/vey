@@ -544,8 +544,8 @@ impl HttpProxyClientRequest {
                     return Ok(());
                 }
 
-                let content_length = u64::from_str(header.value)
-                    .map_err(|_| HttpRequestParseError::InvalidContentLength)?;
+                let content_length = crate::header::parse_content_length(header.value)
+                    .ok_or(HttpRequestParseError::InvalidContentLength)?;
 
                 if self.has_content_length && self.content_length != content_length {
                     return Err(HttpRequestParseError::InvalidContentLength);
@@ -809,6 +809,17 @@ mod tests {
                 Err(err) => panic!("{te}: unexpected error {err:?}"),
                 Ok(_) => panic!("{te}: expected UnsupportedTransferEncoding"),
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn content_length_rejects_leading_plus() {
+        match parse_req(b"POST /x HTTP/1.1\r\nHost: example.com\r\nContent-Length: +5\r\n\r\n")
+            .await
+        {
+            Err(HttpRequestParseError::InvalidContentLength) => {}
+            Err(err) => panic!("unexpected error {err:?}"),
+            Ok(_) => panic!("expected InvalidContentLength"),
         }
     }
 
