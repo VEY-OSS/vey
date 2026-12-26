@@ -260,7 +260,7 @@ impl AsyncUdpSocket for Socks5UdpSocket {
         bufs: &mut [IoSliceMut<'_>],
         meta: &mut [RecvMeta],
     ) -> Poll<io::Result<usize>> {
-        use smallvec::{SmallVec, smallvec};
+        use smallvec::SmallVec;
 
         // SAFETY: poll_recv is only driven by Quinn's single EndpointDriver
         // (see type-level docs); no concurrent &mut to ctl_close_receiver.
@@ -278,8 +278,8 @@ impl AsyncUdpSocket for Socks5UdpSocket {
             }
         }
 
-        let mut recv_socks_headers: SmallVec<[_; 32]> =
-            smallvec![SocksHeaderBuffer::new(self.quic_peer_addr); bufs.len()];
+        let mut recv_socks_headers: SmallVec<SocksHeaderBuffer, 32> = SmallVec::new();
+        recv_socks_headers.resize(bufs.len(), SocksHeaderBuffer::new(self.quic_peer_addr));
         let mut hdr_v = Vec::with_capacity(meta.len());
         for (b, s) in bufs.iter_mut().zip(recv_socks_headers.iter_mut()) {
             hdr_v.push(RecvMsgHdr::new([

@@ -567,7 +567,7 @@ impl<T: SelectiveItem> SelectiveVec<T> {
             1 => vec![&self.inner[0]],
             _ => {
                 // use stack storage if less than or equal to 32 nodes
-                let mut nodes = SmallVec::<[(&T, f64); 32]>::with_capacity(self.inner.len());
+                let mut nodes = SmallVec::<(&T, f64), 32>::with_capacity(self.inner.len());
                 if self.weighted {
                     for item in &self.inner {
                         let value = Self::rendezvous_weighted_hash(item, key);

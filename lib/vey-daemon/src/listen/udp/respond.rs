@@ -161,7 +161,7 @@ impl PacketRecvSender {
         let mut logged = false;
         while offset < queued.len() {
             match poll_fn(|cx| {
-                let mut headers: SmallVec<[SendMsgHdr<1>; REPLY_BATCH]> = SmallVec::new();
+                let mut headers: SmallVec<SendMsgHdr<1>, REPLY_BATCH> = SmallVec::new();
                 for reply in &queued[offset..] {
                     headers.push(Self::reply_hdr(reply));
                 }
@@ -511,7 +511,7 @@ where
     async fn recv_packets(
         &mut self,
         socket: &UdpSocket,
-    ) -> io::Result<SmallVec<[InboundDatagram; RECV_BATCH]>> {
+    ) -> io::Result<SmallVec<InboundDatagram, RECV_BATCH>> {
         poll_fn(|cx| self.poll_recv_packets(cx, socket)).await
     }
 
@@ -528,7 +528,7 @@ where
         &mut self,
         cx: &mut Context<'_>,
         socket: &UdpSocket,
-    ) -> Poll<io::Result<SmallVec<[InboundDatagram; RECV_BATCH]>>> {
+    ) -> Poll<io::Result<SmallVec<InboundDatagram, RECV_BATCH>>> {
         let mut nr = 0usize;
         let mut packets = SmallVec::new();
         while nr < RECV_BATCH {
@@ -580,9 +580,9 @@ where
         &mut self,
         cx: &mut Context<'_>,
         socket: &UdpSocket,
-    ) -> Poll<io::Result<SmallVec<[InboundDatagram; RECV_BATCH]>>> {
+    ) -> Poll<io::Result<SmallVec<InboundDatagram, RECV_BATCH>>> {
         let listen_stats = &self.listen_stats;
-        let mut hdr_v = SmallVec::<[RecvMsgHdr<1>; RECV_BATCH]>::new();
+        let mut hdr_v = SmallVec::<RecvMsgHdr<1>, RECV_BATCH>::new();
         for buf in &mut self.packets_buf {
             hdr_v.push(RecvMsgHdr::new([IoSliceMut::new(buf)]));
         }
@@ -608,7 +608,7 @@ where
 
     async fn handle_inbound(
         &mut self,
-        packets: SmallVec<[InboundDatagram; RECV_BATCH]>,
+        packets: SmallVec<InboundDatagram, RECV_BATCH>,
         reply_tx: &mpsc::Sender<PendingReply>,
     ) {
         for pkt in packets {

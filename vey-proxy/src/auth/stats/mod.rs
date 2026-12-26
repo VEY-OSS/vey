@@ -25,6 +25,6 @@ pub(crate) use site::UserSiteStats;
 mod duration;
 pub(crate) use duration::{UserSiteDurationRecorder, UserSiteDurationStats};
 
-pub(crate) type UserRequestStatsList = SmallVec<[Arc<UserRequestStats>; 4]>;
-pub(crate) type UserTrafficStatsList = SmallVec<[Arc<UserTrafficStats>; 4]>;
-pub(crate) type UserUpstreamTrafficStatsList = SmallVec<[Arc<UserUpstreamTrafficStats>; 4]>;
+pub(crate) type UserRequestStatsList = SmallVec<Arc<UserRequestStats>, 4>;
+pub(crate) type UserTrafficStatsList = SmallVec<Arc<UserTrafficStats>, 4>;
+pub(crate) type UserUpstreamTrafficStatsList = SmallVec<Arc<UserUpstreamTrafficStats>, 4>;

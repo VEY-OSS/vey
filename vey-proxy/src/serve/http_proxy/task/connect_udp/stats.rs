@@ -73,7 +73,7 @@ impl ConnectUdpTaskCltStatsWrapper for UserTrafficStats {
 #[derive(Clone)]
 pub(crate) struct HttpConnectUdpTaskCltWrapperStats {
     task: Arc<UdpConnectTaskStats>,
-    others: SmallVec<[ArcConnectUdpTaskCltStatsWrapper; 4]>,
+    others: SmallVec<ArcConnectUdpTaskCltStatsWrapper, 4>,
 }
 
 impl HttpConnectUdpTaskCltWrapperStats {

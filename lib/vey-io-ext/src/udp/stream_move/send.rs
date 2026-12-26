@@ -229,7 +229,7 @@ impl<T: UdpMoveSend> UdpMoveSend for LimitedUdpMoveSend<T> {
     ) -> Poll<Result<usize, Self::SendError>> {
         use smallvec::SmallVec;
 
-        let mut total_size_v = SmallVec::<[usize; 32]>::with_capacity(packets.len());
+        let mut total_size_v = SmallVec::<usize, 32>::with_capacity(packets.len());
         let mut total_size = 0;
         for packet in packets.iter() {
             total_size += packet.len();

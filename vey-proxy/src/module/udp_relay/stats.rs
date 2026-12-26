@@ -50,7 +50,7 @@ impl UdpRelayTaskRemoteStats for UserUpstreamTrafficStats {
 
 #[derive(Clone)]
 pub(crate) struct UdpRelayRemoteWrapperStats {
-    all: SmallVec<[ArcUdpRelayTaskRemoteStats; 4]>,
+    all: SmallVec<ArcUdpRelayTaskRemoteStats, 4>,
 }
 
 impl UdpRelayRemoteWrapperStats {

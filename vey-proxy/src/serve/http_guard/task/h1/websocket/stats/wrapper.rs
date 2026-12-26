@@ -36,7 +36,7 @@ impl WebSocketTaskCltStatsWrapper for UserTrafficStats {
 pub(crate) struct WebSocketTaskCltWrapperStats {
     server: Arc<HttpGuardServerStats>,
     task: Arc<WebSocketTaskStats>,
-    others: SmallVec<[ArcWebSocketTaskCltStatsWrapper; 4]>,
+    others: SmallVec<ArcWebSocketTaskCltStatsWrapper, 4>,
 }
 
 impl WebSocketTaskCltWrapperStats {

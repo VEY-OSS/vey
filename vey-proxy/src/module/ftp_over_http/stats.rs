@@ -50,7 +50,7 @@ impl FtpTaskRemoteTransferStats for UserUpstreamTrafficStats {
 
 #[derive(Clone)]
 pub(crate) struct FtpControlRemoteWrapperStats {
-    all: SmallVec<[ArcFtpTaskRemoteControlStats; 4]>,
+    all: SmallVec<ArcFtpTaskRemoteControlStats, 4>,
 }
 
 impl FtpControlRemoteWrapperStats {
@@ -90,7 +90,7 @@ impl LimitedWriterStats for FtpControlRemoteWrapperStats {
 
 #[derive(Clone)]
 pub(crate) struct FtpTransferRemoteWrapperStats {
-    all: SmallVec<[ArcFtpTaskRemoteTransferStats; 4]>,
+    all: SmallVec<ArcFtpTaskRemoteTransferStats, 4>,
 }
 
 impl FtpTransferRemoteWrapperStats {

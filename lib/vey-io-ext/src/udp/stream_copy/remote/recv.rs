@@ -263,7 +263,7 @@ where
 
         if self.limit.is_set() {
             let dur_millis = self.started.elapsed().as_millis() as u64;
-            let mut total_size_v = SmallVec::<[usize; 32]>::with_capacity(packets.len());
+            let mut total_size_v = SmallVec::<usize, 32>::with_capacity(packets.len());
             let mut total_size = 0usize;
             for packet in packets.iter() {
                 total_size += packet.buf_len();

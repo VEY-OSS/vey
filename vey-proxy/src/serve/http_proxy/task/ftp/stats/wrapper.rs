@@ -34,7 +34,7 @@ impl FtpOverHttpTaskCltStatsWrapper for UserTrafficStats {
 pub(crate) struct FtpOverHttpTaskCltWrapperStats {
     server: Arc<HttpProxyServerStats>,
     task: Arc<FtpOverHttpTaskStats>,
-    others: SmallVec<[ArcFtpOverHttpTaskCltStatsWrapper; 4]>,
+    others: SmallVec<ArcFtpOverHttpTaskCltStatsWrapper, 4>,
 }
 
 impl FtpOverHttpTaskCltWrapperStats {

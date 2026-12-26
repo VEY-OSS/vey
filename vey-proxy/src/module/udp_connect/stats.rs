@@ -13,7 +13,7 @@ use crate::auth::UserUpstreamTrafficStatsList;
 
 #[derive(Clone)]
 pub(crate) struct UdpConnectRemoteWrapperStats {
-    all: SmallVec<[ArcUdpConnectTaskRemoteStats; 4]>,
+    all: SmallVec<ArcUdpConnectTaskRemoteStats, 4>,
 }
 
 impl UdpConnectRemoteWrapperStats {

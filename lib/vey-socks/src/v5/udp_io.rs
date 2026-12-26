@@ -148,7 +148,7 @@ impl UdpOutput {
 
 #[derive(Clone, Default)]
 pub struct SocksUdpHeader {
-    buf: SmallVec<[u8; UDP_HEADER_INLINE_LEN]>,
+    buf: SmallVec<u8, UDP_HEADER_INLINE_LEN>,
 }
 
 impl SocksUdpHeader {

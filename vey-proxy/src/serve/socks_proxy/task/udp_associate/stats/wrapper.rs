@@ -52,7 +52,7 @@ impl UdpAssociateTaskCltStatsWrapper for UserTrafficStats {
 pub(crate) struct UdpAssociateTaskCltWrapperStats {
     server: Arc<SocksProxyServerStats>,
     task: Arc<UdpAssociateTaskStats>,
-    others: SmallVec<[ArcUdpAssociateTaskCltStatsWrapper; 4]>,
+    others: SmallVec<ArcUdpAssociateTaskCltStatsWrapper, 4>,
 }
 
 impl UdpAssociateTaskCltWrapperStats {

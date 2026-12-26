@@ -244,7 +244,7 @@ impl<T: UdpMoveRecv> UdpMoveRecv for LimitedUdpMoveRecv<T> {
 
         if self.limit.is_set() {
             let dur_millis = self.started.elapsed().as_millis() as u64;
-            let mut total_size_v = SmallVec::<[usize; 32]>::with_capacity(max_count);
+            let mut total_size_v = SmallVec::<usize, 32>::with_capacity(max_count);
             let mut total_size = 0usize;
             for _ in 0..max_count {
                 total_size += self.packet_max_size() as usize;

@@ -40,7 +40,7 @@ impl HttpForwardTaskRemoteStats for UserUpstreamTrafficStats {
 
 #[derive(Clone, Default)]
 pub(crate) struct HttpForwardTaskRemoteWrapperStats {
-    all: SmallVec<[ArcHttpForwardTaskRemoteStats; 4]>,
+    all: SmallVec<ArcHttpForwardTaskRemoteStats, 4>,
 }
 
 impl HttpForwardTaskRemoteWrapperStats {
@@ -75,7 +75,7 @@ impl LimitedWriterStats for HttpForwardTaskRemoteWrapperStats {
 
 #[derive(Clone)]
 pub(crate) struct HttpForwardRemoteWrapperStats {
-    all: SmallVec<[ArcHttpForwardTaskRemoteStats; 4]>,
+    all: SmallVec<ArcHttpForwardTaskRemoteStats, 4>,
 }
 
 impl HttpForwardRemoteWrapperStats {

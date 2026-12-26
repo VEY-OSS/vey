@@ -35,7 +35,7 @@ impl TcpConnectTaskCltStatsWrapper for UserTrafficStats {
 pub(crate) struct TcpConnectTaskCltWrapperStats {
     server: Arc<HttpProxyServerStats>,
     task: Arc<TcpStreamTaskStats>,
-    others: SmallVec<[ArcTcpConnectTaskCltStatsWrapper; 4]>,
+    others: SmallVec<ArcTcpConnectTaskCltStatsWrapper, 4>,
 }
 
 impl TcpConnectTaskCltWrapperStats {

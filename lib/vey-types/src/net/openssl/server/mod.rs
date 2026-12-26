@@ -393,7 +393,7 @@ impl OpensslServerConfigBuilder {
 /// the first server protocol that the client also offered. The returned slice
 /// is a subslice of `client`.
 fn select_alpn<'a>(server: &[AlpnProtocol], client: &'a [u8]) -> Result<&'a [u8], AlpnError> {
-    let mut offered: SmallVec<[_; 4]> = SmallVec::new();
+    let mut offered: SmallVec<_, 4> = SmallVec::new();
     let mut off = 0;
     while off < client.len() {
         let len = client[off] as usize;

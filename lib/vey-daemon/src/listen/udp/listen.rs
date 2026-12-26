@@ -370,9 +370,9 @@ impl PacketRecvSender {
         target_os = "solaris",
     ))]
     async fn handle_events(&self, events: &mut Vec<Event>) {
-        let mut data_events: SmallVec<[(ClientConnectionKey, Bytes); EVENT_RECV_BATCH_SIZE]> =
+        let mut data_events: SmallVec<(ClientConnectionKey, Bytes), EVENT_RECV_BATCH_SIZE> =
             SmallVec::new();
-        let mut other_events: SmallVec<[Event; EVENT_RECV_BATCH_SIZE]> = SmallVec::new();
+        let mut other_events: SmallVec<Event, EVENT_RECV_BATCH_SIZE> = SmallVec::new();
 
         for event in events.drain(..) {
             if let Event::Packet(key, data) = event {
@@ -386,7 +386,7 @@ impl PacketRecvSender {
 
         while !data_events.is_empty() {
             let consumed = match poll_fn(|cx| {
-                let mut headers: SmallVec<[SendMsgHdr<1>; EVENT_RECV_BATCH_SIZE]> = SmallVec::new();
+                let mut headers: SmallVec<SendMsgHdr<1>, EVENT_RECV_BATCH_SIZE> = SmallVec::new();
                 for (key, data) in &data_events {
                     headers.push(self.reply_hdr(data, *key))
                 }
@@ -929,7 +929,7 @@ where
     async fn recv_packets(
         &mut self,
         socket: &UdpSocket,
-    ) -> io::Result<SmallVec<[(ClientConnectionInfo, Bytes); EVENT_RECV_BATCH_SIZE]>> {
+    ) -> io::Result<SmallVec<(ClientConnectionInfo, Bytes), EVENT_RECV_BATCH_SIZE>> {
         poll_fn(|cx| self.poll_recv_packets(cx, socket)).await
     }
 
@@ -947,9 +947,9 @@ where
         &mut self,
         cx: &mut Context,
         socket: &UdpSocket,
-    ) -> Poll<io::Result<SmallVec<[(ClientConnectionInfo, Bytes); EVENT_RECV_BATCH_SIZE]>>> {
+    ) -> Poll<io::Result<SmallVec<(ClientConnectionInfo, Bytes), EVENT_RECV_BATCH_SIZE>>> {
         let mut nr = 0usize;
-        let mut packets = SmallVec::<[(ClientConnectionInfo, Bytes); EVENT_RECV_BATCH_SIZE]>::new();
+        let mut packets = SmallVec::<(ClientConnectionInfo, Bytes), EVENT_RECV_BATCH_SIZE>::new();
 
         while nr < self.conn_track.batch_recv_size() {
             let mut hdr = RecvMsgHdr::new([IoSliceMut::new(&mut self.packet_buf)]);
@@ -1010,11 +1010,11 @@ where
         &mut self,
         cx: &mut Context,
         socket: &UdpSocket,
-    ) -> Poll<io::Result<SmallVec<[(ClientConnectionInfo, Bytes); EVENT_RECV_BATCH_SIZE]>>> {
+    ) -> Poll<io::Result<SmallVec<(ClientConnectionInfo, Bytes), EVENT_RECV_BATCH_SIZE>>> {
         let listen_stats = &self.listen_stats;
-        let mut packets = SmallVec::<[(ClientConnectionInfo, Bytes); EVENT_RECV_BATCH_SIZE]>::new();
+        let mut packets = SmallVec::<(ClientConnectionInfo, Bytes), EVENT_RECV_BATCH_SIZE>::new();
 
-        let mut hdr_v = SmallVec::<[RecvMsgHdr<1>; EVENT_RECV_BATCH_SIZE]>::new();
+        let mut hdr_v = SmallVec::<RecvMsgHdr<1>, EVENT_RECV_BATCH_SIZE>::new();
         for p in &mut self.packets_buf {
             hdr_v.push(RecvMsgHdr::new([IoSliceMut::new(p)]))
         }

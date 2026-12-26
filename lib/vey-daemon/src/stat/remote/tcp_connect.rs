@@ -20,7 +20,7 @@ pub type ArcTcpConnectionTaskRemoteStats = Arc<dyn TcpConnectionTaskRemoteStats 
 
 #[derive(Clone, Default)]
 pub struct TcpConnectionTaskRemoteStatsWrapper {
-    all: SmallVec<[ArcTcpConnectionTaskRemoteStats; 4]>,
+    all: SmallVec<ArcTcpConnectionTaskRemoteStats, 4>,
 }
 
 impl TcpConnectionTaskRemoteStatsWrapper {

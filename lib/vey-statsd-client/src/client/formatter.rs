@@ -28,7 +28,7 @@ pub struct MetricFormatter<'a> {
     client: &'a mut StatsdClient,
     metric_type: MetricType,
     name: &'a str,
-    value: SmallVec<[u8; 16]>,
+    value: SmallVec<u8, 16>,
     common_tags: Option<&'a StatsdTagGroup>,
     local_tags: StatsdTagGroup,
 
@@ -39,11 +39,7 @@ impl StatsdClient {
     pub fn count<'a, T: Integer>(&'a mut self, name: &'a str, value: T) -> MetricFormatter<'a> {
         let mut buffer = itoa::Buffer::new();
         let value = buffer.format(value);
-        self.metric_with_type(
-            MetricType::Count,
-            name,
-            SmallVec::from_slice(value.as_bytes()),
-        )
+        self.metric_with_type(MetricType::Count, name, SmallVec::from(value.as_bytes()))
     }
 
     pub fn count_with_tags<'a, T: Integer>(
@@ -58,11 +54,7 @@ impl StatsdClient {
     pub fn gauge<'a, T: Integer>(&'a mut self, name: &'a str, value: T) -> MetricFormatter<'a> {
         let mut buffer = itoa::Buffer::new();
         let value = buffer.format(value);
-        self.metric_with_type(
-            MetricType::Gauge,
-            name,
-            SmallVec::from_slice(value.as_bytes()),
-        )
+        self.metric_with_type(MetricType::Gauge, name, SmallVec::from(value.as_bytes()))
     }
 
     pub fn gauge_with_tags<'a, T: Integer>(
@@ -77,11 +69,7 @@ impl StatsdClient {
     pub fn gauge_float<'a, T: Float>(&'a mut self, name: &'a str, value: T) -> MetricFormatter<'a> {
         let mut buffer = zmij::Buffer::new();
         let value = buffer.format(value);
-        self.metric_with_type(
-            MetricType::Gauge,
-            name,
-            SmallVec::from_slice(value.as_bytes()),
-        )
+        self.metric_with_type(MetricType::Gauge, name, SmallVec::from(value.as_bytes()))
     }
 
     pub fn gauge_float_with_tags<'a, T: Float>(
@@ -97,7 +85,7 @@ impl StatsdClient {
         &'a mut self,
         metric_type: MetricType,
         name: &'a str,
-        value: SmallVec<[u8; 16]>,
+        value: SmallVec<u8, 16>,
     ) -> MetricFormatter<'a> {
         let has_tags = self.tags.len() > 0;
         MetricFormatter {

@@ -46,7 +46,7 @@ impl HttpForwardTaskCltStatsWrapper for UserTrafficStats {
 pub(crate) struct HttpForwardTaskCltWrapperStats {
     server: Arc<HttpProxyServerStats>,
     task: Arc<HttpForwardTaskStats>,
-    others: SmallVec<[ArcHttpForwardTaskCltStatsWrapper; 4]>,
+    others: SmallVec<ArcHttpForwardTaskCltStatsWrapper, 4>,
 }
 
 impl HttpForwardTaskCltWrapperStats {
@@ -97,7 +97,7 @@ impl LimitedWriterStats for HttpForwardTaskCltWrapperStats {
 pub(crate) struct HttpsForwardTaskCltWrapperStats {
     server: Arc<HttpProxyServerStats>,
     task: Arc<HttpForwardTaskStats>,
-    others: SmallVec<[ArcHttpForwardTaskCltStatsWrapper; 4]>,
+    others: SmallVec<ArcHttpForwardTaskCltStatsWrapper, 4>,
 }
 
 impl HttpsForwardTaskCltWrapperStats {

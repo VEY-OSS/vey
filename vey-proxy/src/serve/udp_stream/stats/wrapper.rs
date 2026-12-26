@@ -52,7 +52,7 @@ impl UdpConnectTaskCltStatsWrapper for UserTrafficStats {
 pub(crate) struct UdpStreamTaskCltWrapperStats {
     server: Arc<UdpStreamServerStats>,
     task: Arc<UdpConnectTaskStats>,
-    others: SmallVec<[ArcUdpConnectTaskCltStatsWrapper; 4]>,
+    others: SmallVec<ArcUdpConnectTaskCltStatsWrapper, 4>,
 }
 
 impl UdpStreamTaskCltWrapperStats {
