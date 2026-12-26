@@ -8,6 +8,15 @@ use std::io;
 use std::task::{Context, Poll, ready};
 
 use slog::Logger;
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "macos",
+))]
+use smallvec::SmallVec;
 
 #[cfg(any(
     target_os = "linux",
@@ -51,7 +60,7 @@ where
         use std::io::IoSlice;
         use vey_io_sys::udp::SendMsgHdr;
 
-        let mut msgs: Vec<SendMsgHdr<1>> = packets
+        let mut msgs: SmallVec<SendMsgHdr<1>, 32> = packets
             .iter()
             .map(|p| SendMsgHdr::new([IoSlice::new(p.as_payload())], None))
             .collect();
@@ -77,7 +86,7 @@ where
         use std::io::IoSlice;
         use vey_io_sys::udp::SendMsgHdr;
 
-        let mut msgs: Vec<SendMsgHdr<1>> = packets
+        let mut msgs: SmallVec<SendMsgHdr<1>, 32> = packets
             .iter()
             .map(|p| SendMsgHdr::new([IoSlice::new(p.as_payload())], None))
             .collect();

@@ -7,6 +7,15 @@
 use std::task::{Context, Poll, ready};
 
 use slog::Logger;
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "macos",
+))]
+use smallvec::SmallVec;
 
 use vey_io_ext::{AsyncUdpRecv, UdpCopyRemoteError, UdpCopyRemoteRecv};
 #[cfg(any(
@@ -72,7 +81,7 @@ where
     ) -> Poll<Result<usize, UdpCopyRemoteError>> {
         use vey_io_sys::udp::RecvMsgHdr;
 
-        let mut hdr_v: Vec<RecvMsgHdr<1>> = packets
+        let mut hdr_v: SmallVec<RecvMsgHdr<1>, 32> = packets
             .iter_mut()
             .map(|p| RecvMsgHdr::new([std::io::IoSliceMut::new(p.buf_mut())]))
             .collect();
@@ -80,7 +89,7 @@ where
         let count = ready!(self.inner.poll_batch_recvmsg(cx, &mut hdr_v))
             .map_err(UdpCopyRemoteError::RecvFailed)?;
 
-        let mut r = Vec::with_capacity(count);
+        let mut r = SmallVec::<UdpCopyPacketMeta, 32>::with_capacity(count);
         for h in hdr_v.into_iter().take(count) {
             r.push(UdpCopyPacketMeta::new(&h.iov[0], 0, h.n_recv));
         }

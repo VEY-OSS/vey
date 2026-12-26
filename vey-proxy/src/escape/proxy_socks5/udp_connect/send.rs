@@ -8,6 +8,15 @@ use std::io::{self, IoSlice};
 use std::task::{Context, Poll, ready};
 
 use slog::Logger;
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "macos",
+))]
+use smallvec::SmallVec;
 
 #[cfg(any(
     target_os = "linux",
@@ -53,7 +62,7 @@ where
         cx: &mut Context<'_>,
         packets: &[B],
     ) -> Poll<Result<usize, UdpCopyRemoteError>> {
-        let mut msgs: Vec<SendMsgHdr<2>> = packets
+        let mut msgs: SmallVec<SendMsgHdr<2>, 32> = packets
             .iter()
             .map(|p| {
                 SendMsgHdr::new(
@@ -84,7 +93,7 @@ where
         cx: &mut Context<'_>,
         packets: &[B],
     ) -> Poll<Result<usize, UdpCopyRemoteError>> {
-        let mut msgs: Vec<SendMsgHdr<2>> = packets
+        let mut msgs: SmallVec<SendMsgHdr<2>, 32> = packets
             .iter()
             .map(|p| {
                 SendMsgHdr::new(

@@ -12,6 +12,15 @@ use std::task::{Context, Poll, ready};
 
 use lru::LruCache;
 use slog::Logger;
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "solaris",
+))]
+use smallvec::SmallVec;
 
 #[cfg(any(
     target_os = "linux",
@@ -292,7 +301,7 @@ where
         use std::io::IoSlice;
         use vey_io_sys::udp::SendMsgHdr;
 
-        let mut msgs: Vec<SendMsgHdr<1>> = packets
+        let mut msgs: SmallVec<SendMsgHdr<1>, 32> = packets
             .iter()
             .map(|p| {
                 let addr = match p.upstream().host() {

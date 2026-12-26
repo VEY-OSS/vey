@@ -1,6 +1,7 @@
 /*
  * SPDX-License-Identifier: Apache-2.0
  * SPDX-FileCopyrightText: 2023-2025 ByteDance and/or its affiliates.
+ * SPDX-FileCopyrightText: 2026 VEY-OSS Developers.
  */
 
 use std::io::{self, IoSlice};
@@ -8,6 +9,16 @@ use std::net::SocketAddr;
 use std::task::{Context, Poll, ready};
 
 use slog::Logger;
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "macos",
+    target_os = "solaris",
+))]
+use smallvec::SmallVec;
 
 #[cfg(any(
     target_os = "linux",
@@ -100,7 +111,7 @@ where
         if packets.len() > self.socks_headers.len() {
             self.socks_headers.resize(packets.len(), Default::default());
         }
-        let mut msgs = Vec::with_capacity(packets.len());
+        let mut msgs = SmallVec::<SendMsgHdr<2>, 32>::with_capacity(packets.len());
         for (p, h) in packets.iter().zip(self.socks_headers.iter_mut()) {
             msgs.push(SendMsgHdr::new(
                 [
@@ -133,7 +144,7 @@ where
         if packets.len() > self.socks_headers.len() {
             self.socks_headers.resize(packets.len(), Default::default());
         }
-        let mut msgs = Vec::with_capacity(packets.len());
+        let mut msgs = SmallVec::<SendMsgHdr<2>, 32>::with_capacity(packets.len());
         for (p, h) in packets.iter().zip(self.socks_headers.iter_mut()) {
             msgs.push(SendMsgHdr::new(
                 [

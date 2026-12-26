@@ -10,6 +10,16 @@ use std::pin::Pin;
 use std::task::{Context, Poll, ready};
 
 use slog::Logger;
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "macos",
+    target_os = "solaris",
+))]
+use smallvec::SmallVec;
 use tokio::io::{AsyncRead, ReadBuf};
 
 use vey_io_ext::{AsyncUdpRecv, UdpRelayRemoteError, UdpRelayRemoteRecv};
@@ -147,7 +157,7 @@ where
             self.check_tcp_close(cx)?;
         }
 
-        let mut hdr_v: Vec<RecvMsgHdr<1>> = packets
+        let mut hdr_v: SmallVec<RecvMsgHdr<1>, 32> = packets
             .iter_mut()
             .map(|p| RecvMsgHdr::new([io::IoSliceMut::new(p.buf_mut())]))
             .collect();
@@ -155,7 +165,7 @@ where
         let count = ready!(self.inner.poll_batch_recvmsg(cx, &mut hdr_v))
             .map_err(|e| UdpRelayRemoteError::RecvFailed(self.local_addr, e))?;
 
-        let mut r = Vec::with_capacity(count);
+        let mut r = SmallVec::<UdpRelayPacketMeta, 32>::with_capacity(count);
         for h in hdr_v.into_iter().take(count) {
             let iov = &h.iov[0];
             let (off, ups) = UdpInput::parse_header(&iov[0..h.n_recv])

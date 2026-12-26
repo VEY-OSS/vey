@@ -1,12 +1,23 @@
 /*
  * SPDX-License-Identifier: Apache-2.0
  * SPDX-FileCopyrightText: 2023-2025 ByteDance and/or its affiliates.
+ * SPDX-FileCopyrightText: 2026 VEY-OSS Developers.
  */
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::task::{Context, Poll, ready};
 
 use slog::Logger;
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "macos",
+    target_os = "solaris",
+))]
+use smallvec::SmallVec;
 
 use vey_io_ext::{AsyncUdpRecv, UdpRelayRemoteError, UdpRelayRemoteRecv};
 #[cfg(any(
@@ -107,7 +118,7 @@ where
     ) -> Poll<Result<usize, UdpRelayRemoteError>> {
         use vey_io_sys::udp::RecvMsgHdr;
 
-        let mut hdr_v: Vec<RecvMsgHdr<1>> = packets
+        let mut hdr_v: SmallVec<RecvMsgHdr<1>, 32> = packets
             .iter_mut()
             .map(|p| RecvMsgHdr::new([std::io::IoSliceMut::new(p.buf_mut())]))
             .collect();
@@ -115,7 +126,7 @@ where
         let count = ready!(inner.poll_batch_recvmsg(cx, &mut hdr_v))
             .map_err(|e| UdpRelayRemoteError::RecvFailed(bind_addr, e))?;
 
-        let mut r = Vec::with_capacity(count);
+        let mut r = SmallVec::<UdpRelayPacketMeta, 32>::with_capacity(count);
         for h in hdr_v.into_iter().take(count) {
             let iov = &h.iov[0];
             let addr = h.src_addr().unwrap_or_else(|| match bind_addr {
