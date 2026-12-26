@@ -11,6 +11,7 @@ use std::net::{IpAddr, SocketAddr};
 use vey_io_ext::haproxy::ProxyAddr;
 use vey_socket::RawSocket;
 use vey_socket::util::AddressFamily;
+use vey_std_ext::net::SocketAddrExt;
 use vey_types::net::TcpMiscSockOpts;
 
 #[derive(Clone, Debug)]
@@ -37,6 +38,19 @@ impl ClientConnectionInfo {
             worker_id: None,
             client_addr: peer_addr,
             server_addr: local_addr,
+            sock_peer_addr: peer_addr,
+            sock_local_addr: local_addr,
+            tcp_raw_socket: None,
+        }
+    }
+
+    /// UDP dual-stack sockets report IPv4 peers as IPv4-mapped IPv6 addresses.
+    /// Policy uses the canonical address; replies keep the socket address.
+    pub fn from_udp_addrs(peer_addr: SocketAddr, local_addr: SocketAddr) -> Self {
+        ClientConnectionInfo {
+            worker_id: None,
+            client_addr: peer_addr.to_canonical(),
+            server_addr: local_addr.to_canonical(),
             sock_peer_addr: peer_addr,
             sock_local_addr: local_addr,
             tcp_raw_socket: None,
@@ -147,5 +161,43 @@ impl ClientConnectionInfo {
         } else {
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
+
+    #[test]
+    fn udp_addrs_canonicalize_mapped_ipv4_and_keep_socket_addrs() {
+        let peer = SocketAddr::V6(SocketAddrV6::new(
+            Ipv4Addr::new(192, 0, 2, 10).to_ipv6_mapped(),
+            5300,
+            0,
+            0,
+        ));
+        let local = SocketAddr::V6(SocketAddrV6::new(
+            Ipv4Addr::LOCALHOST.to_ipv6_mapped(),
+            5353,
+            0,
+            0,
+        ));
+        let info = ClientConnectionInfo::from_udp_addrs(peer, local);
+        assert_eq!(
+            info.client_addr(),
+            SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 10), 5300))
+        );
+        assert_eq!(
+            info.server_addr(),
+            SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 5353))
+        );
+        assert_eq!(info.sock_peer_addr(), peer);
+        assert_eq!(info.sock_local_addr(), local);
+
+        let native = SocketAddr::V6(SocketAddrV6::new(Ipv6Addr::LOCALHOST, 9, 0, 0));
+        let info = ClientConnectionInfo::from_udp_addrs(native, native);
+        assert_eq!(info.client_addr(), native);
+        assert_eq!(info.sock_peer_addr(), native);
     }
 }

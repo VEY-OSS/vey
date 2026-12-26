@@ -16,6 +16,7 @@ use tokio::sync::broadcast;
 
 use vey_io_ext::UdpSocketExt;
 use vey_io_sys::udp::RecvMsgHdr;
+use vey_std_ext::net::SocketAddrExt;
 use vey_types::net::UdpListenConfig;
 
 use crate::listen::ListenStats;
@@ -136,7 +137,12 @@ where
                     match r {
                         Ok((len, peer_addr, local_addr)) => {
                             self.listen_stats.add_datagram_recv_ok(1);
-                            self.server.receive_udp_packet(&buf[..len], peer_addr, local_addr, self.worker_id);
+                            self.server.receive_udp_packet(
+                                &buf[..len],
+                                peer_addr.to_canonical(),
+                                local_addr.to_canonical(),
+                                self.worker_id,
+                            );
                         }
                         Err(e) => {
                             warn!("SRT[{}_v{}#{}] error receiving data from socket, error: {e}",

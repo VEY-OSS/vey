@@ -41,6 +41,7 @@ use vey_io_sys::udp::{RecvMsgHdr, SendMsgHdr};
 use vey_reuseport::udp::{UdpSocketSelectGuard, UdpSocketSelector};
 use vey_socket::RawSocket;
 use vey_socket::util::AddressFamily;
+use vey_std_ext::net::SocketAddrExt;
 use vey_types::acl::{AclAction, AclNetworkRule};
 use vey_types::net::{UdpConnectionTrackConfig, UdpListenConfig};
 
@@ -962,7 +963,7 @@ where
                         continue;
                     };
                     if let Some(filter) = &self.ingress_net_filter {
-                        let (_, action) = filter.check(peer_addr.ip());
+                        let (_, action) = filter.check(peer_addr.to_canonical().ip());
                         match action {
                             AclAction::Permit | AclAction::PermitAndLog => {}
                             AclAction::Forbid | AclAction::ForbidAndLog => {
@@ -973,7 +974,7 @@ where
                     }
                     let local_addr = hdr.dst_addr(self.listen_addr);
 
-                    let cc_info = ClientConnectionInfo::new(peer_addr, local_addr);
+                    let cc_info = ClientConnectionInfo::from_udp_addrs(peer_addr, local_addr);
                     let nr = hdr.n_recv;
                     let data = Bytes::copy_from_slice(&self.packet_buf[..nr]);
 
@@ -1027,7 +1028,7 @@ where
                 continue;
             };
             if let Some(filter) = &self.ingress_net_filter {
-                let (_, action) = filter.check(peer_addr.ip());
+                let (_, action) = filter.check(peer_addr.to_canonical().ip());
                 match action {
                     AclAction::Permit | AclAction::PermitAndLog => {}
                     AclAction::Forbid | AclAction::ForbidAndLog => {
@@ -1038,7 +1039,7 @@ where
             }
             let local_addr = hdr.dst_addr(self.listen_addr);
 
-            let cc_info = ClientConnectionInfo::new(peer_addr, local_addr);
+            let cc_info = ClientConnectionInfo::from_udp_addrs(peer_addr, local_addr);
             let nr = hdr.n_recv;
             let data = Bytes::copy_from_slice(&hdr.iov[0][..nr]);
 
@@ -1500,5 +1501,121 @@ mod tests {
         instance.update_socket_opts(&raw, next);
         assert_eq!(instance.listen_config.socket_buffer(), buffer);
         assert_eq!(instance.listen_config.socket_misc_opts(), kept_misc);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    fn bind_dual_stack_udp() -> Option<(std::net::UdpSocket, SocketAddr)> {
+        use std::os::fd::AsRawFd;
+
+        let socket = std::net::UdpSocket::bind("[::]:0").ok()?;
+        let off: libc::c_int = 0;
+        let rc = unsafe {
+            libc::setsockopt(
+                socket.as_raw_fd(),
+                libc::IPPROTO_IPV6,
+                libc::IPV6_V6ONLY,
+                &off as *const _ as *const libc::c_void,
+                std::mem::size_of_val(&off) as libc::socklen_t,
+            )
+        };
+        if rc != 0 {
+            return None;
+        }
+        socket.set_nonblocking(true).ok()?;
+        let port = socket.local_addr().ok()?.port();
+        Some((socket, SocketAddr::from(([127, 0, 0, 1], port))))
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[tokio::test]
+    async fn dual_stack_ipv4_client_addr_is_canonical_and_reply_works() {
+        let Some((listen_std, ipv4_listen_addr)) = bind_dual_stack_udp() else {
+            return;
+        };
+        let listen_addr = listen_std.local_addr().unwrap();
+        let socket = UdpSocket::from_std(listen_std).unwrap();
+
+        let (session_starts_tx, mut session_starts) = mpsc::unbounded_channel();
+        let (packets_tx, mut packets) = mpsc::unbounded_channel();
+        let server = TestServer {
+            name: NodeName::from_str("udp-dual-stack").unwrap(),
+            version: 1,
+            next_session_id: Arc::new(AtomicUsize::new(1)),
+            session_starts: session_starts_tx,
+            packets: packets_tx,
+            close_after_first_packet: false,
+        };
+        let (reload_sender, reload_receiver) = broadcast::channel(4);
+        let runtime = ListenUdpRuntime::new(
+            server,
+            UdpListenConfig::new(listen_addr),
+            Arc::new(ListenStats::new(Default::default())),
+            UdpConnectionTrackConfig::default(),
+            4096,
+        )
+        .create_instance(0, listen_addr, false);
+        let runtime_task = tokio::spawn(runtime.run(socket, reload_receiver));
+
+        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        client.send_to(b"mapped", ipv4_listen_addr).await.unwrap();
+        let start = recv_session_start(&mut session_starts).await;
+        let packet = recv_received_packet(&mut packets).await;
+        assert_eq!(packet.data, Bytes::from_static(b"mapped"));
+        assert!(start.cc_info.client_addr().is_ipv4());
+        assert_eq!(
+            start.cc_info.client_addr().ip(),
+            client.local_addr().unwrap().ip()
+        );
+        assert_eq!(recv_packet(&client).await, Bytes::from_static(b"mapped"));
+
+        let _ = reload_sender.send(ServerReloadCommand::QuitRuntime);
+        let _ = timeout(Duration::from_secs(1), runtime_task).await;
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[tokio::test]
+    async fn dual_stack_ingress_filter_matches_canonical_ipv4() {
+        use vey_types::acl::{AclAction, AclNetworkRuleBuilder};
+
+        let Some((listen_std, ipv4_listen_addr)) = bind_dual_stack_udp() else {
+            return;
+        };
+        let listen_addr = listen_std.local_addr().unwrap();
+        let socket = UdpSocket::from_std(listen_std).unwrap();
+
+        let (session_starts_tx, mut session_starts) = mpsc::unbounded_channel();
+        let (packets_tx, mut packets) = mpsc::unbounded_channel();
+        let server = TestServer {
+            name: NodeName::from_str("udp-dual-stack-acl").unwrap(),
+            version: 1,
+            next_session_id: Arc::new(AtomicUsize::new(1)),
+            session_starts: session_starts_tx,
+            packets: packets_tx,
+            close_after_first_packet: false,
+        };
+        let (reload_sender, reload_receiver) = broadcast::channel(4);
+        let mut runtime = ListenUdpRuntime::new(
+            server,
+            UdpListenConfig::new(listen_addr),
+            Arc::new(ListenStats::new(Default::default())),
+            UdpConnectionTrackConfig::default(),
+            4096,
+        )
+        .create_instance(0, listen_addr, false);
+        runtime.ingress_net_filter = Some(Arc::new(
+            AclNetworkRuleBuilder::new_ingress(AclAction::Forbid).build(),
+        ));
+        let runtime_task = tokio::spawn(runtime.run(socket, reload_receiver));
+
+        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        client.send_to(b"allowed", ipv4_listen_addr).await.unwrap();
+        let start = recv_session_start(&mut session_starts).await;
+        let packet = recv_received_packet(&mut packets).await;
+        assert_eq!(packet.data, Bytes::from_static(b"allowed"));
+        assert!(start.cc_info.client_addr().is_ipv4());
+        assert_eq!(recv_packet(&client).await, Bytes::from_static(b"allowed"));
+
+        let _ = reload_sender.send(ServerReloadCommand::QuitRuntime);
+        let _ = timeout(Duration::from_secs(1), runtime_task).await;
     }
 }

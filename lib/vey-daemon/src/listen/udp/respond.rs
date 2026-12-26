@@ -27,6 +27,7 @@ use vey_io_sys::udp::{RecvMsgHdr, SendMsgHdr};
 use vey_reuseport::udp::{UdpSocketSelectGuard, UdpSocketSelector};
 #[cfg(feature = "ebpf")]
 use vey_socket::RawSocket;
+use vey_std_ext::net::SocketAddrExt;
 #[cfg(feature = "ebpf")]
 use vey_types::net::UdpConnectionTrackConfig;
 use vey_types::net::UdpListenConfig;
@@ -50,6 +51,7 @@ struct PendingReply {
 #[derive(Clone)]
 pub struct UdpResponder {
     client_addr: SocketAddr,
+    sock_client_addr: SocketAddr,
     server_addr: SocketAddr,
     tx: mpsc::Sender<PendingReply>,
 }
@@ -67,7 +69,7 @@ impl UdpResponder {
     pub async fn send(&self, packet: &[u8]) -> io::Result<()> {
         self.tx
             .send(PendingReply {
-                client_addr: self.client_addr,
+                client_addr: self.sock_client_addr,
                 packet: packet.to_vec(),
             })
             .await
@@ -613,8 +615,9 @@ where
     ) {
         for pkt in packets {
             let responder = UdpResponder {
-                client_addr: pkt.client_addr,
-                server_addr: pkt.server_addr,
+                client_addr: pkt.client_addr.to_canonical(),
+                sock_client_addr: pkt.client_addr,
+                server_addr: pkt.server_addr.to_canonical(),
                 tx: reply_tx.clone(),
             };
             let worker_id = self.worker_id;
@@ -897,11 +900,13 @@ mod tests {
         let two = TokioUdpSocket::bind("127.0.0.1:0").await.unwrap();
         let first = UdpResponder {
             client_addr: one.local_addr().unwrap(),
+            sock_client_addr: one.local_addr().unwrap(),
             server_addr: from,
             tx: tx.clone(),
         };
         let second = UdpResponder {
             client_addr: two.local_addr().unwrap(),
+            sock_client_addr: two.local_addr().unwrap(),
             server_addr: from,
             tx: tx.clone(),
         };
