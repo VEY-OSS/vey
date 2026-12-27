@@ -106,6 +106,7 @@ impl Command {
                 b"HELP" => Ok(Command::KnownForward("HELP")),
                 b"NOOP" => Ok(Command::NoOperation),
                 b"ETRN" => Ok(Command::KnownForward("ETRN")),
+                b"STARTTLS" => Ok(Command::StartTls),
                 _ => Ok(Command::Unknown(upper_cmd)),
             }
         } else {
@@ -279,6 +280,15 @@ mod test {
             let parsed_cmd = Command::parse_line(line).unwrap();
             assert_eq!(parsed_cmd, cmd);
         }
+
+        assert_eq!(
+            Command::parse_line(b"STARTTLS \r\n").unwrap(),
+            Command::StartTls
+        );
+        assert_eq!(
+            Command::parse_line(b"STARTTLS foo\r\n").unwrap(),
+            Command::StartTls
+        );
     }
 
     #[test]

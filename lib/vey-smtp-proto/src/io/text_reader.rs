@@ -119,6 +119,7 @@ impl EndChecker {
 pub struct TextDataReader<'a, R> {
     inner: &'a mut R,
     ending: EndChecker,
+    leftover: Vec<u8>,
 }
 
 impl<'a, R> TextDataReader<'a, R> {
@@ -126,11 +127,16 @@ impl<'a, R> TextDataReader<'a, R> {
         TextDataReader {
             inner,
             ending: EndChecker::default(),
+            leftover: Vec::new(),
         }
     }
 
     pub fn finished(&self) -> bool {
         self.ending.found
+    }
+
+    pub fn leftover(&self) -> &[u8] {
+        &self.leftover
     }
 }
 
@@ -151,6 +157,9 @@ where
         let read = read_buf.filled();
         if !read.is_empty() {
             let nr = self.ending.check(read);
+            if nr < read.len() {
+                self.leftover.extend_from_slice(&read[nr..]);
+            }
             buf.advance(nr);
         }
         Poll::Ready(Ok(()))
@@ -236,5 +245,19 @@ mod test {
         assert_eq!(len, body_len as u64);
         assert_eq!(&buf, b"Line 1\r\n\r\n.Line 2\r\n.\r\n");
         assert!(body_deocder.finished());
+    }
+
+    #[tokio::test]
+    async fn leftover_after_end_marker_is_kept_on_a_raw_stream() {
+        let content = b"Line 1\r\n.\r\nQUIT\r\n";
+        let mut stream = tokio_test::io::Builder::new().read(content).build();
+        let mut body_decoder = TextDataReader::new(&mut stream);
+
+        let mut buf = Vec::new();
+        let len = tokio::io::copy(&mut body_decoder, &mut buf).await.unwrap();
+        assert_eq!(len, b"Line 1\r\n.\r\n".len() as u64);
+        assert_eq!(&buf, b"Line 1\r\n.\r\n");
+        assert!(body_decoder.finished());
+        assert_eq!(body_decoder.leftover(), b"QUIT\r\n");
     }
 }

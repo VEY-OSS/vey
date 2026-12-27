@@ -43,6 +43,7 @@ impl<I: IdleCheck> SmtpMessageAdapter<I> {
         ups_w: &mut UW,
         mail_from: &MailParam,
         mail_to: &[RecipientParam],
+        leftover: &mut Vec<u8>,
     ) -> Result<ReqmodAdaptationEndState, SmtpAdaptationError>
     where
         CR: AsyncRead + Unpin,
@@ -77,7 +78,7 @@ impl<I: IdleCheck> SmtpMessageAdapter<I> {
             state.clt_read_finished = true;
         }
 
-        match rsp.payload {
+        let result = match rsp.payload {
             IcapReqmodResponsePayload::NoPayload => {
                 if body_transfer.finished() {
                     self.icap_connection.mark_writer_finished();
@@ -145,6 +146,9 @@ impl<I: IdleCheck> SmtpMessageAdapter<I> {
                     .await
                     .map(|(rsp, body)| ReqmodAdaptationEndState::HttpErrResponse(rsp, Some(body)))
             }
-        }
+        };
+        leftover.clear();
+        leftover.extend_from_slice(message_reader.leftover());
+        result
     }
 }

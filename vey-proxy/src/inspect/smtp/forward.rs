@@ -68,6 +68,7 @@ impl<'a> Forward<'a> {
     {
         loop {
             buf.cmd_recv_buf.consume_line();
+            buf.refill_cmd_pending();
             let (cmd, cmd_line) = buf
                 .cmd_recv_buf
                 .recv_cmd(self.config.command_wait_timeout, clt_r, clt_w)
@@ -376,6 +377,18 @@ mod tests {
         let config = SmtpInterceptionConfig::default();
         let mut forward = new_forward(&config, false, true);
         let cmd = b"STARTTLS\r\n";
+        let (action, to_client, forwarded) =
+            relay_until_next(&mut forward, cmd, b"220 Ready to start TLS\r\n").await;
+        std::assert_matches!(action, ForwardNextAction::StartTls);
+        assert_eq!(forwarded, cmd);
+        assert_eq!(to_client, b"220 Ready to start TLS\r\n");
+    }
+
+    #[tokio::test]
+    async fn starttls_with_trailing_space_returns_starttls_action() {
+        let config = SmtpInterceptionConfig::default();
+        let mut forward = new_forward(&config, false, true);
+        let cmd = b"STARTTLS \r\n";
         let (action, to_client, forwarded) =
             relay_until_next(&mut forward, cmd, b"220 Ready to start TLS\r\n").await;
         std::assert_matches!(action, ForwardNextAction::StartTls);
