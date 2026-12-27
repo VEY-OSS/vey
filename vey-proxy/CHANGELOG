@@ -44,6 +44,7 @@ v1.15.4:
  - Compatibility: an expired or blocked anonymous or Facts user is rejected
  - Compatibility: an HTTP/1 request whose request line ends with LF is inspected as HTTP
  - Compatibility: an HTTP/1.0 request with ``Transfer-Encoding`` is rejected
+ - Compatibility: an HTTP/1.0 response with ``Transfer-Encoding`` is rejected
  - Compatibility: an HTTP/2 request converted to HTTP/1 for ICAP is rejected when the raw body length does not match ``Content-Length``
  - Compatibility: an HTTP status line reason that contains CR is rejected
  - Compatibility: an ICAP REQMOD response that changes the request method is rejected

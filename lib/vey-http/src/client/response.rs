@@ -266,12 +266,20 @@ impl HttpForwardRemoteResponse {
         }
         rsp.origin_header_size = header_size;
 
-        rsp.post_check_and_fix(method, keep_alive);
+        rsp.post_check_and_fix(method, keep_alive)?;
         Ok(rsp)
     }
 
     /// do some necessary check and fix
-    fn post_check_and_fix(&mut self, method: &Method, request_keep_alive: bool) {
+    fn post_check_and_fix(
+        &mut self,
+        method: &Method,
+        request_keep_alive: bool,
+    ) -> Result<(), HttpResponseParseError> {
+        if self.version == Version::HTTP_10 && self.original_transfer_encoding_name.is_received() {
+            return Err(HttpResponseParseError::TransferEncodingOnHttp10);
+        }
+
         self.keep_alive = self.connection.keep_alive(self.version) && request_keep_alive;
         if self.original_transfer_encoding_name.is_received() {
             if self.has_content_length || !self.transfer_encoding.chunked() {
@@ -284,6 +292,7 @@ impl HttpForwardRemoteResponse {
         }
 
         // Don't move non-standard connection headers to hop-by-hop headers, as we don't support them
+        Ok(())
     }
 
     fn build_from_status_line(line_buf: &[u8]) -> Result<Self, HttpResponseParseError> {
@@ -529,6 +538,20 @@ mod tests {
             Err(HttpResponseParseError::InvalidTransferEncoding(_)) => {}
             Err(err) => panic!("unexpected error {err:?}"),
             Ok(_) => panic!("expected InvalidTransferEncoding"),
+        }
+    }
+
+    #[tokio::test]
+    async fn http10_rejects_chunked_transfer_encoding() {
+        let content = b"HTTP/1.0 200 OK\r\n\
+            Transfer-Encoding: chunked\r\n\
+            Connection: keep-alive\r\n\r\n";
+        let stream = tokio_test::io::Builder::new().read(content).build();
+        let mut buf_stream = BufReader::new(stream);
+        match HttpForwardRemoteResponse::parse(&mut buf_stream, &Method::GET, true, 4096).await {
+            Err(HttpResponseParseError::TransferEncodingOnHttp10) => {}
+            Err(err) => panic!("unexpected error {err:?}"),
+            Ok(_) => panic!("expected TransferEncodingOnHttp10"),
         }
     }
 
