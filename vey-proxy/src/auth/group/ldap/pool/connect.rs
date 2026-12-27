@@ -176,12 +176,12 @@ impl LdapTlsConnector {
         let oid = LdapSequence::parse_extended_response_oid(ext_data)
             .map_err(|e| anyhow!("invalid ldap extended response oid sequence: {e}"))?;
         if oid.data() == b"1.3.6.1.4.1.1466.20037" {
+            Ok(())
+        } else {
             Err(anyhow!(
                 "unexpected StartTls response payload: {:?}",
                 rsp.payload()
             ))
-        } else {
-            Ok(())
         }
     }
 }
