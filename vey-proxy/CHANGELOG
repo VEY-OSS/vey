@@ -3,6 +3,9 @@ CHANGELOG
 Release notes for `vey-proxy`, ordered from newest to oldest.
 
 v1.15.4:
+ - BUG FIX: SMTP interception ends a filtered EHLO reply with a 250 line
+ - BUG FIX: SMTP AUTH relays a continue line that arrived with the AUTH command
+ - BUG FIX: SMTP interception keeps a command that arrived with EHLO
  - BUG FIX: IMAP DPI recognizes greeting keywords regardless of case
  - BUG FIX: a user group reload keeps cached LDAP and Python unmanaged users
  - BUG FIX: an LDAP bind response timeout is reported as a remote timeout
