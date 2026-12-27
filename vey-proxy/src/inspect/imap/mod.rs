@@ -678,6 +678,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn authenticate_literals_stay_ongoing_until_complete() {
+        let mut obj = test_object();
+        let (action, clt, ups) = na_cmd(&mut obj, b"A001 AUTHENTICATE PLAIN {4}\r\n").await;
+        assert!(matches!(action, NaClientAction::Loop));
+        assert_forwarded(&clt, &ups, b"A001 AUTHENTICATE PLAIN {4}\r\n");
+        assert!(obj.cmd_pipeline.ongoing_command().is_some());
+
+        let mut obj = test_object();
+        let (action, _, _) = na_cmd(&mut obj, b"A001 AUTHENTICATE PLAIN {4+}\r\n").await;
+        assert!(matches!(action, NaClientAction::SendLiteral(4)));
+        assert!(obj.cmd_pipeline.ongoing_command().is_some());
+    }
+
+    #[tokio::test]
     async fn starttls_rejected_after_already_upgraded() {
         let mut obj = test_object();
         obj.set_from_starttls();
@@ -924,6 +938,137 @@ mod tests {
         let (status, _) = tokio::join!(intercept, drive);
         assert!(matches!(status.unwrap(), InitiationStatus::Authenticated));
         assert!(obj.authenticated);
+    }
+
+    #[tokio::test]
+    async fn authenticate_nonsync_literal_enters_authenticated() {
+        let mut obj = test_object();
+        let mut relay_buf = test_relay_buf();
+
+        let (mut clt_in, mut clt_r) = tokio::io::duplex(4096);
+        let (mut clt_w, mut clt_out) = tokio::io::duplex(4096);
+        let (mut ups_in, mut ups_r) = tokio::io::duplex(4096);
+        let (mut ups_w, mut ups_out) = tokio::io::duplex(4096);
+
+        clt_in
+            .write_all(b"A001 AUTHENTICATE PLAIN {4+}\r\nabcd\r\n")
+            .await
+            .unwrap();
+
+        let intercept = obj.do_relay_not_authenticated(
+            &mut clt_r,
+            &mut clt_w,
+            &mut ups_r,
+            &mut ups_w,
+            &mut relay_buf,
+        );
+        let drive = async {
+            let expected = b"A001 AUTHENTICATE PLAIN {4+}\r\nabcd\r\n";
+            let mut got = Vec::new();
+            let mut buf = [0u8; 64];
+            while got.len() < expected.len() {
+                let n = ups_out.read(&mut buf).await.unwrap();
+                got.extend_from_slice(&buf[..n]);
+            }
+            assert_eq!(got, expected);
+            ups_in.write_all(b"A001 OK logged in\r\n").await.unwrap();
+            let n = clt_out.read(&mut buf).await.unwrap();
+            assert_eq!(&buf[..n], b"A001 OK logged in\r\n");
+        };
+
+        let (status, _) = tokio::join!(intercept, drive);
+        assert!(matches!(status.unwrap(), InitiationStatus::Authenticated));
+        assert!(obj.authenticated);
+    }
+
+    #[tokio::test]
+    async fn authenticate_sync_literal_enters_authenticated() {
+        let mut obj = test_object();
+        let mut relay_buf = test_relay_buf();
+
+        let (mut clt_in, mut clt_r) = tokio::io::duplex(4096);
+        let (mut clt_w, mut clt_out) = tokio::io::duplex(4096);
+        let (mut ups_in, mut ups_r) = tokio::io::duplex(4096);
+        let (mut ups_w, mut ups_out) = tokio::io::duplex(4096);
+
+        let auth = b"A001 AUTHENTICATE PLAIN {4}\r\n";
+        clt_in.write_all(auth).await.unwrap();
+
+        let intercept = obj.do_relay_not_authenticated(
+            &mut clt_r,
+            &mut clt_w,
+            &mut ups_r,
+            &mut ups_w,
+            &mut relay_buf,
+        );
+        let drive = async {
+            let mut buf = [0u8; 64];
+            let n = ups_out.read(&mut buf).await.unwrap();
+            assert_eq!(&buf[..n], auth);
+            ups_in.write_all(b"+\r\n").await.unwrap();
+            let n = clt_out.read(&mut buf).await.unwrap();
+            assert_eq!(&buf[..n], b"+\r\n");
+            clt_in.write_all(b"abcd\r\n").await.unwrap();
+            let expected = b"abcd\r\n";
+            let mut got = Vec::new();
+            while got.len() < expected.len() {
+                let n = ups_out.read(&mut buf).await.unwrap();
+                got.extend_from_slice(&buf[..n]);
+            }
+            assert_eq!(got, expected);
+            ups_in.write_all(b"A001 OK logged in\r\n").await.unwrap();
+            let n = clt_out.read(&mut buf).await.unwrap();
+            assert_eq!(&buf[..n], b"A001 OK logged in\r\n");
+        };
+
+        let (status, _) = tokio::join!(intercept, drive);
+        assert!(matches!(status.unwrap(), InitiationStatus::Authenticated));
+        assert!(obj.authenticated);
+    }
+
+    #[tokio::test]
+    async fn unauthenticated_id_literal_response_is_relayed() {
+        let mut obj = test_object();
+        let mut relay_buf = test_relay_buf();
+
+        let (mut clt_in, mut clt_r) = tokio::io::duplex(4096);
+        let (mut clt_w, mut clt_out) = tokio::io::duplex(4096);
+        let (mut ups_in, mut ups_r) = tokio::io::duplex(4096);
+        let (mut ups_w, mut ups_out) = tokio::io::duplex(4096);
+
+        let id = b"A001 ID NIL\r\n";
+        let logout = b"A002 LOGOUT\r\n";
+        clt_in.write_all(id).await.unwrap();
+
+        let intercept = obj.do_relay_not_authenticated(
+            &mut clt_r,
+            &mut clt_w,
+            &mut ups_r,
+            &mut ups_w,
+            &mut relay_buf,
+        );
+        let drive = async {
+            let mut buf = [0u8; 128];
+            let n = ups_out.read(&mut buf).await.unwrap();
+            assert_eq!(&buf[..n], id);
+            ups_in
+                .write_all(b"* ID (\"name\" {4}\r\ndemo)\r\nA001 OK done\r\n")
+                .await
+                .unwrap();
+            let expected = b"* ID (\"name\" {4}\r\ndemo)\r\nA001 OK done\r\n";
+            let mut got = Vec::new();
+            while got.len() < expected.len() {
+                let n = clt_out.read(&mut buf).await.unwrap();
+                got.extend_from_slice(&buf[..n]);
+            }
+            assert_eq!(got, expected);
+            clt_in.write_all(logout).await.unwrap();
+            let n = ups_out.read(&mut buf).await.unwrap();
+            assert_eq!(&buf[..n], logout);
+        };
+
+        let (status, _) = tokio::join!(intercept, drive);
+        assert!(matches!(status.unwrap(), InitiationStatus::ClientClose));
     }
 
     #[tokio::test]
