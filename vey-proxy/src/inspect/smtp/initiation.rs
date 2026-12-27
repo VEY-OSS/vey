@@ -15,7 +15,7 @@ use vey_smtp_proto::command::Command;
 use vey_smtp_proto::response::{ReplyCode, ResponseEncoder, ResponseParser};
 use vey_types::net::Host;
 
-use super::{CommandLineRecvExt, ResponseLineRecvExt, ResponseParseExt};
+use super::{CommandLineRecvExt, ResponseLineRecvExt, ResponseParseExt, SmtpRelayBuf};
 use crate::serve::{ServerTaskError, ServerTaskResult};
 
 #[derive(Default, Debug)]
@@ -73,6 +73,7 @@ impl<'a> Initiation<'a> {
 
     pub(super) async fn relay<CR, CW, UR, UW>(
         &mut self,
+        buf: &mut SmtpRelayBuf,
         clt_r: &mut CR,
         clt_w: &mut CW,
         ups_r: &mut UR,
@@ -84,12 +85,10 @@ impl<'a> Initiation<'a> {
         UR: AsyncRead + Unpin,
         UW: AsyncWrite + Unpin,
     {
-        let mut cmd_recv_buf = LineRecvBuf::<{ Command::MAX_LINE_SIZE }>::default();
-        let mut rsp_recv_buf = LineRecvBuf::<{ ResponseParser::MAX_LINE_SIZE }>::default();
-
         loop {
-            cmd_recv_buf.consume_line();
-            let (cmd, cmd_line) = cmd_recv_buf
+            buf.cmd_recv_buf.consume_line();
+            let (cmd, cmd_line) = buf
+                .cmd_recv_buf
                 .recv_cmd(self.config.command_wait_timeout, clt_r, clt_w)
                 .await?;
 
@@ -110,7 +109,7 @@ impl<'a> Initiation<'a> {
             }
 
             if self
-                .recv_relay_check_rsp(&mut rsp_recv_buf, ups_r, clt_w)
+                .recv_relay_check_rsp(&mut buf.rsp_recv_buf, ups_r, clt_w)
                 .await?
                 .is_some()
             {
@@ -165,6 +164,7 @@ impl<'a> Initiation<'a> {
         UR: AsyncRead + Unpin,
     {
         let mut rsp = ResponseParser::default();
+        let mut pending_ok_line: Option<Vec<u8>> = None;
         loop {
             rsp_recv_buf.consume_line();
             let line = rsp_recv_buf
@@ -181,14 +181,25 @@ impl<'a> Initiation<'a> {
 
             match rsp.code() {
                 ReplyCode::OK => {
-                    if rsp.is_first_line() || self.allow_extension(msg) {
+                    if (rsp.is_first_line() || self.allow_extension(msg))
+                        && let Some(prev) = pending_ok_line.replace(line.to_vec())
+                    {
                         clt_w
-                            .write_all(line)
+                            .write_all(&prev)
                             .await
                             .map_err(ServerTaskError::ClientTcpWriteFailed)?;
                     }
 
                     if rsp.finished() {
+                        if let Some(mut last) = pending_ok_line {
+                            if last.len() > 3 && last[3] == b'-' {
+                                last[3] = b' ';
+                            }
+                            clt_w
+                                .write_all(&last)
+                                .await
+                                .map_err(ServerTaskError::ClientTcpWriteFailed)?;
+                        }
                         clt_w
                             .flush()
                             .await
@@ -353,7 +364,14 @@ mod tests {
 
         clt_in.write_all(cmd).await.unwrap();
 
-        let intercept = initiation.relay(&mut clt_r, &mut clt_w, &mut ups_r, &mut ups_w);
+        let mut relay_buf = SmtpRelayBuf::default();
+        let intercept = initiation.relay(
+            &mut relay_buf,
+            &mut clt_r,
+            &mut clt_w,
+            &mut ups_r,
+            &mut ups_w,
+        );
         let drive = async {
             let mut buf = vec![0u8; 1024];
             let n = ups_out.read(&mut buf).await.unwrap();
@@ -483,7 +501,7 @@ mod tests {
         let rsp = concat!("250-mail.example.com Hello\r\n", "250 BURL\r\n");
         let (_, ext, to_client, _) = ehlo_relay(&hidden, false, cmd, rsp.as_bytes()).await;
         assert!(!ext.allow_burl(&hidden));
-        assert_eq!(to_client, b"250-mail.example.com Hello\r\n");
+        assert_eq!(to_client, b"250 mail.example.com Hello\r\n");
 
         let allowed = SmtpInterceptionConfig {
             allow_burl_data: true,
@@ -506,7 +524,14 @@ mod tests {
         clt_in.write_all(b"MAIL FROM:<>\r\n").await.unwrap();
         drop(clt_in);
 
-        let intercept = initiation.relay(&mut clt_r, &mut clt_w, &mut ups_r, &mut ups_w);
+        let mut relay_buf = SmtpRelayBuf::default();
+        let intercept = initiation.relay(
+            &mut relay_buf,
+            &mut clt_r,
+            &mut clt_w,
+            &mut ups_r,
+            &mut ups_w,
+        );
         let drive = async {
             let mut buf = [0u8; 128];
             let n = clt_out.read(&mut buf).await.unwrap();
@@ -539,7 +564,14 @@ mod tests {
         clt_in.write_all(first).await.unwrap();
         clt_in.write_all(second).await.unwrap();
 
-        let intercept = initiation.relay(&mut clt_r, &mut clt_w, &mut ups_r, &mut ups_w);
+        let mut relay_buf = SmtpRelayBuf::default();
+        let intercept = initiation.relay(
+            &mut relay_buf,
+            &mut clt_r,
+            &mut clt_w,
+            &mut ups_r,
+            &mut ups_w,
+        );
         let drive = async {
             let mut buf = [0u8; 64];
             let n = ups_out.read(&mut buf).await.unwrap();
@@ -561,5 +593,74 @@ mod tests {
         status.unwrap();
         let (host, _) = initiation.into_parts();
         assert_eq!(host.to_string(), "client.example");
+    }
+
+    #[tokio::test]
+    async fn filtered_last_ehlo_line_is_closed() {
+        let config = SmtpInterceptionConfig::default();
+        let cmd = b"EHLO client.example\r\n";
+        let rsp = concat!(
+            "250-mail.example.com Hello\r\n",
+            "250-PIPELINING\r\n",
+            "250 CHUNKING\r\n",
+        );
+        let (_, ext, to_client, _) = ehlo_relay(&config, false, cmd, rsp.as_bytes()).await;
+        assert!(!ext.allow_chunking(&config));
+        assert_eq!(
+            to_client,
+            concat!("250-mail.example.com Hello\r\n", "250 PIPELINING\r\n",).as_bytes()
+        );
+    }
+
+    #[tokio::test]
+    async fn leftover_command_after_ehlo_stays_in_the_buffer() {
+        let config = SmtpInterceptionConfig::default();
+        let mut initiation = Initiation::new(&config, local_ip(), false);
+        let (mut clt_in, mut clt_r) = tokio::io::duplex(4096);
+        let (mut clt_w, mut clt_out) = tokio::io::duplex(4096);
+        let (mut ups_in, mut ups_r) = tokio::io::duplex(4096);
+        let (mut ups_w, mut ups_out) = tokio::io::duplex(4096);
+
+        clt_in
+            .write_all(b"EHLO client.example\r\nQUIT\r\n")
+            .await
+            .unwrap();
+
+        let mut relay_buf = SmtpRelayBuf::default();
+        let intercept = initiation.relay(
+            &mut relay_buf,
+            &mut clt_r,
+            &mut clt_w,
+            &mut ups_r,
+            &mut ups_w,
+        );
+        let drive = async {
+            let mut buf = [0u8; 64];
+            let n = ups_out.read(&mut buf).await.unwrap();
+            assert_eq!(&buf[..n], b"EHLO client.example\r\n");
+            ups_in
+                .write_all(b"250 mail.example.com Hello\r\n")
+                .await
+                .unwrap();
+        };
+        let (status, _) = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            tokio::join!(intercept, drive)
+        })
+        .await
+        .unwrap();
+        status.unwrap();
+        relay_buf.cmd_recv_buf.consume_line();
+        let leftover = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            relay_buf.cmd_recv_buf.read_line(&mut clt_r),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(leftover, b"QUIT\r\n");
+        drop(clt_w);
+        let mut to_client = Vec::new();
+        clt_out.read_to_end(&mut to_client).await.unwrap();
+        assert_eq!(to_client, b"250 mail.example.com Hello\r\n");
     }
 }
