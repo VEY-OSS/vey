@@ -45,7 +45,7 @@ use transaction::Transaction;
 
 #[derive(Default)]
 struct SmtpRelayBuf {
-    cmd_recv_buf: LineRecvBuf<{ Command::MAX_LINE_SIZE }>,
+    cmd_recv_buf: LineRecvBuf<{ Command::MAX_CONTINUE_LINE_SIZE }>,
     rsp_recv_buf: LineRecvBuf<{ ResponseParser::MAX_LINE_SIZE }>,
 }
 
@@ -366,13 +366,18 @@ where
         let interception_config = self.ctx.smtp_interception();
 
         let mut initiation = Initiation::new(interception_config, local_ip, self.from_starttls);
+        let mut relay_buf = SmtpRelayBuf::default();
         initiation
-            .relay(&mut clt_r, &mut clt_w, &mut ups_r, &mut ups_w)
+            .relay(
+                &mut relay_buf,
+                &mut clt_r,
+                &mut clt_w,
+                &mut ups_r,
+                &mut ups_w,
+            )
             .await?;
         let (client_host, mut server_ext) = initiation.into_parts();
         self.client_host = Some(client_host);
-
-        let mut relay_buf = SmtpRelayBuf::default();
 
         loop {
             let allow_odmr = server_ext.allow_odmr(interception_config);

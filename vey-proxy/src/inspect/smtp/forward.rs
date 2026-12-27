@@ -258,8 +258,9 @@ impl<'a> Forward<'a> {
                 _ => return Ok(()),
             }
 
-            let mut recv_buf = LineRecvBuf::<{ Command::MAX_CONTINUE_LINE_SIZE }>::default();
-            match recv_buf
+            buf.cmd_recv_buf.consume_line();
+            match buf
+                .cmd_recv_buf
                 .read_line_with_timeout(clt_r, self.config.command_wait_timeout)
                 .await
             {
@@ -268,7 +269,6 @@ impl<'a> Forward<'a> {
                         .write_all_flush(line)
                         .await
                         .map_err(ServerTaskError::UpstreamWriteFailed)?;
-                    recv_buf.consume_line();
                 }
                 Err(e) => {
                     let e = LineRecvBuf::<{ Command::MAX_CONTINUE_LINE_SIZE }>::handle_line_error(
@@ -573,6 +573,57 @@ mod tests {
         assert_eq!(
             to_client,
             concat!("250-mail.example.com Hello\r\n", "250 PIPELINING\r\n",).as_bytes()
+        );
+    }
+
+    #[tokio::test]
+    async fn auth_continue_line_in_the_same_read_is_forwarded() {
+        let config = SmtpInterceptionConfig::default();
+        let mut forward = new_forward(&config, false, false);
+        let mut buf = SmtpRelayBuf::default();
+        let (mut clt_in, mut clt_r) = tokio::io::duplex(4096);
+        let (mut clt_w, mut clt_out) = tokio::io::duplex(4096);
+        let (mut ups_in, mut ups_r) = tokio::io::duplex(4096);
+        let (mut ups_w, mut ups_out) = tokio::io::duplex(4096);
+
+        clt_in
+            .write_all(b"AUTH PLAIN\r\nAHVzZXIAcGFzcw==\r\nQUIT\r\n")
+            .await
+            .unwrap();
+
+        let intercept = forward.relay(&mut buf, &mut clt_r, &mut clt_w, &mut ups_r, &mut ups_w);
+        let drive = async {
+            let mut read_buf = [0u8; 128];
+            let n = ups_out.read(&mut read_buf).await.unwrap();
+            assert_eq!(&read_buf[..n], b"AUTH PLAIN\r\n");
+            ups_in.write_all(b"334 \r\n").await.unwrap();
+            let n = ups_out.read(&mut read_buf).await.unwrap();
+            assert_eq!(&read_buf[..n], b"AHVzZXIAcGFzcw==\r\n");
+            ups_in
+                .write_all(b"235 2.7.0 Authentication successful\r\n")
+                .await
+                .unwrap();
+            let n = ups_out.read(&mut read_buf).await.unwrap();
+            assert_eq!(&read_buf[..n], b"QUIT\r\n");
+            ups_in.write_all(b"221 Bye\r\n").await.unwrap();
+        };
+        let (status, _) = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            tokio::join!(intercept, drive)
+        })
+        .await
+        .unwrap();
+        std::assert_matches!(status.unwrap(), ForwardNextAction::Quit);
+        drop(clt_w);
+        let mut to_client = Vec::new();
+        clt_out.read_to_end(&mut to_client).await.unwrap();
+        assert_eq!(
+            to_client,
+            concat!(
+                "334 \r\n",
+                "235 2.7.0 Authentication successful\r\n",
+                "221 Bye\r\n",
+            )
+            .as_bytes()
         );
     }
 }

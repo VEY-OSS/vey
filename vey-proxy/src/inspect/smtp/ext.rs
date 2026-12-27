@@ -153,15 +153,23 @@ impl<const MAX_LINE_SIZE: usize> CommandLineRecvExt for LineRecvBuf<MAX_LINE_SIZ
         CW: AsyncWrite + Unpin,
     {
         match self.read_line_with_timeout(clt_r, recv_timeout).await {
-            Ok(line) => match Command::parse_line(line) {
-                Ok(cmd) => Ok((cmd, line)),
-                Err(e) => {
-                    let _ = ResponseEncoder::from(&e).write(clt_w).await;
-                    Err(ServerTaskError::ClientAppError(anyhow!(
-                        "invalid SMTP command line: {e}"
-                    )))
+            Ok(line) => {
+                if line.len() > Command::MAX_LINE_SIZE {
+                    let _ = ResponseEncoder::COMMAND_LINE_TOO_LONG.write(clt_w).await;
+                    return Err(ServerTaskError::ClientAppError(anyhow!(
+                        "SMTP command line too long"
+                    )));
                 }
-            },
+                match Command::parse_line(line) {
+                    Ok(cmd) => Ok((cmd, line)),
+                    Err(e) => {
+                        let _ = ResponseEncoder::from(&e).write(clt_w).await;
+                        Err(ServerTaskError::ClientAppError(anyhow!(
+                            "invalid SMTP command line: {e}"
+                        )))
+                    }
+                }
+            }
             Err(e) => {
                 let e = Self::handle_line_error(e, clt_w).await;
                 Err(e)
@@ -191,6 +199,24 @@ mod tests {
             .recv_cmd(Duration::from_secs(1), &mut clt_r, &mut clt_w)
             .await;
         assert!(matches!(status, Err(ServerTaskError::ClientAppError(_))));
+        drop(clt_w);
+        let mut out = Vec::new();
+        clt_out.read_to_end(&mut out).await.unwrap();
+        assert!(out.starts_with(b"500 "));
+    }
+
+    #[tokio::test]
+    async fn a_command_line_longer_than_max_line_size_is_rejected() {
+        let mut buf = LineRecvBuf::<{ Command::MAX_CONTINUE_LINE_SIZE }>::default();
+        let (mut clt_in, mut clt_r) = tokio::io::duplex(4096);
+        let (mut clt_w, mut clt_out) = tokio::io::duplex(4096);
+        let mut line = vec![b'A'; Command::MAX_LINE_SIZE];
+        line.extend_from_slice(b"\r\n");
+        clt_in.write_all(&line).await.unwrap();
+        let status = buf
+            .recv_cmd(Duration::from_secs(1), &mut clt_r, &mut clt_w)
+            .await;
+        std::assert_matches!(status, Err(ServerTaskError::ClientAppError(_)));
         drop(clt_w);
         let mut out = Vec::new();
         clt_out.read_to_end(&mut out).await.unwrap();
