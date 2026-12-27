@@ -106,7 +106,17 @@ where
                                 self.relay_client_literal(literal.size, clt_r, clt_w, ups_w, relay_buf).await?;
                             }
                         } else {
+                            let is_auth = cmd.parsed == ParsedCommand::Auth;
                             self.cmd_pipeline.insert_completed(cmd);
+                            if is_auth
+                                && let Some(status) = self
+                                    .wait_relay_authenticate_response(
+                                        clt_r, clt_w, ups_r, ups_w, relay_buf,
+                                    )
+                                    .await?
+                            {
+                                return Ok(status);
+                            }
                         }
                     } else {
                         match self.handle_not_authenticated_cmd_line(line, clt_w, ups_w).await? {
@@ -145,18 +155,26 @@ where
                 }
                 r = relay_buf.rsp_recv_buf.recv_rsp_line(ups_r) => {
                     let line = r?;
-                    match self.handle_rsp_line(line, clt_w).await? {
-                        ResponseAction::Loop => {
-                            if self.authenticated {
-                                return Ok(InitiationStatus::Authenticated);
+                    if let Some(mut rsp) = self.cmd_pipeline.take_ongoing_response() {
+                        self.handle_rsp_continue_line(line, &mut rsp, clt_w).await?;
+                        if let Some(size) = rsp.literal_data {
+                            self.cmd_pipeline.set_ongoing_response(rsp);
+                            self.relay_server_literal(size, clt_w, ups_r, relay_buf).await?;
+                        }
+                    } else {
+                        match self.handle_rsp_line(line, clt_w).await? {
+                            ResponseAction::Loop => {
+                                if self.authenticated {
+                                    return Ok(InitiationStatus::Authenticated);
+                                }
                             }
-                        }
-                        ResponseAction::Close => return Ok(InitiationStatus::ServerClose),
-                        ResponseAction::SendLiteral(size) => {
-                            self.relay_server_literal(size, clt_w, ups_r,  relay_buf).await?;
-                        }
-                        ResponseAction::RecvClientLiteral(size) => {
-                             self.relay_client_literal(size, clt_r, clt_w, ups_w, relay_buf).await?;
+                            ResponseAction::Close => return Ok(InitiationStatus::ServerClose),
+                            ResponseAction::SendLiteral(size) => {
+                                self.relay_server_literal(size, clt_w, ups_r,  relay_buf).await?;
+                            }
+                            ResponseAction::RecvClientLiteral(size) => {
+                                 self.relay_client_literal(size, clt_r, clt_w, ups_w, relay_buf).await?;
+                            }
                         }
                     }
                 }
@@ -197,8 +215,15 @@ where
                         action = ClientAction::StartTls;
                     }
                     ParsedCommand::Auth => {
-                        self.cmd_pipeline.insert_completed(cmd);
-                        action = ClientAction::Auth;
+                        if let Some(literal) = cmd.literal_arg {
+                            if !literal.wait_continuation {
+                                action = ClientAction::SendLiteral(literal.size);
+                            }
+                            self.cmd_pipeline.set_ongoing_command(cmd);
+                        } else {
+                            self.cmd_pipeline.insert_completed(cmd);
+                            action = ClientAction::Auth;
+                        }
                     }
                     ParsedCommand::Login => {
                         if let Some(literal) = cmd.literal_arg {
@@ -246,6 +271,15 @@ where
         loop {
             relay_buf.rsp_recv_buf.consume_line();
             let line = relay_buf.rsp_recv_buf.recv_rsp_line(ups_r).await?;
+            if let Some(mut rsp) = self.cmd_pipeline.take_ongoing_response() {
+                self.handle_rsp_continue_line(line, &mut rsp, clt_w).await?;
+                if let Some(size) = rsp.literal_data {
+                    self.cmd_pipeline.set_ongoing_response(rsp);
+                    self.relay_server_literal(size, clt_w, ups_r, relay_buf)
+                        .await?;
+                }
+                continue;
+            }
             let rsp = match Response::parse_line(line) {
                 Ok(rsp) => rsp,
                 Err(e) => {
@@ -304,6 +338,11 @@ where
                             .await
                             .map_err(ServerTaskError::ClientTcpWriteFailed)?;
                     }
+                    if let Some(size) = d.literal_data {
+                        self.cmd_pipeline.set_ongoing_response(d);
+                        self.relay_server_literal(size, clt_w, ups_r, relay_buf)
+                            .await?;
+                    }
                 }
                 Response::ContinuationRequest => {
                     let _ = ByeResponse::reply_upstream_protocol_error(clt_w).await;
@@ -332,6 +371,15 @@ where
         loop {
             relay_buf.rsp_recv_buf.consume_line();
             let line = relay_buf.rsp_recv_buf.recv_rsp_line(ups_r).await?;
+            if let Some(mut rsp) = self.cmd_pipeline.take_ongoing_response() {
+                self.handle_rsp_continue_line(line, &mut rsp, clt_w).await?;
+                if let Some(size) = rsp.literal_data {
+                    self.cmd_pipeline.set_ongoing_response(rsp);
+                    self.relay_server_literal(size, clt_w, ups_r, relay_buf)
+                        .await?;
+                }
+                continue;
+            }
             let rsp = match Response::parse_line(line) {
                 Ok(rsp) => rsp,
                 Err(e) => {
@@ -393,6 +441,11 @@ where
                             .write_all_flush(line)
                             .await
                             .map_err(ServerTaskError::ClientTcpWriteFailed)?;
+                    }
+                    if let Some(size) = d.literal_data {
+                        self.cmd_pipeline.set_ongoing_response(d);
+                        self.relay_server_literal(size, clt_w, ups_r, relay_buf)
+                            .await?;
                     }
                 }
                 Response::ContinuationRequest => {
