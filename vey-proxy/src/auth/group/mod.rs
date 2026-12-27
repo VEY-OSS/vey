@@ -198,9 +198,9 @@ impl UserGroup {
         match self {
             UserGroup::Basic(v) => v.base().foreach_user(f),
             UserGroup::Facts(v) => v.base().foreach_user(f),
-            UserGroup::Ldap(v) => v.base().foreach_user(f),
+            UserGroup::Ldap(v) => v.foreach_user(f),
             #[cfg(feature = "python")]
-            UserGroup::PythonBasic(v) => v.base().foreach_user(f),
+            UserGroup::PythonBasic(v) => v.foreach_user(f),
         }
     }
 
@@ -565,12 +565,15 @@ where
         }
     }
 
-    fn foreach_user<F>(&self, mut f: F)
+    pub(super) fn foreach_user<F>(&self, mut f: F)
     where
         F: FnMut(&str, &Arc<User>),
     {
         self.foreach_static_user(&mut f);
         self.foreach_dynamic_user(&mut f);
+        if let Some(user) = &self.anonymous_user {
+            f(user.name(), user);
+        }
     }
 
     fn foreach_static_user<F>(&self, mut f: F)
@@ -658,6 +661,7 @@ mod tests {
     use vey_types::metrics::NodeName;
     use vey_types::net::OpensslClientConfigBuilder;
 
+    use super::UserGroup;
     use super::basic::BasicUserGroup;
     use crate::auth::{UserContext, UserType};
     use crate::config::auth::{BasicUserGroupConfig, UserConfig, UserSiteConfig};
@@ -810,6 +814,11 @@ mod tests {
         assert!(group.base().allow_anonymous(localhost_addr()));
         let (user, _) = group.base().get_anonymous_user().unwrap();
         assert!(anonymous_context(user).is_ok());
+
+        let mut names = Vec::new();
+        UserGroup::Basic(group).foreach_user(|name, _| names.push(name.to_owned()));
+        names.sort();
+        assert_eq!(names, vec!["anonymous".to_owned()]);
     }
 
     #[tokio::test]

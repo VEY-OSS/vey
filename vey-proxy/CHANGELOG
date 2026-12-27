@@ -4,6 +4,7 @@ Release notes for `vey-proxy`, ordered from newest to oldest.
 
 v1.15.4:
  - BUG FIX: a chunked HTTP body ends a size line at LF
+ - BUG FIX: user-level StatsD metrics include anonymous and unmanaged users
  - BUG FIX: a dual-stack UDP listener treats an IPv4 client as IPv4 for ingress ACL, Facts, and logs
  - BUG FIX: a dynamic user cache file is written with owner-only permissions
  - BUG FIX: a failed user reload leaves the running block and speed limits unchanged

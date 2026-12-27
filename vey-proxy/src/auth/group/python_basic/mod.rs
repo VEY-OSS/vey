@@ -36,6 +36,17 @@ impl PythonBasicUserGroup {
         &self.base
     }
 
+    pub(super) fn foreach_user<F>(&self, mut f: F)
+    where
+        F: FnMut(&str, &Arc<User>),
+    {
+        self.base.foreach_user(&mut f);
+        let unmanaged_users = self.unmanaged_users.lock().unwrap();
+        for (name, user) in unmanaged_users.iter() {
+            f(name, user);
+        }
+    }
+
     pub(super) fn clone_config(&self) -> PythonBasicUserGroupConfig {
         (*self.base.config).clone()
     }
@@ -312,6 +323,18 @@ mod tests {
             .unwrap();
         assert_eq!(unmanaged.user_name().as_str(), "ldap-user");
         assert_eq!(unmanaged.user_config().request_alive_max, 22);
+
+        let mut names = Vec::new();
+        group.foreach_user(|name, _| names.push(name.to_owned()));
+        names.sort();
+        assert_eq!(
+            names,
+            vec![
+                "anonymous".to_owned(),
+                "gauss".to_owned(),
+                "ldap-user".to_owned()
+            ]
+        );
 
         let named = group
             .check_user_with_password("gauss", &password, &server, &tags)
