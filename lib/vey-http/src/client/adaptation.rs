@@ -190,6 +190,9 @@ impl HttpAdaptedResponse {
                 }
             }
             "transfer-encoding" => {
+                if self.version == Version::HTTP_10 {
+                    return Err(HttpResponseParseError::TransferEncodingOnHttp10);
+                }
                 // this will always be chunked encoding
                 return Ok(());
             }
@@ -402,6 +405,16 @@ mod tests {
         let rsp = HttpAdaptedResponse::parse(&mut reader, 1024).await.unwrap();
 
         assert!(!rsp.headers.contains_key("transfer-encoding"));
+    }
+
+    #[tokio::test]
+    async fn http10_rejects_chunked_transfer_encoding() {
+        let data = b"HTTP/1.0 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+        let mut reader = BufReader::new(MockIoBuilder::new().read(data).build());
+        let err = HttpAdaptedResponse::parse(&mut reader, 1024)
+            .await
+            .unwrap_err();
+        std::assert_matches!(err, HttpResponseParseError::TransferEncodingOnHttp10);
     }
 
     #[tokio::test]

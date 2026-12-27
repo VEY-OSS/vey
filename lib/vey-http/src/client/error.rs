@@ -29,6 +29,8 @@ pub enum HttpResponseParseError {
     InvalidHeaderLine(HttpLineParseError),
     #[error("invalid transfer-encoding value: {0}")]
     InvalidTransferEncoding(InvalidTransferEncodingValue),
+    #[error("transfer-encoding on HTTP/1.0 response")]
+    TransferEncodingOnHttp10,
     #[error("invalid content length")]
     InvalidContentLength,
     #[error("invalid upgrade protocol: {0}")]
