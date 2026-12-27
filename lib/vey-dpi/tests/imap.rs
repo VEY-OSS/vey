@@ -135,6 +135,27 @@ fn invalid_ending_missing_cr() {
 }
 
 #[test]
+fn lowercase_ok_greeting_is_imap() {
+    const DATA: &[u8] = b"* ok Server ready\r\n";
+    let protocol = check_imap_greeting(DATA, None).unwrap();
+    assert_eq!(protocol, Protocol::Imap);
+}
+
+#[test]
+fn mixed_case_preauth_greeting_is_imap() {
+    const DATA: &[u8] = b"* PreAuth Logged in\r\n";
+    let protocol = check_imap_greeting(DATA, None).unwrap();
+    assert_eq!(protocol, Protocol::Imap);
+}
+
+#[test]
+fn lowercase_bye_greeting_is_imap() {
+    const DATA: &[u8] = b"* bye Autologout\r\n";
+    let protocol = check_imap_greeting(DATA, None).unwrap();
+    assert_eq!(protocol, Protocol::Imap);
+}
+
+#[test]
 fn invalid_ending_missing_lf() {
     const DATA: &[u8] = b"* OK Missing LF\r";
     let result = check_imap_greeting(DATA, None);

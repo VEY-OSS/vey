@@ -47,28 +47,28 @@ impl ProtocolInspectState {
         }
 
         match data[2] {
-            b'O' => {
+            b'O' | b'o' => {
                 // "OK"
-                if data[3] != b'K' {
+                if data[3] != b'K' && data[3] != b'k' {
                     self.exclude_current();
                     return Ok(None);
                 }
             }
-            b'P' => {
+            b'P' | b'p' => {
                 // "PREAUTH"
                 if data_len < PREAUTH_MIN_DATA_LEN {
                     return Err(ProtocolInspectError::NeedMoreData(
                         PREAUTH_MIN_DATA_LEN - data_len,
                     ));
                 }
-                if !data[2..].starts_with(b"PREAUTH") {
+                if !data[2..9].eq_ignore_ascii_case(b"PREAUTH") {
                     self.exclude_current();
                     return Ok(None);
                 }
             }
-            b'B' => {
+            b'B' | b'b' => {
                 // "BYE"
-                if data[3] != b'Y' || data[4] != b'E' {
+                if (data[3] != b'Y' && data[3] != b'y') || (data[4] != b'E' && data[4] != b'e') {
                     self.exclude_current();
                     return Ok(None);
                 }
