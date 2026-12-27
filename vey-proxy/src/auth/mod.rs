@@ -20,6 +20,9 @@ use site::UserSites;
 mod user;
 pub(crate) use user::{TenantContext, User, UserContext};
 
+pub(crate) type UnmanagedUserMap =
+    std::sync::Mutex<ahash::AHashMap<arcstr::ArcStr, std::sync::Arc<User>>>;
+
 mod group;
 pub(crate) use group::{FactsUserGroup, UserGroup};
 
