@@ -181,7 +181,7 @@ impl LdapAuthPool {
     fn check(&mut self) {
         if self.expected_idle_count > self.config.connection_pool.min_idle_count() {
             let decrease =
-                (self.config.connection_pool.min_idle_count() - self.expected_idle_count) / 4;
+                (self.expected_idle_count - self.config.connection_pool.min_idle_count()) / 4;
             if decrease > 0 {
                 self.expected_idle_count -= decrease;
             } else {
