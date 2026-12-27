@@ -14,7 +14,7 @@ use vey_codec::ldap::{LdapResult, LdapSequence};
 use vey_io_ext::openssl::MaybeSslStream;
 use vey_io_ext::{AsyncStream, LimitedWriteExt};
 
-use super::{LdapAuthRequest, LdapConnector};
+use super::{LdapAuthReply, LdapAuthRequest, LdapConnector};
 use crate::auth::group::ldap::{LdapMessageReceiver, SimpleBindRequestEncoder};
 use crate::config::auth::LdapUserGroupConfig;
 
@@ -117,7 +117,11 @@ impl LdapAuthTask {
                         return Err(anyhow!("recv ldap response message error: {e}"));
                     }
                     Err(_) => {
-                        let _ = r.result_sender.send(None);
+                        if r.retry {
+                            self.pending_request = Some(r);
+                        } else {
+                            let _ = r.result_sender.send(LdapAuthReply::Timeout);
+                        }
                         return Err(anyhow!("recv ldap response message timed out"));
                     }
                 }
@@ -216,10 +220,12 @@ impl LdapAuthTask {
         let data = rsp_sequence.data();
         let result = LdapResult::parse(data)?;
         if result.is_success() {
-            let _ = r.result_sender.send(Some((r.username, r.password)));
+            let _ = r
+                .result_sender
+                .send(LdapAuthReply::Passed(r.username, r.password));
         } else {
             // TODO log error
-            let _ = r.result_sender.send(None);
+            let _ = r.result_sender.send(LdapAuthReply::Denied);
         }
         Ok(())
     }
