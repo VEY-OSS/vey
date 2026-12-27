@@ -134,3 +134,162 @@ impl LdapUserGroup {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    use arc_swap::ArcSwapOption;
+    use saphyr::{LoadableYamlNode, Yaml};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+    use vey_types::auth::{Password, UserAuthError};
+    use vey_types::metrics::NodeName;
+
+    use super::*;
+    use crate::config::auth::LdapUserGroupConfig;
+
+    #[derive(Clone, Copy)]
+    enum MockBindAction {
+        Success,
+        Denied,
+        Hang,
+        HangThenSuccess,
+    }
+
+    async fn spawn_mock_ldap(action: MockBindAction) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let accepted = Arc::new(AtomicUsize::new(0));
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    return;
+                };
+                let nth = accepted.fetch_add(1, Ordering::Relaxed);
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 1024];
+                    loop {
+                        let Ok(n) = stream.read(&mut buf).await else {
+                            return;
+                        };
+                        if n == 0 {
+                            return;
+                        }
+                        if n < 5 || buf[0] != 0x30 || buf[2] != 0x02 {
+                            continue;
+                        }
+                        // Unbind is 0x42; ignore it and keep the connection.
+                        if n >= 6 && buf[5] == 0x42 {
+                            continue;
+                        }
+                        let message_id = buf[4];
+                        let hang = match action {
+                            MockBindAction::Hang => true,
+                            MockBindAction::HangThenSuccess => nth == 0,
+                            MockBindAction::Success | MockBindAction::Denied => false,
+                        };
+                        if hang {
+                            tokio::time::sleep(Duration::from_secs(30)).await;
+                            return;
+                        }
+                        let result_code = match action {
+                            MockBindAction::Denied => 0x31,
+                            _ => 0x00,
+                        };
+                        let response = [
+                            0x30,
+                            0x0c,
+                            0x02,
+                            0x01,
+                            message_id,
+                            0x61,
+                            0x07,
+                            0x0a,
+                            0x01,
+                            result_code,
+                            0x04,
+                            0x00,
+                            0x04,
+                            0x00,
+                        ];
+                        if stream.write_all(&response).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        port
+    }
+
+    async fn ldap_group(name: &str, port: u16) -> Arc<LdapUserGroup> {
+        let yaml = format!(
+            concat!(
+                "name: {name}\n",
+                "ldap_url: ldap://127.0.0.1:{port}/dc=example,dc=com\n",
+                "response_timeout: 200ms\n",
+                "queue_wait_timeout: 3s\n",
+                "connection_pool:\n",
+                "  min_idle_count: 1\n",
+                "  max_idle_count: 2\n",
+                "static_users:\n",
+                "  - name: alice\n",
+            ),
+            name = name,
+            port = port,
+        );
+        let docs = Yaml::load_from_str(&yaml).unwrap();
+        let Yaml::Mapping(map) = &docs[0] else {
+            panic!("expected map");
+        };
+        let config = LdapUserGroupConfig::parse(map, None).unwrap();
+        LdapUserGroup::new_with_config(config).await.unwrap()
+    }
+
+    async fn check_alice(group: &LdapUserGroup) -> Result<(), UserAuthError> {
+        let server = NodeName::new_static("test-server");
+        let tags = Arc::new(ArcSwapOption::new(None));
+        let password = Password::from_original("secret").unwrap();
+        group
+            .check_user_with_password("alice", &password, &server, &tags)
+            .await
+            .map(|_| ())
+    }
+
+    #[tokio::test]
+    async fn bind_success_accepts_user() {
+        let port = spawn_mock_ldap(MockBindAction::Success).await;
+        let group = ldap_group("ldap-bind-ok", port).await;
+        check_alice(&group).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn bind_denied_is_token_not_match() {
+        let port = spawn_mock_ldap(MockBindAction::Denied).await;
+        let group = ldap_group("ldap-bind-denied", port).await;
+        assert!(matches!(
+            check_alice(&group).await,
+            Err(UserAuthError::TokenNotMatch)
+        ));
+    }
+
+    #[tokio::test]
+    async fn bind_response_timeout_is_remote_timeout() {
+        let port = spawn_mock_ldap(MockBindAction::Hang).await;
+        let group = ldap_group("ldap-bind-timeout", port).await;
+        assert!(matches!(
+            check_alice(&group).await,
+            Err(UserAuthError::RemoteTimeout)
+        ));
+    }
+
+    #[tokio::test]
+    async fn bind_response_timeout_retries_once() {
+        let port = spawn_mock_ldap(MockBindAction::HangThenSuccess).await;
+        let group = ldap_group("ldap-bind-retry", port).await;
+        check_alice(&group).await.unwrap();
+    }
+}

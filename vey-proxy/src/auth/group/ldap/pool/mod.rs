@@ -26,11 +26,17 @@ enum PoolCommand {
     ConnectionClosed,
 }
 
+enum LdapAuthReply {
+    Passed(String, Password),
+    Denied,
+    Timeout,
+}
+
 struct LdapAuthRequest {
     username: String,
     password: Password,
     retry: bool,
-    result_sender: oneshot::Sender<Option<(String, Password)>>,
+    result_sender: oneshot::Sender<LdapAuthReply>,
 }
 
 pub(super) struct LdapAuthPoolHandle {
@@ -73,7 +79,7 @@ impl LdapAuthPoolHandle {
         let _ = self.req_sender.send(req).await;
 
         match tokio::time::timeout(self.config.queue_wait_timeout, receiver).await {
-            Ok(Ok(Some((username, password)))) => {
+            Ok(Ok(LdapAuthReply::Passed(username, password))) => {
                 crate::auth::cache::save_user_password(
                     self.config.basic_config().name(),
                     self.config.cache_user_count,
@@ -83,7 +89,8 @@ impl LdapAuthPoolHandle {
                 );
                 Ok(())
             }
-            Ok(Ok(None)) => Err(UserAuthError::TokenNotMatch),
+            Ok(Ok(LdapAuthReply::Denied)) => Err(UserAuthError::TokenNotMatch),
+            Ok(Ok(LdapAuthReply::Timeout)) => Err(UserAuthError::RemoteTimeout),
             Ok(Err(_)) => Err(UserAuthError::RemoteError),
             Err(_) => Err(UserAuthError::RemoteTimeout),
         }
