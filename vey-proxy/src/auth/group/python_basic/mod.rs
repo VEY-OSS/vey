@@ -284,9 +284,32 @@ mod tests {
     use super::*;
     use crate::config::auth::PythonBasicUserGroupConfig;
 
+    fn ensure_main_runtime() {
+        static START: std::sync::Once = std::sync::Once::new();
+        START.call_once(|| {
+            let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
+            std::thread::Builder::new()
+                .name("vey-python-test-runtime".into())
+                .spawn(move || {
+                    let rt = tokio::runtime::Builder::new_multi_thread()
+                        .worker_threads(1)
+                        .enable_all()
+                        .build()
+                        .expect("python test runtime");
+                    rt.block_on(async move {
+                        vey_daemon::runtime::set_main_handle();
+                        ready_tx.send(()).expect("python test runtime ready");
+                        std::future::pending::<()>().await;
+                    });
+                })
+                .expect("spawn python test runtime");
+            ready_rx.recv().expect("python test runtime ready");
+        });
+    }
+
     #[tokio::test]
     async fn verified_user_without_local_config_uses_unmanaged_template() {
-        vey_daemon::runtime::set_main_handle();
+        ensure_main_runtime();
 
         let dir = std::env::temp_dir().join(format!("vey-python-unmanaged-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -370,7 +393,7 @@ mod tests {
 
     #[tokio::test]
     async fn reload_keeps_cached_unmanaged_user() {
-        vey_daemon::runtime::set_main_handle();
+        ensure_main_runtime();
 
         let dir = std::env::temp_dir().join(format!(
             "vey-python-unmanaged-reload-{}",
