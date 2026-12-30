@@ -69,6 +69,9 @@ impl<T: SyncOperation> SyncOperation for TokioAsyncOperation<T> {
 
 impl<T: SyncOperation> AsyncOperation for TokioAsyncOperation<T> {
     fn track_raw_fd(&mut self, fd: RawFd) -> io::Result<()> {
+        if self.tracked_fds.iter().any(|v| fd.eq(v.get_ref())) {
+            return Ok(());
+        }
         // SAFETY: OpenSSL just reported `fd` as an added async wait descriptor.
         // It stays open until `untrack_raw_fd` drops this `AsyncFd`, and
         // `RawFd::as_raw_fd` returns that same value.

@@ -65,14 +65,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SslAcceptor<S> {
             return Poll::Ready(Ok(()));
         }
 
-        if !async_engine.is_poll_pending() {
-            return Poll::Ready(Ok(()));
-        }
-
         match self.inner.accept() {
             Ok(_) => Poll::Ready(Ok(())),
             Err(e) => match e.code() {
-                ErrorCode::WANT_READ | ErrorCode::WANT_WRITE => Poll::Pending,
+                ErrorCode::WANT_READ | ErrorCode::WANT_WRITE => Poll::Ready(Ok(())),
                 ErrorCode::WANT_ASYNC => async_engine.poll_ready(self.inner.ssl(), cx),
                 ErrorCode::WANT_ASYNC_JOB => Poll::Ready(Ok(())),
                 _ => Poll::Ready(Err(e

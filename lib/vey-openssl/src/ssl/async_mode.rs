@@ -110,7 +110,6 @@ pub(crate) struct AsyncEnginePoller {
     tracked_fds: Vec<AsyncFd<RawFd>>,
     #[cfg(ossl300)]
     atomic_waker: Arc<AtomicWaker>,
-    poll_pending: bool,
     retry: RetryLater,
 }
 
@@ -120,7 +119,6 @@ impl AsyncEnginePoller {
         if ssl.is_async() {
             Ok(Some(AsyncEnginePoller {
                 tracked_fds: Vec::with_capacity(1),
-                poll_pending: false,
                 retry: RetryLater::default(),
             }))
         } else {
@@ -140,13 +138,8 @@ impl AsyncEnginePoller {
         Ok(Some(AsyncEnginePoller {
             tracked_fds: Vec::with_capacity(1),
             atomic_waker,
-            poll_pending: false,
             retry: RetryLater::default(),
         }))
-    }
-
-    pub(crate) fn is_poll_pending(&self) -> bool {
-        self.poll_pending
     }
 
     #[cfg(ossl300)]
@@ -156,15 +149,18 @@ impl AsyncEnginePoller {
 
     fn poll_ready_by_fds(&mut self, ssl: &SslRef, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         let (add, del) = ssl.get_changed_fds().map_err(io::Error::other)?;
+        for fd in del {
+            self.tracked_fds.retain(|v| fd.ne(v.get_ref()));
+        }
         for fd in add {
+            if self.tracked_fds.iter().any(|v| fd.eq(v.get_ref())) {
+                continue;
+            }
             // SAFETY: OpenSSL just reported `fd` via SSL_get_changed_async_fds.
             // It stays open until the matching delete drops this `AsyncFd`, and
             // `RawFd::as_raw_fd` returns that same value.
             let async_fd = unsafe { AsyncFd::register_with_interest(fd, Interest::READABLE) }?;
             self.tracked_fds.push(async_fd);
-        }
-        for fd in del {
-            self.tracked_fds.retain(|v| fd.ne(v.get_ref()));
         }
 
         match poll_readable(&mut self.tracked_fds, cx) {
@@ -172,7 +168,6 @@ impl AsyncEnginePoller {
             Poll::Pending => {}
         }
 
-        self.poll_pending = true;
         Poll::Pending
     }
 
@@ -186,8 +181,6 @@ impl AsyncEnginePoller {
         ssl: &SslRef,
         cx: &mut Context<'_>,
     ) -> Poll<io::Result<()>> {
-        self.poll_pending = false;
-
         self.poll_ready_by_fds(ssl, cx)
     }
 
@@ -197,21 +190,15 @@ impl AsyncEnginePoller {
         ssl: &SslRef,
         cx: &mut Context<'_>,
     ) -> Poll<io::Result<()>> {
-        self.poll_pending = false;
-
         match ssl.async_status() {
             ffi::ASYNC_STATUS_UNSUPPORTED => self.poll_ready_by_fds(ssl, cx),
             ffi::ASYNC_STATUS_ERR => Poll::Ready(Err(io::Error::other(ErrorStack::get()))),
             ffi::ASYNC_STATUS_OK => {
                 // submitted, wait for the callback
-                self.poll_pending = true;
                 Poll::Pending
             }
             ffi::ASYNC_STATUS_EAGAIN => match self.poll_retry_later(cx) {
-                Poll::Pending => {
-                    self.poll_pending = true;
-                    Poll::Pending
-                }
+                Poll::Pending => Poll::Pending,
                 Poll::Ready(()) => Poll::Ready(Ok(())),
             },
             r => Poll::Ready(Err(io::Error::other(format!(

@@ -172,11 +172,11 @@ impl<T: AsyncOperation> TaskState<T> {
                 ffi::ASYNC_PAUSE => {
                     let action = unsafe { &mut *self.action.get() };
                     let (add, del) = self.wait_ctx.get_changed_fds()?;
-                    for fd in add {
-                        action.operation.track_raw_fd(fd)?;
-                    }
                     for fd in del {
                         action.operation.untrack_raw_fd(fd);
+                    }
+                    for fd in add {
+                        action.operation.track_raw_fd(fd)?;
                     }
                     ready!(action.operation.poll_ready_fds(cx))?;
                 }
@@ -212,11 +212,11 @@ impl<T: AsyncOperation> TaskState<T> {
                     match self.wait_ctx.get_callback_status() {
                         ffi::ASYNC_STATUS_UNSUPPORTED => {
                             let (add, del) = self.wait_ctx.get_changed_fds()?;
-                            for fd in add {
-                                action.operation.track_raw_fd(fd)?;
-                            }
                             for fd in del {
                                 action.operation.untrack_raw_fd(fd);
+                            }
+                            for fd in add {
+                                action.operation.track_raw_fd(fd)?;
                             }
                             ready!(action.operation.poll_ready_fds(cx))?;
                         }
