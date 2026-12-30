@@ -25,6 +25,7 @@ v1.14.6:
  - BUG FIX: ``Expect: 100-continue`` is recognized regardless of case
  - BUG FIX: stream inspection samples the task audit ratio once
  - BUG FIX: TLS interception session cache is keyed by SNI
+ - BUG FIX: rustls client and server configs are built with the selected crypto provider
 
 v1.14.5:
  - BUG FIX: a blocked UDP session stops even while packets are flowing

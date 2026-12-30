@@ -3653,7 +3653,6 @@ version = "0.3.0"
 dependencies = [
  "anyhow",
  "redis",
- "rustls",
  "rustls-pki-types",
  "saphyr",
  "tokio",
@@ -3977,6 +3976,7 @@ dependencies = [
  "url",
  "variant-ssl",
  "variant-ssl-sys",
+ "vey-rustls-provider",
  "vey-std-ext",
  "webpki-roots",
  "zeroize",

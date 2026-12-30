@@ -1,12 +1,12 @@
 /*
  * SPDX-License-Identifier: Apache-2.0
  * SPDX-FileCopyrightText: 2023-2025 ByteDance and/or its affiliates.
+ * SPDX-FileCopyrightText: 2026 VEY-OSS Developers.
  */
 
 use std::sync::Arc;
 
 use anyhow::anyhow;
-use rustls::crypto::CryptoProvider;
 use rustls::server::{ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
 
@@ -25,10 +25,8 @@ impl MultipleCertResolver {
     }
 
     pub fn push_cert_pair(&mut self, pair: &RustlsCertificatePair) -> anyhow::Result<()> {
-        let Some(provider) = CryptoProvider::get_default() else {
-            return Err(anyhow!("no rustls provider registered"));
-        };
-        let ck = CertifiedKey::from_der(pair.certs_owned(), pair.key_owned(), provider)
+        let provider = vey_rustls_provider::default_provider();
+        let ck = CertifiedKey::from_der(pair.certs_owned(), pair.key_owned(), &provider)
             .map_err(|e| anyhow!("failed to load cert pair: {e}"))?;
         self.keys.push(Arc::new(ck));
         Ok(())
