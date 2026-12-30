@@ -4,6 +4,7 @@
  */
 
 use std::net::SocketAddr;
+use std::path::Path;
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -170,9 +171,9 @@ impl UserGroup {
         match self {
             UserGroup::Basic(v) => v.base().foreach_user(f),
             UserGroup::Facts(v) => v.base().foreach_user(f),
-            UserGroup::Ldap(v) => v.base().foreach_user(f),
+            UserGroup::Ldap(v) => v.foreach_user(f),
             #[cfg(feature = "python")]
-            UserGroup::PythonBasic(v) => v.base().foreach_user(f),
+            UserGroup::PythonBasic(v) => v.foreach_user(f),
         }
     }
 
@@ -459,7 +460,7 @@ where
         let basic_config = self.config.basic_config();
         // we should avoid corrupt write at process exit
         if !basic_config.dynamic_cache.as_os_str().is_empty()
-            && let Some(Err(e)) = crate::control::run_protected_io(tokio::fs::write(
+            && let Some(Err(e)) = crate::control::run_protected_io(write_dynamic_user_cache(
                 &basic_config.dynamic_cache,
                 contents,
             ))
@@ -506,17 +507,20 @@ where
             .map(|user| (user.clone(), UserType::Anonymous))
     }
 
-    fn get_user(&self, username: &str) -> Option<(Arc<User>, UserType)> {
+    pub(super) fn get_named_user(&self, username: &str) -> Option<(Arc<User>, UserType)> {
         if let Some(user) = self.static_users.get(username) {
             return Some((Arc::clone(user), UserType::Static));
         }
 
         let dynamic_users = self.dynamic_users.load();
-        if let Some(user) = dynamic_users.get(username) {
-            return Some((Arc::clone(user), UserType::Dynamic));
-        }
+        dynamic_users
+            .get(username)
+            .map(|user| (Arc::clone(user), UserType::Dynamic))
+    }
 
-        self.get_anonymous_user()
+    fn get_user(&self, username: &str) -> Option<(Arc<User>, UserType)> {
+        self.get_named_user(username)
+            .or_else(|| self.get_anonymous_user())
     }
 
     fn stop_fetch_job(&self) {
@@ -525,12 +529,15 @@ where
         }
     }
 
-    fn foreach_user<F>(&self, mut f: F)
+    pub(super) fn foreach_user<F>(&self, mut f: F)
     where
         F: FnMut(&str, &Arc<User>),
     {
         self.foreach_static_user(&mut f);
         self.foreach_dynamic_user(&mut f);
+        if let Some(user) = &self.anonymous_user {
+            f(user.name(), user);
+        }
     }
 
     fn foreach_static_user<F>(&self, mut f: F)
@@ -586,6 +593,26 @@ where
     }
 }
 
+async fn write_dynamic_user_cache(path: &Path, contents: &str) -> std::io::Result<()> {
+    let mut options = tokio::fs::OpenOptions::new();
+    options.write(true).create(true);
+    #[cfg(unix)]
+    {
+        options.mode(0o600);
+    }
+    let mut file = options.open(path).await?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))
+            .await?;
+    }
+    file.set_len(0).await?;
+    tokio::io::AsyncWriteExt::write_all(&mut file, contents.as_bytes()).await?;
+    tokio::io::AsyncWriteExt::flush(&mut file).await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -608,10 +635,11 @@ mod tests {
     fn failing_tls_site() -> UserSiteConfig {
         let mut builder = OpensslClientConfigBuilder::default();
         builder.set_key_exchange_groups("not-a-real-curve".to_string());
-        let mut site = UserSiteConfig::default();
-        site.id = NodeName::new_static("bad-site");
-        site.tls_client = Some(builder);
-        site
+        UserSiteConfig {
+            id: NodeName::new_static("bad-site"),
+            tls_client: Some(builder),
+            ..Default::default()
+        }
     }
 
     fn group_config(name: &NodeName, users: Vec<UserConfig>) -> BasicUserGroupConfig {
@@ -673,5 +701,42 @@ mod tests {
         assert!(alice.is_blocked());
         let (new_alice, _) = reloaded.base().get_named_user("alice").unwrap();
         assert!(new_alice.is_blocked());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn dynamic_user_cache_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("vey-dynamic-cache-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache = dir.join("users.json");
+        let _ = std::fs::remove_file(&cache);
+
+        let name = NodeName::new_static("dynamic-cache-mode");
+        let mut config = group_config(&name, vec![]);
+        config.dynamic_cache = cache.clone();
+        let group = BasicUserGroup::new_with_config(config).await.unwrap();
+
+        group
+            .base()
+            .publish_dynamic_users(r#"[{"name":"alice"}]"#)
+            .await
+            .unwrap();
+        let mode = std::fs::metadata(&cache).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+
+        std::fs::set_permissions(&cache, std::fs::Permissions::from_mode(0o644)).unwrap();
+        group
+            .base()
+            .publish_dynamic_users(r#"[{"name":"bob"}]"#)
+            .await
+            .unwrap();
+        let mode = std::fs::metadata(&cache).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+
+        let contents = std::fs::read_to_string(&cache).unwrap();
+        assert!(contents.contains("bob"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

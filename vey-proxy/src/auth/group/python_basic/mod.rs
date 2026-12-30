@@ -6,12 +6,13 @@
 use std::collections::hash_map::Entry;
 use std::ffi::CString;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ahash::AHashMap;
 use anyhow::anyhow;
 use arc_swap::ArcSwapOption;
 use arcstr::ArcStr;
+use jiff::Timestamp;
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 
@@ -19,7 +20,7 @@ use vey_types::auth::{Password, UserAuthError};
 use vey_types::metrics::{MetricTagMap, NodeName};
 
 use super::BaseUserGroup;
-use crate::auth::{User, UserContext, UserType};
+use crate::auth::{UnmanagedUserMap, User, UserContext, UserType};
 use crate::config::auth::{PythonBasicUserGroupConfig, UserGroupConfig};
 
 const FN_NAME_CHECK_PASSWORD: &str = "check_password";
@@ -28,12 +29,23 @@ const VAR_NAME_FILE: &str = "__file__";
 
 pub(crate) struct PythonBasicUserGroup {
     base: BaseUserGroup<PythonBasicUserGroupConfig>,
-    unmanaged_users: Mutex<AHashMap<ArcStr, Arc<User>>>,
+    unmanaged_users: Arc<UnmanagedUserMap>,
 }
 
 impl PythonBasicUserGroup {
     pub(super) fn base(&self) -> &BaseUserGroup<PythonBasicUserGroupConfig> {
         &self.base
+    }
+
+    pub(super) fn foreach_user<F>(&self, mut f: F)
+    where
+        F: FnMut(&str, &Arc<User>),
+    {
+        self.base.foreach_user(&mut f);
+        let unmanaged_users = self.unmanaged_users.lock().unwrap();
+        for (name, user) in unmanaged_users.iter() {
+            f(name, user);
+        }
     }
 
     pub(super) fn clone_config(&self) -> PythonBasicUserGroupConfig {
@@ -46,16 +58,29 @@ impl PythonBasicUserGroup {
         let base = BaseUserGroup::new_with_config(config).await?;
         Ok(Arc::new(PythonBasicUserGroup {
             base,
-            unmanaged_users: Default::default(),
+            unmanaged_users: Arc::new(UnmanagedUserMap::new(AHashMap::new())),
         }))
     }
 
     pub(super) fn reload(&self, config: PythonBasicUserGroupConfig) -> anyhow::Result<Arc<Self>> {
         let base = self.base.reload(config)?;
-        Ok(Arc::new(PythonBasicUserGroup {
+        let group = PythonBasicUserGroup {
             base,
-            unmanaged_users: Default::default(),
-        }))
+            unmanaged_users: Arc::new(UnmanagedUserMap::new(AHashMap::new())),
+        };
+        if let Some(unmanaged_user_config) = &group.base.config.unmanaged_user {
+            let datetime_now = Timestamp::now();
+            let mut new_unmanaged_users = self.unmanaged_users.lock().unwrap().clone();
+            new_unmanaged_users.retain(|name, _| group.base.get_named_user(name).is_none());
+            for user in new_unmanaged_users.values_mut() {
+                *user = Arc::new(user.new_for_reload(unmanaged_user_config, &datetime_now)?);
+            }
+            for user in new_unmanaged_users.values() {
+                user.commit_reload_shared_state();
+            }
+            *group.unmanaged_users.lock().unwrap() = new_unmanaged_users;
+        }
+        Ok(Arc::new(group))
     }
 
     pub(super) async fn check_user_with_password(
@@ -244,4 +269,128 @@ fn load_py_code<'py>(
     code.setattr(VAR_NAME_FILE, path.display().to_string())
         .map_err(|e| anyhow!("failed to set {VAR_NAME_FILE} to {}: {e}", path.display()))?;
     Ok(code)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use arc_swap::ArcSwapOption;
+    use saphyr::{LoadableYamlNode, Yaml};
+    use vey_types::auth::Password;
+    use vey_types::metrics::NodeName;
+    use vey_yaml::YamlDocPosition;
+
+    use super::*;
+    use crate::config::auth::PythonBasicUserGroupConfig;
+
+    fn ensure_main_runtime() {
+        static START: std::sync::Once = std::sync::Once::new();
+        START.call_once(|| {
+            let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
+            std::thread::Builder::new()
+                .name("vey-python-test-runtime".into())
+                .spawn(move || {
+                    let rt = tokio::runtime::Builder::new_multi_thread()
+                        .worker_threads(1)
+                        .enable_all()
+                        .build()
+                        .expect("python test runtime");
+                    rt.block_on(async move {
+                        vey_daemon::runtime::set_main_handle();
+                        ready_tx.send(()).expect("python test runtime ready");
+                        std::future::pending::<()>().await;
+                    });
+                })
+                .expect("spawn python test runtime");
+            ready_rx.recv().expect("python test runtime ready");
+        });
+    }
+
+    #[tokio::test]
+    async fn reload_keeps_cached_unmanaged_user() {
+        ensure_main_runtime();
+
+        let dir = std::env::temp_dir().join(format!(
+            "vey-python-unmanaged-reload-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("check.py");
+        std::fs::write(
+            &script,
+            "def check_password(username, password):\n    return password == 'secret'\n",
+        )
+        .unwrap();
+
+        let yaml = format!(
+            concat!(
+                "name: python-unmanaged-reload\n",
+                "type: python_basic\n",
+                "script: {}\n",
+                "unmanaged_user:\n",
+                "  name: unmanaged\n",
+                "  request_max_alive: 22\n",
+            ),
+            script.display()
+        );
+        let docs = Yaml::load_from_str(&yaml).unwrap();
+        let Yaml::Mapping(map) = &docs[0] else {
+            panic!("expected map");
+        };
+        let config = PythonBasicUserGroupConfig::parse(
+            map,
+            Some(YamlDocPosition {
+                path: dir.join("main.yaml"),
+                index: 0,
+            }),
+        )
+        .unwrap();
+        let group = PythonBasicUserGroup::new_with_config(config).await.unwrap();
+        let server = NodeName::new_static("test-server");
+        let tags = Arc::new(ArcSwapOption::new(None));
+        let password = Password::from_original("secret").unwrap();
+
+        group
+            .check_user_with_password("ldap-user", &password, &server, &tags)
+            .await
+            .unwrap();
+
+        let reload_yaml = format!(
+            concat!(
+                "name: python-unmanaged-reload\n",
+                "type: python_basic\n",
+                "script: {}\n",
+                "unmanaged_user:\n",
+                "  name: unmanaged\n",
+                "  request_max_alive: 44\n",
+            ),
+            script.display()
+        );
+        let docs = Yaml::load_from_str(&reload_yaml).unwrap();
+        let Yaml::Mapping(map) = &docs[0] else {
+            panic!("expected map");
+        };
+        let reload_config = PythonBasicUserGroupConfig::parse(
+            map,
+            Some(YamlDocPosition {
+                path: dir.join("main.yaml"),
+                index: 0,
+            }),
+        )
+        .unwrap();
+        let group = group.reload(reload_config).unwrap();
+
+        let mut names = Vec::new();
+        group.foreach_user(|name, _| names.push(name.to_owned()));
+        assert_eq!(names, vec!["ldap-user".to_owned()]);
+
+        let unmanaged = group
+            .check_user_with_password("ldap-user", &password, &server, &tags)
+            .await
+            .unwrap();
+        assert_eq!(unmanaged.user_config().request_alive_max, 44);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

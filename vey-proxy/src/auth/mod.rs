@@ -1,6 +1,7 @@
 /*
  * SPDX-License-Identifier: Apache-2.0
  * SPDX-FileCopyrightText: 2023-2025 ByteDance and/or its affiliates.
+ * SPDX-FileCopyrightText: 2026 VEY-OSS Developers.
  */
 
 mod ops;
@@ -18,6 +19,9 @@ use site::UserSites;
 
 mod user;
 pub(crate) use user::{User, UserContext};
+
+pub(crate) type UnmanagedUserMap =
+    std::sync::Mutex<ahash::AHashMap<arcstr::ArcStr, std::sync::Arc<User>>>;
 
 mod group;
 pub(crate) use group::{FactsUserGroup, UserGroup};
