@@ -112,7 +112,11 @@ jobs:
           working_directory: vey
           command: |
             source /etc/os-release
-            cloudsmith push deb vey-oss/rolling/${ID}/${VERSION_CODENAME} DEBS/<< pipeline.parameters.package >>_<< pipeline.parameters.version >>-*.deb
+            REPO=rolling
+            case "<< pipeline.git.branch >>" in
+              lts/*) REPO=lts ;;
+            esac
+            cloudsmith push deb vey-oss/${REPO}/${ID}/${VERSION_CODENAME} DEBS/<< pipeline.parameters.package >>_<< pipeline.parameters.version >>-*.deb
   build-rpm-dnf:
     parameters:
       image:
@@ -166,7 +170,11 @@ jobs:
           command: |
             VERSION=$(rpm --eval "%{dist}" | sed 's/[.]el\(.*\)/\1/')
             RPM_ARCH=$(rpm --eval "%{_arch}")
-            cloudsmith push rpm vey-oss/rolling/el/$VERSION ~/rpmbuild/RPMS/${RPM_ARCH}/<< pipeline.parameters.package >>-<< pipeline.parameters.version >>-*.rpm
+            REPO=rolling
+            case "<< pipeline.git.branch >>" in
+              lts/*) REPO=lts ;;
+            esac
+            cloudsmith push rpm vey-oss/${REPO}/el/$VERSION ~/rpmbuild/RPMS/${RPM_ARCH}/<< pipeline.parameters.package >>-<< pipeline.parameters.version >>-*.rpm
   build-rpm-zypper:
     parameters:
       image:
@@ -209,7 +217,11 @@ jobs:
           command: |
             source /etc/os-release
             RPM_ARCH=$(rpm --eval "%{_arch}")
-            cloudsmith push rpm vey-oss/rolling/opensuse/$VERSION /usr/src/packages/RPMS/${RPM_ARCH}/<< pipeline.parameters.package >>-<< pipeline.parameters.version >>-*.rpm
+            REPO=rolling
+            case "<< pipeline.git.branch >>" in
+              lts/*) REPO=lts ;;
+            esac
+            cloudsmith push rpm vey-oss/${REPO}/opensuse/$VERSION /usr/src/packages/RPMS/${RPM_ARCH}/<< pipeline.parameters.package >>-<< pipeline.parameters.version >>-*.rpm
 
 workflows:
   build-package:
