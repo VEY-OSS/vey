@@ -1623,9 +1623,9 @@ checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
 name = "openssl-src"
-version = "400.1.0+4.1.0"
+version = "400.1.1+4.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "beb32669a3bd9a4c093f25e7a91a39e6ccc8cf66f60e5acc3c6e1dbd5140ee0e"
+checksum = "3d7dbf75536463b8819db223632b7feac23407bdb4297487b19973883726e4de"
 dependencies = [
  "cc",
 ]
@@ -2591,9 +2591,9 @@ dependencies = [
 
 [[package]]
 name = "variant-ssl"
-version = "0.18.11"
+version = "0.18.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1a5e50711f2edf60d3b06c44469e0502ee6c083f1990743f5169ee921defe8ba"
+checksum = "23db68550b1b6b8cb22f183c3a24e7321048111ed6223d3421822b4f7cde6866"
 dependencies = [
  "bitflags",
  "cfg-if",
@@ -2606,9 +2606,9 @@ dependencies = [
 
 [[package]]
 name = "variant-ssl-sys"
-version = "0.18.11"
+version = "0.18.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b51c7f43db0b6bfde4d5ce29f617961dafce81db5cc1102bb2661429bf67b30e"
+checksum = "cf7055ccbcc185c45fcf5bcc03046dfd4398981634212543e348bc7c1d37cc9c"
 dependencies = [
  "aws-lc-fips-sys",
  "aws-lc-sys",
@@ -3465,9 +3465,9 @@ dependencies = [
 
 [[package]]
 name = "vey-mimalloc-sys"
-version = "0.3.3+3.7.2"
+version = "0.3.4+3.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "30819b3acf7d0c8488ded725fcdfc596ce6bedd0e8f36c09c7298919c791b734"
+checksum = "58bf68678ea85c41eaa626dc0f45a05c8fc813b96225ecdc7c33922c82755b5a"
 dependencies = [
  "bindgen",
  "cmake",
