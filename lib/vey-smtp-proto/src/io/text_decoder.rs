@@ -137,6 +137,7 @@ impl DataDecodeBuffer {
             let line = &self.buf[start..end];
             if line[0] == b'.' {
                 if line == b".\r\n" {
+                    self.start = end;
                     self.read_done = true;
                     return Poll::Ready(Ok(()));
                 }
@@ -167,6 +168,7 @@ impl DataDecodeBuffer {
         let line = &self.buf[start..end];
         if line[0] == b'.' {
             if line == b".\r\n" {
+                self.start = end;
                 self.read_done = true;
                 return Poll::Ready(Ok(()));
             }
@@ -195,6 +197,14 @@ impl DataDecodeBuffer {
             }
         }
     }
+
+    fn leftover(&self) -> &[u8] {
+        if self.read_done && self.start < self.end {
+            &self.buf[self.start..self.end]
+        } else {
+            &[]
+        }
+    }
 }
 
 pin_project! {
@@ -215,6 +225,10 @@ impl<'a, R> TextDataDecodeReader<'a, R> {
 
     pub fn finished(&self) -> bool {
         self.buf.read_done
+    }
+
+    pub fn leftover(&self) -> &[u8] {
+        self.buf.leftover()
     }
 }
 
@@ -375,5 +389,19 @@ mod test {
         assert_eq!(len, body_len as u64);
         assert_eq!(&buf, b"Line 1\r\n\r\nLine 2\r\n");
         assert!(body_deocder.finished());
+    }
+
+    #[tokio::test]
+    async fn leftover_after_end_marker_is_kept_on_a_raw_stream() {
+        let content = b"Line 1\r\n.\r\nQUIT\r\n";
+        let mut stream = tokio_test::io::Builder::new().read(content).build();
+        let mut body_decoder = TextDataDecodeReader::new(&mut stream, 1024);
+
+        let mut buf = Vec::new();
+        let len = tokio::io::copy(&mut body_decoder, &mut buf).await.unwrap();
+        assert_eq!(len, b"Line 1\r\n".len() as u64);
+        assert_eq!(&buf, b"Line 1\r\n");
+        assert!(body_decoder.finished());
+        assert_eq!(body_decoder.leftover(), b"QUIT\r\n");
     }
 }

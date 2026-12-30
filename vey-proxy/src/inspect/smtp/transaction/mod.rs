@@ -5,10 +5,12 @@
  */
 
 use std::net::IpAddr;
+use std::pin::Pin;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use anyhow::anyhow;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::time::Instant;
 
 use vey_dpi::SmtpInterceptionConfig;
@@ -121,6 +123,7 @@ impl<'a, SC: ServerConfig> Transaction<'a, SC> {
         let mut in_chunking = false;
         loop {
             buf.cmd_recv_buf.consume_line();
+            buf.refill_cmd_pending();
             let (cmd, cmd_line) = buf
                 .cmd_recv_buf
                 .recv_cmd(self.config.command_wait_timeout, clt_r, clt_w)
@@ -152,7 +155,7 @@ impl<'a, SC: ServerConfig> Transaction<'a, SC> {
                     if rsp != ReplyCode::START_MAIL_INPUT {
                         continue;
                     }
-                    self.send_txt_data(clt_r, clt_w, ups_w).await?;
+                    self.send_txt_data(buf, clt_r, clt_w, ups_w).await?;
                     let _ = self
                         .recv_relay_rsp(self.config.data_termination_timeout, buf, ups_r, clt_w)
                         .await?;
@@ -290,6 +293,7 @@ impl<'a, SC: ServerConfig> Transaction<'a, SC> {
 
     async fn send_txt_data<CR, CW, UW>(
         &self,
+        buf: &mut SmtpRelayBuf,
         clt_r: &mut CR,
         clt_w: &mut CW,
         ups_w: &mut UW,
@@ -299,6 +303,12 @@ impl<'a, SC: ServerConfig> Transaction<'a, SC> {
         CW: AsyncWrite + Unpin,
         UW: AsyncWrite + Unpin,
     {
+        let prefix = buf.cmd_recv_buf.consume_after_line(usize::MAX).to_vec();
+        let mut clt_r = PrefixReader {
+            prefix: &prefix,
+            inner: clt_r,
+        };
+
         if let Some(client) = self.ctx.audit_handle.icap_reqmod_client() {
             match client
                 .smtp_message_adaptor(
@@ -309,7 +319,7 @@ impl<'a, SC: ServerConfig> Transaction<'a, SC> {
             {
                 Ok(adapter) => {
                     return self
-                        .send_txt_data_with_adaptation(clt_r, clt_w, ups_w, adapter)
+                        .send_txt_data_with_adaptation(buf, &mut clt_r, clt_w, ups_w, adapter)
                         .await;
                 }
                 Err(e) => {
@@ -320,12 +330,15 @@ impl<'a, SC: ServerConfig> Transaction<'a, SC> {
             }
         }
 
-        let mut reader = TextDataReader::new(clt_r);
-        self.transfer_data(&mut reader, ups_w).await
+        let mut reader = TextDataReader::new(&mut clt_r);
+        self.transfer_data(&mut reader, ups_w).await?;
+        buf.push_cmd_pending(reader.leftover());
+        Ok(())
     }
 
     async fn send_txt_data_with_adaptation<CR, CW, UW>(
         &self,
+        buf: &mut SmtpRelayBuf,
         clt_r: &mut CR,
         clt_w: &mut CW,
         ups_w: &mut UW,
@@ -342,6 +355,7 @@ impl<'a, SC: ServerConfig> Transaction<'a, SC> {
         }
 
         let mut adaptation_state = ReqmodAdaptationRunState::new(Instant::now());
+        let mut leftover = Vec::new();
         match adapter
             .xfer_data(
                 &mut adaptation_state,
@@ -349,11 +363,18 @@ impl<'a, SC: ServerConfig> Transaction<'a, SC> {
                 ups_w,
                 &self.mail_from,
                 &self.mail_to,
+                &mut leftover,
             )
             .await
         {
-            Ok(ReqmodAdaptationEndState::OriginalTransferred) => Ok(()),
-            Ok(ReqmodAdaptationEndState::AdaptedTransferred) => Ok(()),
+            Ok(ReqmodAdaptationEndState::OriginalTransferred) => {
+                buf.push_cmd_pending(&leftover);
+                Ok(())
+            }
+            Ok(ReqmodAdaptationEndState::AdaptedTransferred) => {
+                buf.push_cmd_pending(&leftover);
+                Ok(())
+            }
             Ok(ReqmodAdaptationEndState::HttpErrResponse(rsp, body)) => {
                 if let Some(mut body) = body {
                     let mut body_reader = body.body_reader();
@@ -560,6 +581,30 @@ impl<'a, SC: ServerConfig> Transaction<'a, SC> {
             .write(clt_w)
             .await
             .map_err(ServerTaskError::ClientTcpWriteFailed)
+    }
+}
+
+struct PrefixReader<'a, R> {
+    prefix: &'a [u8],
+    inner: &'a mut R,
+}
+
+impl<R> AsyncRead for PrefixReader<'_, R>
+where
+    R: AsyncRead + Unpin,
+{
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        if !self.prefix.is_empty() {
+            let n = self.prefix.len().min(buf.remaining());
+            buf.put_slice(&self.prefix[..n]);
+            self.prefix = &self.prefix[n..];
+            return Poll::Ready(Ok(()));
+        }
+        Pin::new(&mut *self.inner).poll_read(cx, buf)
     }
 }
 
@@ -998,5 +1043,111 @@ mod tests {
         let mut to_client = Vec::new();
         clt_out.read_to_end(&mut to_client).await.unwrap();
         assert_eq!(to_client, b"502 Command not implemented\r\n221 Bye\r\n");
+    }
+
+    #[tokio::test]
+    async fn data_body_in_the_same_read_as_the_command_is_forwarded() {
+        let ctx = test_context();
+        let mut transaction = Transaction::new(
+            &ctx,
+            1,
+            "127.0.0.1".parse().unwrap(),
+            false,
+            false,
+            MailParam::default(),
+        );
+        let mut relay_buf = SmtpRelayBuf::default();
+        let (mut clt_in, mut clt_r) = tokio::io::duplex(4096);
+        let (mut clt_w, mut clt_out) = tokio::io::duplex(4096);
+        let (mut ups_in, mut ups_r) = tokio::io::duplex(4096);
+        let (mut ups_w, mut ups_out) = tokio::io::duplex(4096);
+
+        clt_in.write_all(b"DATA\r\nhello\r\n.\r\n").await.unwrap();
+        let intercept = transaction.relay(
+            &mut relay_buf,
+            &mut clt_r,
+            &mut clt_w,
+            &mut ups_r,
+            &mut ups_w,
+        );
+        let drive = async {
+            let got = read_at_least(&mut ups_out, b"DATA\r\n".len()).await;
+            assert_eq!(got, b"DATA\r\n");
+            ups_in.write_all(b"354 Start mail input\r\n").await.unwrap();
+            let mut body = Vec::new();
+            let mut buf = [0u8; 64];
+            while !body.windows(5).any(|w| w == b"\r\n.\r\n") && !body.ends_with(b".\r\n") {
+                let n = ups_out.read(&mut buf).await.unwrap();
+                body.extend_from_slice(&buf[..n]);
+            }
+            assert!(body.starts_with(b"hello\r\n"));
+            ups_in.write_all(b"250 queued\r\n").await.unwrap();
+        };
+        let (status, _) = tokio::time::timeout(Duration::from_secs(2), async {
+            tokio::join!(intercept, drive)
+        })
+        .await
+        .unwrap();
+        status.unwrap();
+        drop(clt_w);
+        let mut to_client = Vec::new();
+        clt_out.read_to_end(&mut to_client).await.unwrap();
+        assert_eq!(to_client, b"354 Start mail input\r\n250 queued\r\n");
+    }
+
+    #[tokio::test]
+    async fn bytes_after_data_end_marker_stay_in_the_command_buffer() {
+        let ctx = test_context();
+        let mut transaction = Transaction::new(
+            &ctx,
+            1,
+            "127.0.0.1".parse().unwrap(),
+            false,
+            false,
+            MailParam::default(),
+        );
+        let mut relay_buf = SmtpRelayBuf::default();
+        let (mut clt_in, mut clt_r) = tokio::io::duplex(4096);
+        let (mut clt_w, _clt_out) = tokio::io::duplex(4096);
+        let (mut ups_in, mut ups_r) = tokio::io::duplex(4096);
+        let (mut ups_w, mut ups_out) = tokio::io::duplex(4096);
+
+        clt_in.write_all(b"DATA\r\n").await.unwrap();
+        let intercept = transaction.relay(
+            &mut relay_buf,
+            &mut clt_r,
+            &mut clt_w,
+            &mut ups_r,
+            &mut ups_w,
+        );
+        let drive = async {
+            let got = read_at_least(&mut ups_out, b"DATA\r\n".len()).await;
+            assert_eq!(got, b"DATA\r\n");
+            ups_in.write_all(b"354 Start mail input\r\n").await.unwrap();
+            clt_in.write_all(b"hello\r\n.\r\nQUIT\r\n").await.unwrap();
+            let mut body = Vec::new();
+            let mut buf = [0u8; 64];
+            while !body.windows(5).any(|w| w == b"\r\n.\r\n") && !body.ends_with(b".\r\n") {
+                let n = ups_out.read(&mut buf).await.unwrap();
+                body.extend_from_slice(&buf[..n]);
+            }
+            ups_in.write_all(b"250 queued\r\n").await.unwrap();
+        };
+        let (status, _) = tokio::time::timeout(Duration::from_secs(2), async {
+            tokio::join!(intercept, drive)
+        })
+        .await
+        .unwrap();
+        status.unwrap();
+        relay_buf.cmd_recv_buf.consume_line();
+        relay_buf.refill_cmd_pending();
+        let leftover = tokio::time::timeout(
+            Duration::from_secs(2),
+            relay_buf.cmd_recv_buf.read_line(&mut clt_r),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(leftover, b"QUIT\r\n");
     }
 }

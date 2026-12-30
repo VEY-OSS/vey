@@ -157,6 +157,32 @@ impl<const MAX_LINE_SIZE: usize> LineRecvBuf<MAX_LINE_SIZE> {
     pub fn is_empty(&self) -> bool {
         self.length == 0
     }
+
+    /// Append already-read bytes after any unread data.
+    ///
+    /// Returns the number of bytes copied. Extra bytes stay with the caller.
+    pub fn extend_from_slice(&mut self, data: &[u8]) -> usize {
+        if data.is_empty() {
+            return 0;
+        }
+        if self.line_start > 0 {
+            if self.line_start < self.length {
+                self.buf.copy_within(self.line_start..self.length, 0);
+                self.length -= self.line_start;
+                self.line_end = self.line_end.saturating_sub(self.line_start);
+            } else {
+                self.length = 0;
+                self.line_end = 0;
+            }
+            self.line_start = 0;
+        }
+        let n = data.len().min(MAX_LINE_SIZE.saturating_sub(self.length));
+        if n > 0 {
+            self.buf[self.length..self.length + n].copy_from_slice(&data[..n]);
+            self.length += n;
+        }
+        n
+    }
 }
 
 #[cfg(test)]
@@ -239,6 +265,19 @@ mod tests {
         b.consume_line();
         let next = b.read_line(&mut reader).await.unwrap();
         assert_eq!(next, b"NEXT\r\n");
+    }
+
+    #[tokio::test]
+    async fn extend_from_slice_keeps_unread_bytes() {
+        let data = b"BDAT 4\r\nABCD";
+        let mut reader = tokio_test::io::Builder::new().read(data).build();
+        let mut b: LineRecvBuf<512> = LineRecvBuf::default();
+        let line = b.read_line(&mut reader).await.unwrap();
+        assert_eq!(line, b"BDAT 4\r\n");
+        assert_eq!(b.extend_from_slice(b"NEXT\r\n"), 6);
+        b.consume_line();
+        let next = b.read_line(&mut reader).await.unwrap();
+        assert_eq!(next, b"ABCDNEXT\r\n");
     }
 
     #[tokio::test]

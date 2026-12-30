@@ -68,6 +68,7 @@ impl<'a> Forward<'a> {
     {
         loop {
             buf.cmd_recv_buf.consume_line();
+            buf.refill_cmd_pending();
             let (cmd, cmd_line) = buf
                 .cmd_recv_buf
                 .recv_cmd(self.config.command_wait_timeout, clt_r, clt_w)
@@ -382,6 +383,7 @@ mod tests {
         assert_eq!(forwarded, cmd);
         assert_eq!(to_client, b"220 Ready to start TLS\r\n");
     }
+
 
     #[tokio::test]
     async fn starttls_rejected_when_not_advertised() {

@@ -47,6 +47,27 @@ use transaction::Transaction;
 struct SmtpRelayBuf {
     cmd_recv_buf: LineRecvBuf<{ Command::MAX_CONTINUE_LINE_SIZE }>,
     rsp_recv_buf: LineRecvBuf<{ ResponseParser::MAX_LINE_SIZE }>,
+    cmd_pending: Vec<u8>,
+}
+
+impl SmtpRelayBuf {
+    fn push_cmd_pending(&mut self, data: &[u8]) {
+        if data.is_empty() {
+            return;
+        }
+        let n = self.cmd_recv_buf.extend_from_slice(data);
+        if n < data.len() {
+            self.cmd_pending.extend_from_slice(&data[n..]);
+        }
+    }
+
+    fn refill_cmd_pending(&mut self) {
+        if self.cmd_pending.is_empty() {
+            return;
+        }
+        let n = self.cmd_recv_buf.extend_from_slice(&self.cmd_pending);
+        self.cmd_pending.drain(..n);
+    }
 }
 
 macro_rules! intercept_log {

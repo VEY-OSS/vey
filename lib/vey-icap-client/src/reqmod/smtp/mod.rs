@@ -92,13 +92,14 @@ impl<I: IdleCheck> SmtpMessageAdapter<I> {
         ups_w: &mut UW,
         mail_from: &MailParam,
         mail_to: &[RecipientParam],
+        leftover: &mut Vec<u8>,
     ) -> Result<ReqmodAdaptationEndState, SmtpAdaptationError>
     where
         CR: AsyncRead + Unpin,
         UW: AsyncWrite + Unpin,
     {
         // TODO support preview?
-        self.xfer_data_without_preview(state, clt_r, ups_w, mail_from, mail_to)
+        self.xfer_data_without_preview(state, clt_r, ups_w, mail_from, mail_to, leftover)
             .await
     }
 }

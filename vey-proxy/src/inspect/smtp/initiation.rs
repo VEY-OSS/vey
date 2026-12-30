@@ -87,6 +87,7 @@ impl<'a> Initiation<'a> {
     {
         loop {
             buf.cmd_recv_buf.consume_line();
+            buf.refill_cmd_pending();
             let (cmd, cmd_line) = buf
                 .cmd_recv_buf
                 .recv_cmd(self.config.command_wait_timeout, clt_r, clt_w)
