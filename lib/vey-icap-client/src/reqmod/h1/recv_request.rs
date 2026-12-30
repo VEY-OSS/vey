@@ -154,7 +154,6 @@ impl<I: IdleCheck> HttpRequestAdapter<I> {
                     StreamCopy::new(&mut body_reader, ups_writer, &self.copy_config);
                 Self::send_request_body(&self.idle_checker, &mut body_copy).await?;
 
-                state.mark_ups_send_all();
                 let copied = body_copy.copied_size();
 
                 if body_reader.trailer(128).await.is_ok() {
@@ -169,6 +168,7 @@ impl<I: IdleCheck> HttpRequestAdapter<I> {
                         anyhow!("Content-Length is {expected} but decoded length is {copied}"),
                     ));
                 }
+                state.mark_ups_send_all();
                 Ok(ReqmodAdaptationEndState::AdaptedTransferred(final_req))
             }
             None => {
