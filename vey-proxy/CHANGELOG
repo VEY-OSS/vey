@@ -6,17 +6,14 @@ v1.15.4:
  - BUG FIX: LDAP STARTTLS accepts the standard StartTLS response OID
  - BUG FIX: an LDAP connection pool shrinks idle connections without underflowing
  - BUG FIX: SMTP DATA keeps leftover bytes after the command and the end marker
- - BUG FIX: SMTP STARTTLS is recognized when the command line has trailing spaces or parameters
  - BUG FIX: SMTP interception ends a filtered EHLO reply with a 250 line
  - BUG FIX: SMTP AUTH relays a continue line that arrived with the AUTH command
  - BUG FIX: SMTP interception keeps a command that arrived with EHLO
- - BUG FIX: IMAP DPI recognizes greeting keywords regardless of case
  - BUG FIX: a user group reload keeps cached LDAP and Python unmanaged users
  - BUG FIX: an LDAP bind response timeout is reported as a remote timeout
  - BUG FIX: a chunked HTTP body ends a size line at LF
  - BUG FIX: IMAP AUTHENTICATE relays command-line literals, and unauthenticated responses finish server literals
  - BUG FIX: user-level StatsD metrics include anonymous and unmanaged users
- - BUG FIX: a dual-stack UDP listener treats an IPv4 client as IPv4 for ingress ACL, Facts, and logs
  - BUG FIX: a dynamic user cache file is written with owner-only permissions
  - BUG FIX: a failed user reload leaves the running block and speed limits unchanged
  - BUG FIX: a keyless client retries a failed dial, scales out when connections are saturated, and uses one connect timeout for lookup and TCP
@@ -26,11 +23,8 @@ v1.15.4:
  - BUG FIX: a TLS 1.2 RSA keyless decrypt failure lets OpenSSL apply the random premaster secret fallback
  - BUG FIX: an easy-proxy path keeps the origin path after the last segment
  - BUG FIX: an HTTP/2 CONNECT request adapted to HTTP/1 keeps authority-form and the port
- - BUG FIX: an HTTP/2 extended CONNECT WebSocket check uses ``:authority``
  - BUG FIX: an ICAP REQMOD null-body response sets the HTTP/1 ``Content-Length`` to 0, and an HTTP/2 request converted to HTTP/1 drops ``Content-Length``
  - BUG FIX: an ICAP REQMOD request is not marked fully written until the adapted body length matches ``Content-Length``
- - BUG FIX: an IPv4-mapped IPv6 destination is checked as IPv4 against cache and ACL rules
- - BUG FIX: an LDAP bind DN username is escaped as an RFC 4514 attribute value
  - BUG FIX: an OpenSSL async accept that times out continues the handshake, and lazy accept handles ``WANT_ASYNC``
  - BUG FIX: an OpenSSL async ``SslStream`` keeps its worker after the handshake and drains an in-flight job on drop
  - BUG FIX: an OpenSSL async wait descriptor that is closed and reopened is tracked after the old registration is removed
@@ -45,6 +39,7 @@ v1.15.4:
  - Compatibility: a chunked size line with a CR that is not followed by LF is rejected
  - Compatibility: a CONNECT request with a body is rejected
  - Compatibility: a ``Content-Length`` value that is not 1*DIGIT is rejected
+ - Compatibility: a dual-stack UDP listener treats an IPv4 client as IPv4 for ingress ACL, Facts, and logs
  - Compatibility: a JSON User-Agent list forbids a matched agent
  - Compatibility: a later ``Host`` header is rejected after an empty ``Host``
  - Compatibility: a user StatsD tag replaces comma and pipe in the username
@@ -55,13 +50,18 @@ v1.15.4:
  - Compatibility: an HTTP/1 request whose request line ends with LF is inspected as HTTP
  - Compatibility: an HTTP/1.0 request with ``Transfer-Encoding`` is rejected
  - Compatibility: an HTTP/1.0 response with ``Transfer-Encoding`` is rejected
+ - Compatibility: an HTTP/2 extended CONNECT WebSocket check uses ``:authority``
  - Compatibility: an HTTP/2 request converted to HTTP/1 for ICAP is rejected when the raw body length does not match ``Content-Length``
  - Compatibility: an HTTP status line reason that contains CR is rejected
  - Compatibility: an ICAP REQMOD response that changes the request method is rejected
+ - Compatibility: an IPv4-mapped IPv6 destination is checked as IPv4 against cache and ACL rules
+ - Compatibility: an LDAP bind DN username is escaped as an RFC 4514 attribute value
  - Compatibility: an SNI proxy HTTP request whose absolute URI host differs from ``Host`` is rejected
+ - Compatibility: IMAP DPI recognizes greeting keywords regardless of case
  - Compatibility: LDAP or Python authentication that succeeds uses ``unmanaged_user`` policy when the user is not in the static or dynamic list
  - Compatibility: ``list-static-user`` for a missing user group returns an error
  - Compatibility: reloading the main configuration rejects an unknown key
+ - Compatibility: SMTP STARTTLS is recognized when the command line has trailing spaces or parameters
  - Compatibility: stream inspection keeps reading an incomplete ClientHello past ``data0_buffer_size``
  - Compatibility: TLS inspection treats a ClientHello with TLS 1.2 or TLS 1.3 in ``supported_versions`` as modern TLS, and treats legacy SSL or TLS as unknown
 

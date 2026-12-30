@@ -3,7 +3,7 @@
 %define build_profile release-lto
 
 Name:           vey-proxy
-Version:        1.15.3
+Version:        1.15.4
 Release:        1%{?dist}
 Summary:        Modular Rust proxy server with built-in security auditing
 
@@ -73,5 +73,5 @@ fi
 %license LICENSE-FOREIGN
 
 %changelog
-* Mon Dec 07 2026 VEY-OSS Developers <developers@vey.oss> - 1.15.3-1
+* Wed Dec 30 2026 VEY-OSS Developers <developers@vey.oss> - 1.15.4-1
 - New upstream release
