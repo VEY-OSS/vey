@@ -216,7 +216,7 @@ mod tests {
         let status = buf
             .recv_cmd(Duration::from_secs(1), &mut clt_r, &mut clt_w)
             .await;
-        std::assert_matches!(status, Err(ServerTaskError::ClientAppError(_)));
+        assert!(matches!(status, Err(ServerTaskError::ClientAppError(_))));
         drop(clt_w);
         let mut out = Vec::new();
         clt_out.read_to_end(&mut out).await.unwrap();

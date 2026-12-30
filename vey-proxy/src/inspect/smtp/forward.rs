@@ -614,7 +614,7 @@ mod tests {
         })
         .await
         .unwrap();
-        std::assert_matches!(status.unwrap(), ForwardNextAction::Quit);
+        assert!(matches!(status.unwrap(), ForwardNextAction::Quit));
         drop(clt_w);
         let mut to_client = Vec::new();
         clt_out.read_to_end(&mut to_client).await.unwrap();

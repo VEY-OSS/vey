@@ -119,6 +119,6 @@ mod tests {
         assert_eq!(chunk.chunk_size, 5);
 
         let err = HttpChunkedLine::parse(b"5\rX\n").unwrap_err();
-        std::assert_matches!(err, HttpLineParseError::InvalidChunkSize);
+        assert!(matches!(err, HttpLineParseError::InvalidChunkSize));
     }
 }

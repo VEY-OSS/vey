@@ -99,7 +99,7 @@ rust-version = "1.94.0"
 #
 anyhow = "1.0"
 thiserror = "2.0"
-itertools = "0.15"
+itertools = "0.16"
 rand = { version = "0.10", default-features = false, features = ["thread_rng"] }
 fastrand = "2.3"
 memchr = "2.8"
@@ -113,7 +113,7 @@ humanize-rs = "0.1"
 zeroize = "1.8"
 zerocopy = { version = "0.8", default-features = false, features = ["derive"] }
 #
-jiff = { version = "0.2", default-features = false, features = ["std"] }
+jiff = { version = "1.0", default-features = false, features = ["std"] }
 #
 portable-atomic = "1.9"
 itoa = "1.0"
@@ -148,8 +148,8 @@ mime = "0.3"
 percent-encoding = "2.1"
 http = "1.5"
 h2 = "0.4"
-h3-quinn = "0.0.10"
-h3 = "0.0.8"
+h3-quinn = "0.0.12"
+h3 = "0.0.9"
 #
 log = "0.4"
 slog = { version = "2.8", features = ["dynamic-keys"] }
@@ -186,18 +186,18 @@ c-ares-sys = { version = "13.0", default-features = false }
 hickory-proto = { version = "0.26.1", default-features = false }
 hickory-net = { version = "0.26.1", default-features = false }
 #
-capnp-rpc = "0.27"
-capnp = "0.27"
-capnpc = "0.27"
+capnp-rpc = "0.28"
+capnp = "0.28"
+capnpc = "0.28"
 #
 libc = "0.2.182"
 rustix = { version = "1.1", default-features = false }
-windows-sys = "0.61"
+windows-sys = "0.101"
 socket2 = { version = "0.6.4", features = ["all"] }
 snmalloc = { package = "snmalloc-rs", version = "0.7.5" }
 #
 serde = "1.0"
-saphyr = { version = "0.3.3", default-features = false }
+saphyr = { version = "0.5.0", default-features = false }
 serde_json = "1.0"
 rmp-serde = "1"
 rmp = "0.8"
@@ -206,7 +206,7 @@ rmpv = "1.0"
 redis = { version = "1.2", default-features = false }
 #
 mlua = "0.12"
-pyo3 = { version = "0.29", default-features = false, features = ["auto-initialize"] }
+pyo3 = { version = "0.30", default-features = false, features = ["auto-initialize"] }
 #
 cfg-if = "1.0"
 #
