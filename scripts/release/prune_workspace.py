@@ -1,8 +1,46 @@
 #!/usr/bin/env python3
 
 import argparse
+import os
 
 import toml
+
+
+DEP_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
+
+
+def inherited_workspace_deps(manifest):
+    names = set()
+
+    def take(table):
+        if not isinstance(table, dict):
+            return
+        for name, spec in table.items():
+            if isinstance(spec, dict) and spec.get("workspace") is True:
+                names.add(name)
+
+    for key in DEP_TABLES:
+        take(manifest.get(key))
+    for target in (manifest.get("target") or {}).values():
+        if isinstance(target, dict):
+            for key in DEP_TABLES:
+                take(target.get(key))
+    return names
+
+
+def prune_unused_workspace_dependencies(data, root_dir, members):
+    workspace = data.get("workspace") or {}
+    deps = workspace.get("dependencies")
+    if not deps:
+        return
+
+    inherited = set()
+    for member in members:
+        manifest_path = os.path.join(root_dir, member, "Cargo.toml")
+        inherited |= inherited_workspace_deps(toml.load(manifest_path))
+
+    for name in [dep for dep in deps if dep not in inherited]:
+        del deps[name]
 
 
 parser = argparse.ArgumentParser(description="simplify project toml config file for release purpose")
@@ -36,5 +74,7 @@ if args.output is not None:
     data["workspace"]["members"] = sorted(members)
     # delete default-members
     data["workspace"].pop("default-members", None)
+    root_dir = os.path.dirname(os.path.abspath(input_file))
+    prune_unused_workspace_dependencies(data, root_dir, members)
     with open(args.output, 'w') as f:
         toml.dump(data, f)
