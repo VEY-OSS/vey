@@ -414,6 +414,34 @@ mod test {
     }
 
     #[tokio::test]
+    async fn bare_lf_chunk_size_line_stops_at_the_lf() {
+        // Size 5 ends at the bare LF, so the payload is XXXXX. The next size
+        // line is HELLO, which is not valid hex.
+        let content = b"5\nXXXXX\r\nHELLO\r\n0\r\n\r\n";
+        let stream = tokio_test::io::Builder::new().read(content).build();
+        let mut buf_stream = BufReader::new(stream);
+        let mut decoder = ChunkedDataDecodeReader::new(&mut buf_stream, 1024);
+
+        let mut buf = [0u8; 32];
+        let err = decoder.read(&mut buf).await.unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert!(!decoder.finished());
+    }
+
+    #[tokio::test]
+    async fn bare_lf_chunked_body_decodes() {
+        let content = b"5\nHELLO\n0\n\n";
+        let stream = tokio_test::io::Builder::new().read(content).build();
+        let mut buf_stream = BufReader::new(stream);
+        let mut decoder = ChunkedDataDecodeReader::new(&mut buf_stream, 1024);
+
+        let mut buf = [0u8; 32];
+        let len = decoder.read(&mut buf).await.unwrap();
+        assert_eq!(&buf[..len], b"HELLO");
+        assert!(decoder.finished());
+    }
+
+    #[tokio::test]
     async fn read_single_tailer() {
         let body_len: usize = 9;
         let content = b"5\r\ntest\n\r\n4\r\nbody\r\n0\r\nA: B\r\n\r\nXXX";
