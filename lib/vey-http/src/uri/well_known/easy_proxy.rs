@@ -47,8 +47,18 @@ impl WellKnownUriParser<'_> {
         let authority = Authority::from_maybe_shared(Bytes::from(target_s))
             .map_err(|_| UriParseError::NotValidHost("host"))?;
 
+        let path_len = self.uri.path().len();
         let pq = self.uri.path_and_query().unwrap().as_str();
-        let left_pq = &pq[self.path_offset - 1..]; // should include the first '/'
+        let owned_pq;
+        let left_pq = if self.path_offset < path_len {
+            // path_offset points at the remaining origin path; include the leading '/'
+            &pq[self.path_offset - 1..]
+        } else if pq.len() > path_len {
+            owned_pq = format!("/{}", &pq[path_len..]);
+            owned_pq.as_str()
+        } else {
+            "/"
+        };
         let path = PathAndQuery::from_str(left_pq).unwrap();
 
         let uri = Uri::builder()
@@ -112,6 +122,38 @@ mod tests {
         let err =
             setup_parser("/.well-known/easy-proxy/http/example.com/not_number/path").unwrap_err();
         assert!(matches!(err, UriParseError::NotValidPort("target_port")));
+    }
+
+    #[test]
+    fn port_without_trailing_slash_uses_root_path() {
+        let parsed = setup_parser("/.well-known/easy-proxy/http/www.example.com/80").unwrap();
+        let WellKnownUri::EasyProxy(_, target, uri) = parsed else {
+            panic!("not parsed as easy-proxy")
+        };
+        assert_eq!(target.port(), 80);
+        assert_eq!(uri.path(), "/");
+        assert_eq!(uri.query(), None);
+    }
+
+    #[test]
+    fn port_without_trailing_slash_keeps_query() {
+        let parsed =
+            setup_parser("/.well-known/easy-proxy/http/www.example.com/8080?name=foo").unwrap();
+        let WellKnownUri::EasyProxy(_, target, uri) = parsed else {
+            panic!("not parsed as easy-proxy")
+        };
+        assert_eq!(target.port(), 8080);
+        assert_eq!(uri.path(), "/");
+        assert_eq!(uri.query().unwrap(), "name=foo");
+    }
+
+    #[test]
+    fn trailing_slash_after_port_uses_root_path() {
+        let parsed = setup_parser("/.well-known/easy-proxy/http/www.example.com/80/").unwrap();
+        let WellKnownUri::EasyProxy(_, _, uri) = parsed else {
+            panic!("not parsed as easy-proxy")
+        };
+        assert_eq!(uri.path(), "/");
     }
 
     #[test]

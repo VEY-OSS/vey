@@ -141,11 +141,18 @@ impl HttpProxyClientRequest {
     pub fn adapt_without_body(&self, adapted: HttpAdaptedRequest) -> Self {
         let mut hop_by_hop_headers = self.hop_by_hop_headers.clone();
         hop_by_hop_headers.remove(header::TRANSFER_ENCODING);
+        let mut end_to_end_headers = adapted.headers;
+        if let Some(mut v) = end_to_end_headers.remove(header::CONTENT_LENGTH) {
+            v.set_static_value("0");
+            end_to_end_headers.insert(header::CONTENT_LENGTH, v);
+        } else {
+            end_to_end_headers.insert(header::CONTENT_LENGTH, HttpHeaderValue::from_static("0"));
+        }
         HttpProxyClientRequest {
             version: adapted.version,
             method: adapted.method,
             uri: adapted.uri,
-            end_to_end_headers: adapted.headers,
+            end_to_end_headers,
             hop_by_hop_headers,
             auth_info: HttpAuth::None,
             host: None,
@@ -159,7 +166,7 @@ impl HttpProxyClientRequest {
             content_length: 0,
             chunked_transfer: false,
             has_transfer_encoding: false,
-            has_content_length: false,
+            has_content_length: true,
             expect_100_continue: self.expect_100_continue,
             authorization_negotiate: self.authorization_negotiate,
         }
@@ -563,7 +570,7 @@ impl HttpProxyClientRequest {
                 self.has_content_length = true;
                 self.content_length = content_length;
             }
-            "expect" if header.value == "100-continue" => {
+            "expect" if header.value.eq_ignore_ascii_case("100-continue") => {
                 self.expect_100_continue = true;
             }
             "authorization" if header.value.trim_ascii_start().starts_with("Negotiate") => {
@@ -860,11 +867,53 @@ mod tests {
         .unwrap();
         assert!(!req.keep_alive());
 
+        let req =
+            parse_req(b"GET /x HTTP/1.0\r\nHost: example.com\r\nConnection: keep-alive\r\n\r\n")
+                .await
+                .unwrap();
+        assert!(req.keep_alive());
+    }
+
+    #[tokio::test]
+    async fn expect_100_continue_is_case_insensitive() {
+        for value in ["100-continue", "100-Continue", "100-CONTINUE"] {
+            let content = format!(
+                "POST /x HTTP/1.1\r\nHost: example.com\r\nExpect: {value}\r\nContent-Length: 1\r\n\r\n"
+            );
+            let req = parse_req(content.as_bytes()).await.unwrap();
+            assert!(req.expect_100_continue(), "{value}");
+        }
+
         let req = parse_req(
-            b"GET /x HTTP/1.0\r\nHost: example.com\r\nConnection: keep-alive\r\n\r\n",
+            b"POST /x HTTP/1.1\r\nHost: example.com\r\nExpect: something-else\r\nContent-Length: 1\r\n\r\n",
         )
         .await
         .unwrap();
-        assert!(req.keep_alive());
+        assert!(!req.expect_100_continue());
+    }
+
+    #[tokio::test]
+    async fn adapt_without_body_rewrites_content_length_to_zero() {
+        let orig =
+            parse_req(b"POST /upload HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5\r\n\r\n")
+                .await
+                .unwrap();
+        let data = b"POST /upload HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5\r\n\r\n";
+        let mut reader = BufReader::new(tokio_test::io::Builder::new().read(data).build());
+        let adapted = HttpAdaptedRequest::parse(&mut reader, 1024, false)
+            .await
+            .unwrap();
+        let req = orig.adapt_without_body(adapted);
+
+        assert!(req.body_type().is_none());
+        assert_eq!(
+            req.end_to_end_headers
+                .get(header::CONTENT_LENGTH)
+                .map(|v| v.to_str()),
+            Some("0")
+        );
+        let origin = String::from_utf8(req.serialize_for_origin()).unwrap();
+        assert!(origin.contains("Content-Length: 0\r\n"));
+        assert!(!origin.contains("Content-Length: 5\r\n"));
     }
 }

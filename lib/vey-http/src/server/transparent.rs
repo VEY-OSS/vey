@@ -134,12 +134,19 @@ impl HttpTransparentRequest {
     pub fn adapt_without_body(&self, adapted: HttpAdaptedRequest) -> Self {
         let mut hop_by_hop_headers = self.hop_by_hop_headers.clone();
         hop_by_hop_headers.remove(header::TRANSFER_ENCODING);
+        let mut end_to_end_headers = adapted.headers;
+        if let Some(mut v) = end_to_end_headers.remove(header::CONTENT_LENGTH) {
+            v.set_static_value("0");
+            end_to_end_headers.insert(header::CONTENT_LENGTH, v);
+        } else {
+            end_to_end_headers.insert(header::CONTENT_LENGTH, HttpHeaderValue::from_static("0"));
+        }
         HttpTransparentRequest {
             version: adapted.version,
             method: adapted.method,
             uri: adapted.uri,
             steal_forwarded_for: false,
-            end_to_end_headers: adapted.headers,
+            end_to_end_headers,
             hop_by_hop_headers,
             host: None,
             original_connection_name: self.original_connection_name.clone(),
@@ -152,7 +159,7 @@ impl HttpTransparentRequest {
             content_length: 0,
             chunked_transfer: false,
             has_transfer_encoding: false,
-            has_content_length: false,
+            has_content_length: true,
             expect_100_continue: self.expect_100_continue,
         }
     }
@@ -464,7 +471,7 @@ impl HttpTransparentRequest {
             "forwarded" | "x-forwarded-for" if self.steal_forwarded_for => {
                 return Ok(());
             }
-            "expect" if header.value == "100-continue" => {
+            "expect" if header.value.eq_ignore_ascii_case("100-continue") => {
                 self.expect_100_continue = true;
             }
             _ => {}
@@ -477,7 +484,12 @@ impl HttpTransparentRequest {
         const RESERVED_LEN_FOR_EXTRA_HEADERS: usize = 256;
         let mut buf =
             Vec::<u8>::with_capacity(self.origin_header_size + RESERVED_LEN_FOR_EXTRA_HEADERS);
-        if let Some(pa) = self.uri.path_and_query() {
+        if self.method == Method::CONNECT
+            && self.uri.path_and_query().is_none()
+            && let Some(authority) = self.uri.authority()
+        {
+            let _ = write!(buf, "CONNECT {authority} {:?}\r\n", self.version);
+        } else if let Some(pa) = self.uri.path_and_query() {
             let _ = write!(buf, "{} {} {:?}\r\n", self.method, pa, self.version);
         } else if self.method.eq(&Method::OPTIONS) {
             let _ = write!(buf, "OPTIONS * {:?}\r\n", self.version);
@@ -499,7 +511,12 @@ impl HttpTransparentRequest {
 
     pub fn serialize_for_adapter(&self) -> Vec<u8> {
         let mut buf = Vec::<u8>::with_capacity(self.origin_header_size);
-        if let Some(pa) = self.uri.path_and_query() {
+        if self.method == Method::CONNECT
+            && self.uri.path_and_query().is_none()
+            && let Some(authority) = self.uri.authority()
+        {
+            let _ = write!(buf, "CONNECT {authority} {:?}\r\n", self.version);
+        } else if let Some(pa) = self.uri.path_and_query() {
             let _ = write!(buf, "{} {} {:?}\r\n", self.method, pa, self.version);
         } else if self.method.eq(&Method::OPTIONS) {
             let _ = write!(buf, "OPTIONS * {:?}\r\n", self.version);
@@ -736,5 +753,46 @@ mod tests {
         let req = read_request(&chunks);
         assert_eq!(req.method, Method::GET);
         assert_eq!(req.host.unwrap().host_str(), "example.com");
+    }
+
+    #[tokio::test]
+    async fn expect_100_continue_is_case_insensitive() {
+        for value in ["100-continue", "100-Continue", "100-CONTINUE"] {
+            let content = format!(
+                "POST /x HTTP/1.1\r\nHost: example.com\r\nExpect: {value}\r\nContent-Length: 1\r\n\r\n"
+            );
+            let stream = tokio_test::io::Builder::new()
+                .read(content.as_bytes())
+                .build();
+            let mut buf_stream = BufReader::new(stream);
+            let (request, _) = HttpTransparentRequest::parse(&mut buf_stream, 4096, false)
+                .await
+                .unwrap();
+            assert!(request.expect_100_continue(), "{value}");
+        }
+
+        let content = b"POST /x HTTP/1.1\r\nHost: example.com\r\nExpect: something-else\r\nContent-Length: 1\r\n\r\n";
+        let stream = tokio_test::io::Builder::new().read(content).build();
+        let mut buf_stream = BufReader::new(stream);
+        let (request, _) = HttpTransparentRequest::parse(&mut buf_stream, 4096, false)
+            .await
+            .unwrap();
+        assert!(!request.expect_100_continue());
+    }
+
+    #[tokio::test]
+    async fn connect_serializes_authority_form() {
+        let content = b"CONNECT example.com:8443 HTTP/1.1\r\nHost: example.com:8443\r\n\r\n";
+        let stream = tokio_test::io::Builder::new().read(content).build();
+        let mut buf_stream = BufReader::new(stream);
+        let (request, _) = HttpTransparentRequest::parse(&mut buf_stream, 4096, false)
+            .await
+            .unwrap();
+
+        let origin = String::from_utf8(request.serialize_for_origin()).unwrap();
+        assert!(origin.starts_with("CONNECT example.com:8443 HTTP/1.1\r\n"));
+
+        let adapter = String::from_utf8(request.serialize_for_adapter()).unwrap();
+        assert!(adapter.starts_with("CONNECT example.com:8443 HTTP/1.1\r\n"));
     }
 }

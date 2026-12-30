@@ -66,7 +66,10 @@ impl<'a> WellKnownUriParser<'a> {
                     self.path_offset += p + 1;
                     return Some(&left[..p]);
                 }
-                None => return Some(left),
+                None => {
+                    self.path_offset = self.uri.path().len();
+                    return Some(left);
+                }
             }
         }
     }
@@ -98,6 +101,13 @@ mod tests {
         assert_eq!(parser.next_path_segment(), Some("a"));
         assert_eq!(parser.next_path_segment(), Some("b"));
         assert_eq!(parser.next_path_segment(), Some("c"));
+        assert_eq!(parser.next_path_segment(), None);
+
+        let uri = Uri::from_static("/a/b");
+        let mut parser = WellKnownUriParser::new(&uri);
+        assert_eq!(parser.next_path_segment(), Some("a"));
+        assert_eq!(parser.next_path_segment(), Some("b"));
+        assert_eq!(parser.path_offset, uri.path().len());
         assert_eq!(parser.next_path_segment(), None);
     }
 

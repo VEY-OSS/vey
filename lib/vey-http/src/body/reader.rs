@@ -157,6 +157,11 @@ where
         self.finished
     }
 
+    #[inline]
+    pub fn body_size(&self) -> u64 {
+        self.read_content_length
+    }
+
     fn update_next_read_size(&mut self) {
         const MAX_USIZE: usize = usize::MAX;
         debug_assert_eq!(self.next_read_size, 0);
