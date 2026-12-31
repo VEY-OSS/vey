@@ -48,7 +48,8 @@ server
 
 Name of the next server to which accepted connections are forwarded.
 
-The next server must be able to accept TCP connections.
+The next server must be able to accept TCP connections. That server may omit
+its own ``listen`` key.
 
 Example
 -------

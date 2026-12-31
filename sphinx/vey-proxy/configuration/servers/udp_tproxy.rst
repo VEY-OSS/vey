@@ -39,7 +39,7 @@ The following common keys are supported:
 listen
 ------
 
-**optional**, **type**: :external+values:ref:`udp listen <conf_value_udp_listen>`
+**required**, **type**: :external+values:ref:`udp listen <conf_value_udp_listen>`
 
 Listening configuration for this server.
 
@@ -51,8 +51,6 @@ mode. There is no separate ``listen_transparent`` key for this server type.
 On DragonFly BSD no such option is needed: ``ipfw fwd`` keeps the original
 destination address, which is read from the received control message, so a
 listener bound to a local address works as is.
-
-**default**: not set
 
 udp_conn_track
 --------------

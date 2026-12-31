@@ -29,7 +29,7 @@ http_server
 **required**, **type**: str
 
 Name of the next ``http_proxy`` server to which accepted connections are
-forwarded.
+forwarded. That server may omit its own ``listen`` key.
 
 socks_server
 ------------
@@ -37,7 +37,7 @@ socks_server
 **required**, **type**: str
 
 Name of the next ``socks_proxy`` server to which accepted connections are
-forwarded.
+forwarded. That server may omit its own ``listen`` key.
 
 protocol_detection_timeout
 --------------------------

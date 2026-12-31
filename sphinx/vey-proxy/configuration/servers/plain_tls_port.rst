@@ -33,7 +33,8 @@ server
 
 Name of the next server to which accepted connections are forwarded.
 
-The next server must be able to accept TLS connections.
+The next server must be able to accept TLS connections. That server may omit
+its own ``listen`` key.
 
 Despite the older wording, the config only requires a downstream server name.
 This server itself is responsible for the client-side TLS handshake.

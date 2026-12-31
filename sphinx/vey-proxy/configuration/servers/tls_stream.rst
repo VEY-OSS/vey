@@ -43,6 +43,11 @@ listen
 
 Listening configuration for this server.
 
+When this key is omitted, the server does not bind a local listening socket.
+It still goes online and can receive connections forwarded from another local
+server, such as :ref:`plain_tcp_port <configuration_server_plain_tcp_port>`.
+This server then terminates TLS on the forwarded TCP stream.
+
 The instance count setting will be ignored if *listen_in_worker* is correctly enabled.
 
 **default**: not set
