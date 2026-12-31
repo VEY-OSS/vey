@@ -161,11 +161,13 @@ fn try_enable_event_fd(instance: CpaInstanceHandle, instance_id: u16) -> Option<
 }
 
 async fn poll_loop_epoll(instance_addr: usize, fd: RawFd, stop: Arc<AtomicBool>) {
-    let async_fd = match AsyncFd::with_interest(fd, Interest::READABLE) {
+    // SAFETY: `fd` comes from `icp_sal_CyGetFileDescriptor` and stays open for
+    // the lifetime of this poll loop. `RawFd` does not close the descriptor.
+    let async_fd = match unsafe { AsyncFd::register_with_interest(fd, Interest::READABLE) } {
         Ok(f) => f,
         Err(e) => {
             // Validated in `try_new`; should not happen.
-            log::error!("qat AsyncFd::with_interest({fd}) failed: {e}");
+            log::error!("qat AsyncFd::register_with_interest({fd}) failed: {e}");
             return;
         }
     };
