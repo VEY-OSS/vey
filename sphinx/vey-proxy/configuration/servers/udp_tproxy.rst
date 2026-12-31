@@ -39,7 +39,7 @@ The following common keys are supported:
 listen
 ------
 
-**optional**, **type**: :external+values:ref:`udp listen <conf_value_udp_listen>`
+**required**, **type**: :external+values:ref:`udp listen <conf_value_udp_listen>`
 
 Listening configuration for this server.
 
@@ -67,8 +67,6 @@ On DragonFly BSD the listener is not switched into transparent mode.
 received control message. The reply source IP is the bound address. Bind to
 an unspecified address when every original destination is a local address of
 this host; the reply source IP is then the destination of the received packet.
-
-**default**: not set
 
 udp_conn_track
 --------------

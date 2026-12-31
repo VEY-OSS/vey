@@ -342,23 +342,23 @@ impl ServerInternal for UdpStreamServer {
     }
 
     fn _start_runtime(&self, server: ArcServer) -> anyhow::Result<()> {
-        let Some(listen_config) = &self.config.listen else {
-            return Ok(());
-        };
-        let mut runtime = ListenUdpRuntime::new(
-            WrapArcServer(server),
-            listen_config.clone(),
-            self.listen_stats.clone(),
-            self.config.conn_track,
-            self.config.udp_relay.packet_size(),
-        );
-        runtime
-            .run_all_instances(
+        if let Some(listen_config) = &self.config.listen {
+            let mut runtime = ListenUdpRuntime::new(
+                WrapArcServer(server),
+                listen_config.clone(),
+                self.listen_stats.clone(),
+                self.config.conn_track,
+                self.config.udp_relay.packet_size(),
+            );
+            runtime.run_all_instances(
                 self.config.listen_in_worker,
                 self.ingress_net_filter.as_ref(),
                 &self.reload_sender,
-            )
-            .map(|_| self.server_stats.set_online())
+            )?;
+        }
+        // Next-hop servers may omit listen and still need to stay online.
+        self.server_stats.set_online();
+        Ok(())
     }
 
     fn _abort_runtime(&self) {

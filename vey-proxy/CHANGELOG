@@ -2,6 +2,9 @@ CHANGELOG
 
 Release notes for `vey-proxy`, ordered from newest to oldest.
 
+v1.15.5:
+ - BUG FIX: a server that omits ``listen`` and only receives connections as a next hop goes online, so HTTP/1 keep-alive stays enabled, protocol inspection does not treat the server as offline, and status metrics report it as online
+
 v1.15.4:
  - BUG FIX: LDAP STARTTLS accepts the standard StartTLS response OID
  - BUG FIX: an LDAP connection pool shrinks idle connections without underflowing

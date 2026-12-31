@@ -74,6 +74,12 @@ listen
 
 Listening configuration for this server.
 
+When this key is omitted, the server does not bind a local listening socket.
+It still goes online and can receive connections forwarded from another local
+server, such as :ref:`plain_tcp_port <configuration_server_plain_tcp_port>`,
+:ref:`plain_tls_port <configuration_server_plain_tls_port>`, or
+:ref:`usual_tls_port <configuration_server_usual_tls_port>`.
+
 The instance count setting will be ignored if *listen_in_worker* is correctly enabled.
 
 **default**: not set

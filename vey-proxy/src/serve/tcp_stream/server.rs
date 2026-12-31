@@ -351,18 +351,18 @@ impl ServerInternal for TcpStreamServer {
     }
 
     fn _start_runtime(&self, server: ArcServer) -> anyhow::Result<()> {
-        let Some(listen_config) = &self.config.listen else {
-            return Ok(());
-        };
-        let listen_stats = server.get_listen_stats();
-        let mut runtime = ListenTcpRuntime::new(WrapArcServer(server), listen_stats);
-        runtime
-            .run_all_instances(
+        if let Some(listen_config) = &self.config.listen {
+            let listen_stats = server.get_listen_stats();
+            let mut runtime = ListenTcpRuntime::new(WrapArcServer(server), listen_stats);
+            runtime.run_all_instances(
                 listen_config,
                 self.config.listen_in_worker,
                 &self.reload_sender,
-            )
-            .map(|_| self.server_stats.set_online())
+            )?;
+        }
+        // Next-hop servers may omit listen and still need to stay online.
+        self.server_stats.set_online();
+        Ok(())
     }
 
     fn _abort_runtime(&self) {

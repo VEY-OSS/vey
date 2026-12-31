@@ -37,6 +37,9 @@ listen
 
 Listening configuration for this server.
 
+When this key is omitted, the server does not bind a local listening socket.
+It still goes online.
+
 The instance count setting will be ignored if *listen_in_worker* is correctly enabled.
 
 **default**: not set
