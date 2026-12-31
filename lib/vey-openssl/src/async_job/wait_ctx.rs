@@ -14,7 +14,7 @@ use openssl::foreign_types::foreign_type;
 use crate::ffi;
 
 foreign_type! {
-    ///
+    /// OpenSSL `ASYNC_WAIT_CTX` that tracks async job wait descriptors.
     type CType = ffi::ASYNC_WAIT_CTX;
     fn drop = ffi::ASYNC_WAIT_CTX_free;
 
