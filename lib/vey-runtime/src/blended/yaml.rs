@@ -34,6 +34,7 @@ impl BlendedRuntimeConfig {
                 self.set_max_io_events_per_tick(capacity);
                 Ok(())
             }
+            #[cfg(feature = "openssl")]
             "openssl_async_job_thread_number" => {
                 let value = vey_yaml::value::as_usize(v)?;
                 let Some(value) = std::num::NonZeroUsize::new(value) else {
@@ -107,6 +108,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "openssl")]
     #[test]
     fn parse_openssl_async_job_pool_keys() {
         let mut config = BlendedRuntimeConfig::new();

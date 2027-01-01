@@ -230,10 +230,13 @@ impl UnaidedRuntimeConfig {
                         builder.max_io_events_per_tick(n);
                     }
 
-                    // ASYNC_init_thread is thread-local. on_thread_start only runs on
-                    // the blocking pool, while tasks run on this block_on thread.
-                    if let Err(e) = vey_openssl::async_job::async_thread_init_from_env() {
-                        warn!("failed to init openssl async jobs: {e}");
+                    #[cfg(feature = "openssl")]
+                    {
+                        // ASYNC_init_thread is thread-local. on_thread_start only runs on
+                        // the blocking pool, while tasks run on this block_on thread.
+                        if let Err(e) = vey_openssl::async_job::async_thread_init_from_env() {
+                            warn!("failed to init openssl async jobs: {e}");
+                        }
                     }
 
                     match builder.build() {
@@ -250,6 +253,7 @@ impl UnaidedRuntimeConfig {
                         }
                     }
 
+                    #[cfg(feature = "openssl")]
                     vey_openssl::async_job::async_thread_cleanup();
                     trace!("stopped worker thread #{i}");
                 })

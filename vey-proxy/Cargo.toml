@@ -68,7 +68,7 @@ pyo3 = { workspace = true, features = ["auto-initialize"], optional = true }
 snmalloc = { workspace = true, optional = true }
 vey-cert-agent = { workspace = true, features = ["yaml"] }
 vey-codec = { workspace = true, features = ["ldap", "tls"] }
-vey-daemon = { workspace = true, features = ["event-log"] }
+vey-daemon = { workspace = true, features = ["event-log", "openssl"] }
 vey-datetime.workspace = true
 vey-dpi.workspace = true
 vey-ftp-client = { workspace = true, features = ["yaml"] }

@@ -25,7 +25,7 @@ snmalloc = { workspace = true, optional = true }
 vey-std-ext.workspace = true
 vey-types.workspace = true
 vey-yaml = { workspace = true, features = ["histogram", "openssl"] }
-vey-daemon.workspace = true
+vey-daemon = { workspace = true, features = ["openssl"] }
 vey-macros.workspace = true
 vey-statsd-client.workspace = true
 vey-histogram.workspace = true

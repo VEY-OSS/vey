@@ -41,7 +41,7 @@ kanal = { workspace = true, features = ["async"] }
 rustc-hash.workspace = true
 snmalloc = { workspace = true, optional = true }
 vey-codec = { workspace = true, features = ["tls"] }
-vey-daemon = { workspace = true, features = ["event-log"] }
+vey-daemon = { workspace = true, features = ["event-log", "openssl"] }
 vey-histogram.workspace = true
 vey-io-ext = { workspace = true, features = ["openssl", "rustls"] }
 vey-jemalloc = { workspace = true, optional = true }

@@ -33,7 +33,7 @@ arc-swap.workspace = true
 serde_json.workspace = true
 snmalloc = { workspace = true, optional = true }
 vey-keyless-protocol.workspace = true
-vey-daemon = { workspace = true, features = ["register", "event-log"] }
+vey-daemon = { workspace = true, features = ["register", "event-log", "openssl"] }
 vey-macros.workspace = true
 vey-yaml = { workspace = true, features = ["histogram", "openssl", "rustls"] }
 vey-std-ext.workspace = true

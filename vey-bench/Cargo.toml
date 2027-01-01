@@ -42,7 +42,7 @@ base64.workspace = true
 hickory-net.workspace = true
 hickory-proto.workspace = true
 snmalloc = { workspace = true, optional = true }
-vey-runtime.workspace = true
+vey-runtime = { workspace = true, features = ["openssl"] }
 vey-std-ext.workspace = true
 vey-types = { workspace = true, features = ["openssl", "rustls"] }
 vey-clap = { workspace = true, features = ["http", "limit"] }
