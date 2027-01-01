@@ -3,7 +3,7 @@
 %define build_profile release-lto
 
 Name:           vey-statsd
-Version:        0.3.0
+Version:        0.3.1
 Release:        1%{?dist}
 Summary:        StatsD metrics ingestion and export server
 
@@ -59,5 +59,5 @@ fi
 %license LICENSE-FOREIGN
 
 %changelog
-* Sun Oct 11 2026 VEY-OSS Developers <developers@vey.oss> - 0.3.0-1
+* Fri Jan 01 2027 VEY-OSS Developers <developers@vey.oss> - 0.3.1-1
 - New upstream release
