@@ -3,7 +3,7 @@
 %define build_profile release-lto
 
 Name:           vey-bench
-Version:        0.9.8
+Version:        0.9.9
 Release:        1%{?dist}
 Summary:        Multi-protocol client benchmark
 
@@ -46,5 +46,5 @@ install -m 755 -D target/%{build_profile}/vey-bench %{buildroot}%{_bindir}/vey-b
 
 
 %changelog
-* Sun Jul 26 2026 VEY-OSS Developers <developers@vey.oss> - 0.9.8-1
+* Sat Jan 02 2027 VEY-OSS Developers <developers@vey.oss> - 0.9.9-1
 - New upstream release
