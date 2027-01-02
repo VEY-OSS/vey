@@ -186,6 +186,7 @@ impl HttpTaskContext {
 
         let recv_hdr_time = time_started.elapsed();
         self.histogram_recorder.record_recv_hdr_time(recv_hdr_time);
+        self.runtime_stats.add_status(rsp.code);
         if let Some(ok_status) = self.args.common.ok_status
             && rsp.code != ok_status.as_u16()
         {

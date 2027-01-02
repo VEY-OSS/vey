@@ -23,6 +23,7 @@ pub(crate) mod keys {
     pub const CONNECTIONS: &str = "connections";
     pub const TLS: &str = "tls";
     pub const TRAFFIC: &str = "traffic";
+    pub const STATUS_CODES: &str = "status_codes";
     pub const HISTOGRAMS: &str = "histograms";
     pub const PERCENTILES_NS: &str = "percentiles_ns";
 

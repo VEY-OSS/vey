@@ -12,7 +12,7 @@ use vey_statsd_client::StatsdClient;
 
 use crate::module::ssl::SslSessionStats;
 use crate::report::{
-    JsonObject, connections_object, insert, keys, tcp_traffic_stats, udp_traffic_stats,
+    JsonObject, connections_object, insert, json_u64, keys, tcp_traffic_stats, udp_traffic_stats,
 };
 use crate::summary::{KvRow, print_kv_section, print_tcp_traffic, print_udp_traffic};
 use crate::target::BenchRuntimeStats;
@@ -43,6 +43,80 @@ enum HttpIoStats {
     Udp(HttpUdpIoStats),
 }
 
+/// HTTP status codes are three digits, so slots cover 0-999.
+const HTTP_STATUS_SLOTS: usize = 1000;
+
+struct HttpStatusStats {
+    counts: [AtomicU64; HTTP_STATUS_SLOTS],
+    totals: [AtomicU64; HTTP_STATUS_SLOTS],
+    other: AtomicU64,
+    other_total: AtomicU64,
+}
+
+impl Default for HttpStatusStats {
+    fn default() -> Self {
+        HttpStatusStats {
+            counts: std::array::from_fn(|_| AtomicU64::new(0)),
+            totals: std::array::from_fn(|_| AtomicU64::new(0)),
+            other: AtomicU64::new(0),
+            other_total: AtomicU64::new(0),
+        }
+    }
+}
+
+impl HttpStatusStats {
+    fn add(&self, code: u16) {
+        if let Some(slot) = self.counts.get(code as usize) {
+            slot.fetch_add(1, Ordering::Relaxed);
+        } else {
+            self.other.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    fn snapshot(&self) -> Vec<(u16, u64)> {
+        let mut rows = Vec::new();
+        for (code, (count, total)) in self.counts.iter().zip(self.totals.iter()).enumerate() {
+            let n = total.load(Ordering::Relaxed) + count.load(Ordering::Relaxed);
+            if n > 0 {
+                rows.push((code as u16, n));
+            }
+        }
+        rows
+    }
+
+    fn other_count(&self) -> u64 {
+        self.other_total.load(Ordering::Relaxed) + self.other.load(Ordering::Relaxed)
+    }
+
+    fn emit(&self, client: &mut StatsdClient, target: &'static str) {
+        const TAG_NAME_TARGET: &str = "target";
+        const TAG_NAME_CODE: &str = "code";
+
+        for (code, (count, total)) in self.counts.iter().zip(self.totals.iter()).enumerate() {
+            let n = count.swap(0, Ordering::Relaxed);
+            if n == 0 {
+                continue;
+            }
+            total.fetch_add(n, Ordering::Relaxed);
+            client
+                .count("http.status", n)
+                .with_tag(TAG_NAME_TARGET, target)
+                .with_tag(TAG_NAME_CODE, code.to_string())
+                .send();
+        }
+
+        let other = self.other.swap(0, Ordering::Relaxed);
+        if other > 0 {
+            self.other_total.fetch_add(other, Ordering::Relaxed);
+            client
+                .count("http.status", other)
+                .with_tag(TAG_NAME_TARGET, target)
+                .with_tag(TAG_NAME_CODE, "other")
+                .send();
+        }
+    }
+}
+
 pub(crate) struct HttpRuntimeStats {
     target: &'static str,
     task_total: AtomicU64,
@@ -59,6 +133,8 @@ pub(crate) struct HttpRuntimeStats {
 
     conn_close_error: AtomicU64,
     conn_close_timeout: AtomicU64,
+
+    status: HttpStatusStats,
 
     io: HttpIoStats,
 }
@@ -88,8 +164,13 @@ impl HttpRuntimeStats {
             proxy_ssl_session: Default::default(),
             conn_close_error: AtomicU64::new(0),
             conn_close_timeout: AtomicU64::new(0),
+            status: HttpStatusStats::default(),
             io,
         }
+    }
+
+    pub(crate) fn add_status(&self, code: u16) {
+        self.status.add(code);
     }
 
     pub(crate) fn add_task_total(&self) {
@@ -235,6 +316,8 @@ impl BenchRuntimeStats for HttpRuntimeStats {
                     .fetch_add(recv_packets, Ordering::Relaxed);
             }
         }
+
+        self.status.emit(client, self.target);
     }
 
     fn summary(&self, total_time: Duration) {
@@ -268,6 +351,18 @@ impl BenchRuntimeStats for HttpRuntimeStats {
             conn_rows.push(KvRow::new("Close timeout", close_timeout));
         }
         print_kv_section("# Connections", &conn_rows);
+
+        let mut status_rows: Vec<KvRow> = self
+            .status
+            .snapshot()
+            .into_iter()
+            .map(|(code, count)| KvRow::new(code.to_string(), count))
+            .collect();
+        let other = self.status.other_count();
+        if other > 0 {
+            status_rows.push(KvRow::new("other", other));
+        }
+        print_kv_section("# Status Codes", &status_rows);
 
         self.proxy_ssl_session.summary("PROXY TLS");
         self.target_ssl_session.summary("TARGET TLS");
@@ -369,6 +464,47 @@ impl BenchRuntimeStats for HttpRuntimeStats {
             }
         }
         insert(&mut obj, keys::TRAFFIC, serde_json::Value::Object(traffic));
+
+        let mut status_codes = JsonObject::new();
+        for (code, count) in self.status.snapshot() {
+            insert(&mut status_codes, &code.to_string(), json_u64(count));
+        }
+        let other = self.status.other_count();
+        if other > 0 {
+            insert(&mut status_codes, "other", json_u64(other));
+        }
+        if !status_codes.is_empty() {
+            insert(
+                &mut obj,
+                keys::STATUS_CODES,
+                serde_json::Value::Object(status_codes),
+            );
+        }
         obj
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::target::BenchRuntimeStats;
+
+    #[test]
+    fn counts_all_status_codes() {
+        let stats = HttpRuntimeStats::new_tcp("h1");
+        stats.add_status(200);
+        stats.add_status(200);
+        stats.add_status(404);
+        stats.add_status(1000);
+
+        let report = stats.json_report(Duration::from_secs(1));
+        let codes = report
+            .get(keys::STATUS_CODES)
+            .and_then(|v| v.as_object())
+            .expect("status_codes");
+        assert_eq!(codes.get("200").and_then(|v| v.as_u64()), Some(2));
+        assert_eq!(codes.get("404").and_then(|v| v.as_u64()), Some(1));
+        assert_eq!(codes.get("other").and_then(|v| v.as_u64()), Some(1));
+        assert!(codes.get("201").is_none());
     }
 }

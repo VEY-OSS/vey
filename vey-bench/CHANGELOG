@@ -20,6 +20,7 @@ v0.9.9:
  - BUG FIX: DNS-over-HTTPS releases the HTTP/2 receive window, and a DNS-over-HTTPS or DNS-over-HTTP/3 response body stops at 65535 bytes
  - BUG FIX: OpenSSL async engine file descriptors are registered with the I/O-safe AsyncFd API
  - Feature: h1/h2/h3 targets support the HTTP `QUERY` method (RFC 10008), including `--payload`
+ - Feature: h1/h2/h3 targets report HTTP status code counts in summary, JSON, and StatsD
  - Compatibility: `-r` / `--rate-limit` paces burst to about 1ms of traffic so load generation does not dump a full period of requests
  - Compatibility: an HTTP chunk size line with a CR that is not followed by LF is rejected
  - Compatibility: an HTTP response `Connection` header keeps `Content-Length` and `Transfer-Encoding` as end-to-end fields

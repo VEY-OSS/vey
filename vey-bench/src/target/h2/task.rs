@@ -172,6 +172,7 @@ impl H2TaskContext {
         let (rsp, mut rsp_recv_body) = rsp.into_parts();
         let recv_hdr_time = time_started.elapsed();
         self.histogram_recorder.record_recv_hdr_time(recv_hdr_time);
+        self.runtime_stats.add_status(rsp.status.as_u16());
         if let Some(ok_status) = self.args.common.ok_status
             && rsp.status != ok_status
         {
