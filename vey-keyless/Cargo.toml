@@ -52,10 +52,8 @@ vey-jemalloc = { workspace = true, optional = true }
 vey-mimalloc = { workspace = true, optional = true }
 vey-keyless-proto = { path = "proto" }
 
-[target.'cfg(target_arch = "x86_64")'.dependencies]
-vey-crypto-mb = { workspace = true, optional = true }
-
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
+vey-crypto-mb.workspace = true
 vey-qat = { workspace = true, optional = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
@@ -80,5 +78,4 @@ vendored-tongsuo = ["openssl/tongsuo", "openssl-probe"]
 vendored-boringssl = ["openssl/boringssl", "openssl-probe"]
 vendored-aws-lc = ["openssl/aws-lc", "openssl-probe"]
 vendored-aws-lc-fips = ["openssl/aws-lc-fips", "openssl-probe"]
-crypto-mb = ["dep:vey-crypto-mb"]
 qat = ["dep:vey-qat"]

@@ -114,17 +114,17 @@ jobs:
       - name: Cargo clean
         run: cargo clean
       - name: Cargo build
-        run: cargo build -p vey-crypto-mb -p vey-keyless --features crypto-mb
+        run: cargo build -p vey-crypto-mb -p vey-keyless
       - name: Cargo clippy
         run: |
           cargo clippy -p vey-crypto-mb -- --deny warnings
-          cargo clippy -p vey-keyless --features crypto-mb -- --deny warnings
+          cargo clippy -p vey-keyless -- --deny warnings
       - name: Cargo test
         run: |
           lscpu
           cargo test -p vey-crypto-mb
       - name: Cargo test vey-keyless
-        run: cargo test -p vey-keyless --features crypto-mb
+        run: cargo test -p vey-keyless
   qat:
     name: Build with qatlib (linux x86_64)
     runs-on: ubuntu-26.04

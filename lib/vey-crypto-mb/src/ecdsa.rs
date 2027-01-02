@@ -139,34 +139,32 @@ pub fn sign_mb8<const N: usize>(slots: &mut [EcdsaSlot<'_, N>]) -> [MbStatus; BA
         pa_reg[i] = slot.reg.as_ptr();
     }
 
-    let status = unsafe {
-        match N {
-            P256_FIELD_LEN => ffi::mbx_nistp256_ecdsa_sign_ssl_mb8(
-                pa_sign_r.as_ptr(),
-                pa_sign_s.as_ptr(),
-                pa_msg.as_ptr(),
-                pa_eph.as_ptr(),
-                pa_reg.as_ptr(),
-                ptr::null_mut(),
-            ),
-            P384_FIELD_LEN => ffi::mbx_nistp384_ecdsa_sign_ssl_mb8(
-                pa_sign_r.as_ptr(),
-                pa_sign_s.as_ptr(),
-                pa_msg.as_ptr(),
-                pa_eph.as_ptr(),
-                pa_reg.as_ptr(),
-                ptr::null_mut(),
-            ),
-            P521_FIELD_LEN => ffi::mbx_nistp521_ecdsa_sign_ssl_mb8(
-                pa_sign_r.as_ptr(),
-                pa_sign_s.as_ptr(),
-                pa_msg.as_ptr(),
-                pa_eph.as_ptr(),
-                pa_reg.as_ptr(),
-                ptr::null_mut(),
-            ),
-            _ => unreachable!(),
-        }
+    let status = match N {
+        P256_FIELD_LEN => ffi::mbx_nistp256_ecdsa_sign_ssl_mb8(
+            pa_sign_r.as_ptr(),
+            pa_sign_s.as_ptr(),
+            pa_msg.as_ptr(),
+            pa_eph.as_ptr(),
+            pa_reg.as_ptr(),
+            ptr::null_mut(),
+        ),
+        P384_FIELD_LEN => ffi::mbx_nistp384_ecdsa_sign_ssl_mb8(
+            pa_sign_r.as_ptr(),
+            pa_sign_s.as_ptr(),
+            pa_msg.as_ptr(),
+            pa_eph.as_ptr(),
+            pa_reg.as_ptr(),
+            ptr::null_mut(),
+        ),
+        P521_FIELD_LEN => ffi::mbx_nistp521_ecdsa_sign_ssl_mb8(
+            pa_sign_r.as_ptr(),
+            pa_sign_s.as_ptr(),
+            pa_msg.as_ptr(),
+            pa_eph.as_ptr(),
+            pa_reg.as_ptr(),
+            ptr::null_mut(),
+        ),
+        _ => unreachable!(),
     };
     for (i, sts) in statuses.iter_mut().take(n).enumerate() {
         *sts = ffi::mbx_get_sts(status, i);

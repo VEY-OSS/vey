@@ -72,6 +72,8 @@ fn main() -> anyhow::Result<()> {
     #[cfg(all(unix, not(target_os = "macos")))]
     vey_daemon::daemonize::check_enter(&proc_args.daemon_config)?;
 
+    vey_keyless::backend::load_libraries();
+
     let stat_join = if let Some(stat_config) = vey_daemon::stat::config::get_global_stat_config() {
         Some(
             vey_keyless::stat::spawn_working_threads(stat_config)

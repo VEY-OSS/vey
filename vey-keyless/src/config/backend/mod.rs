@@ -14,9 +14,9 @@ mod async_job;
 #[cfg(any(openssl, tongsuo))]
 pub(crate) use async_job::AsyncJobBackendConfig;
 
-#[cfg(all(feature = "crypto-mb", target_arch = "x86_64"))]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod crypto_mb;
-#[cfg(all(feature = "crypto-mb", target_arch = "x86_64"))]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub(crate) use crypto_mb::CryptoMbBackendConfig;
 
 #[cfg(all(feature = "qat", target_os = "linux", target_arch = "x86_64"))]
@@ -52,7 +52,7 @@ pub(crate) enum BackendDriverConfig {
     Simple,
     #[cfg(any(openssl, tongsuo))]
     AsyncJob(AsyncJobBackendConfig),
-    #[cfg(all(feature = "crypto-mb", target_arch = "x86_64"))]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     CryptoMb(CryptoMbBackendConfig),
     #[cfg(all(feature = "qat", target_os = "linux", target_arch = "x86_64"))]
     Qat(QatBackendConfig),
@@ -77,7 +77,7 @@ pub(super) fn load(value: &Yaml) -> anyhow::Result<()> {
                     config.driver = BackendDriverConfig::AsyncJob(driver);
                     Ok(())
                 }
-                #[cfg(all(feature = "crypto-mb", target_arch = "x86_64"))]
+                #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
                 "crypto_mb" | "cryptomb" => {
                     let driver = CryptoMbBackendConfig::parse_yaml(v)?;
                     config.driver = BackendDriverConfig::CryptoMb(driver);
@@ -98,7 +98,7 @@ pub(super) fn load(value: &Yaml) -> anyhow::Result<()> {
             "async_job" | "openssl_async_job" => {
                 config.driver = BackendDriverConfig::AsyncJob(AsyncJobBackendConfig::default());
             }
-            #[cfg(all(feature = "crypto-mb", target_arch = "x86_64"))]
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
             "crypto_mb" | "cryptomb" => {
                 config.driver = BackendDriverConfig::CryptoMb(CryptoMbBackendConfig::default());
             }

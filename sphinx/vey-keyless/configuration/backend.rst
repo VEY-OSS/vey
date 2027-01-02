@@ -53,8 +53,8 @@ crypto_mb
 
 Enable the Intel ``crypto_mb`` multi-buffer driver.
 
-This requires building ``vey-keyless`` with the ``crypto-mb`` feature on
-``x86_64`` and a system ``libcrypto_mb``.
+Linux ``x86_64`` builds include this driver. ``libcrypto_mb`` is loaded at
+startup from ``VEY_CRYPTO_MB_SO`` or ``ldconfig -p``.
 
 **default**: not enabled
 
@@ -119,11 +119,16 @@ OpenSSL; two or more requests in the same batch use ``crypto_mb``.
 This driver requires worker runtimes and a multiplex-enabled ``cloudflare``
 server so requests are dispatched to backend workers.
 
-The driver map currently has no additional keys; ``crypto_mb: {}`` or the
-string form ``backend: crypto_mb`` is enough.
+``libcrypto_mb`` and ``libIPSec_MB`` are opened with ``dlopen`` when the
+process starts, before worker threads run.
+``VEY_CRYPTO_MB_SO`` and ``VEY_IPSEC_MB_SO`` are tried first. A missing or
+unusable value is replaced by probing ``ldconfig -p`` for a native soname that
+exports the required symbols. ``libIPSec_MB`` is opened with ``RTLD_DEEPBIND``.
+``/etc/vey-keyless/%i/env`` may set the two variables. The driver map has no
+keys. Use ``backend: crypto_mb``.
 
-This driver is only available on ``x86_64`` when ``vey-keyless`` is built with
-the ``crypto-mb`` feature.
+This driver is part of Linux ``x86_64`` builds. ML-DSA uses ``libIPSec_MB``
+when that library loads and matches OpenSSL. Otherwise ML-DSA stays on OpenSSL.
 
 If the CPU lacks a supported ISA for ``crypto_mb`` (for example AVX-512 IFMA
 or AVX2-IFMA), the daemon logs a warning and falls back to OpenSSL for every
